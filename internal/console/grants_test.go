@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -124,6 +125,19 @@ func TestGrantOptions(t *testing.T) {
 	}
 	if want := []grantRecipient{{aliceRef, "Alice A · alice@example.com"}, {"group:staff", "group:staff"}}; !slices.Equal(opts[0].Recipients, want) {
 		t.Errorf("recipients %+v", opts[0].Recipients)
+	}
+	// The label is the text of an option and of a heading: a long site names its first three prefixes.
+	hosts := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "hosts"}, Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"},
+		Prefixes: []tnv1.GatewayPrefix{"10.9.0.1/32", "10.9.0.2/32", "10.9.0.3/32", "10.9.0.4/32", "10.9.0.5/32"}}}
+	if err := c.reader.(client.Client).Create(context.Background(), hosts); err != nil {
+		t.Fatal(err)
+	}
+	if opts, err = c.grantOptions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(opts[0].Targets, func(tg grantTarget) bool { return tg.Key == "lab/site/hosts" })
+	if i < 0 || opts[0].Targets[i].Label != "site hosts (10.9.0.1/32, 10.9.0.2/32, 10.9.0.3/32 and 2 more)" || len(opts[0].Targets[i].Site) != 5 {
+		t.Errorf("long site target %+v", opts[0].Targets)
 	}
 }
 
@@ -298,5 +312,46 @@ func TestGrantWriteFailure(t *testing.T) {
 	}
 	if f := st.Entries[1]; f.Grant != st.Entries[0].Grant || f.Details["action"] != "grant.create" || f.Details["status"] != float64(http.StatusConflict) {
 		t.Errorf("failed entry %+v", f)
+	}
+}
+
+// livePart is what the page module compares on Grants and Requests: the live part without the
+// elements that follow the clock.
+func livePart(t *testing.T, html string) string {
+	t.Helper()
+	start, end := strings.Index(html, `<div data-live="notify"`), strings.Index(html, "</main>")
+	if start < 0 || end < start {
+		t.Fatalf("no notify live part:\n%s", html)
+	}
+	return regexp.MustCompile(`<span data-clock>[^<]*</span>`).ReplaceAllString(html[start:end], "")
+}
+
+// A minute later the time left differs and nothing else, so no notice; an extension is a change.
+func TestLiveNoticeIgnoresClock(t *testing.T) {
+	c := newGrantConsole(t)
+	admin := c.admin(t)
+	form := url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"443"}, "sources": {aliceRef}, "duration": {"24h"}}
+	if resp := c.post(t, "/grants", admin, form); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create: %d", resp.StatusCode)
+	}
+	page := func() string {
+		body, _ := io.ReadAll(c.do(t, http.MethodGet, "/grants", admin).Body)
+		return string(body)
+	}
+	before := page()
+	c.now = func() time.Time { return grantNow.Add(time.Minute) }
+	later := page()
+	if before == later || !strings.Contains(later, "<span data-clock>23h 59m</span>") {
+		t.Fatalf("the time left did not move:\n%s", later)
+	}
+	if livePart(t, before) != livePart(t, later) {
+		t.Errorf("only the clock moved, but the live parts differ")
+	}
+	name := c.consoleGrants(t)[0].Name
+	if resp := c.post(t, "/grants/"+name+"/extend", admin, url.Values{"duration": {"7d"}}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("extend: %d", resp.StatusCode)
+	}
+	if livePart(t, later) == livePart(t, page()) {
+		t.Errorf("an extension left the live part unchanged")
 	}
 }

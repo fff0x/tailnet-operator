@@ -277,7 +277,8 @@ func (s *Server) pending(ctx context.Context) (map[string]int, error) {
 type requestRow struct {
 	Name, Tailnet, Action, Grant, Duration, Description string
 	Requester, RequestedAs, Created, Phase, Decided     string
-	Target, Ports, Recipients, Approvals                []string
+	Target, Ports, Approvals                            []string
+	Recipients                                          []detailed
 	Count, Needed                                       int
 	Applied, Approve, Reject, Withdraw                  bool
 }
@@ -348,10 +349,7 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 			}
 		}
 		for _, src := range req.Spec.Sources {
-			if n := who[strings.TrimSuffix(src, "@")]; n != "" {
-				src = n + " (" + src + ")"
-			}
-			row.Recipients = append(row.Recipients, src)
+			row.Recipients = append(row.Recipients, recipientOf(src, who))
 		}
 		h := hist[req.Name]
 		row.Count = len(h.Approvals)
@@ -486,8 +484,9 @@ func extendRequest(g *tnv1.TailnetGrant, duration, requester, as string) tnv1.Ta
 // readHistories reads the requests' approvals from the audit log; without it nothing is shown or
 // decided.
 func (s *Server) readHistories(w http.ResponseWriter, r *http.Request) (map[string]requestHistory, bool) {
-	// ponytail: every request page and decision reads and hashes the whole log, linear in its
-	// size; an index of the request entries would bound it once logs grow past a few hundred MB.
+	// ponytail: every request page, each live check of an open one (every pollInterval) and every
+	// decision reads and hashes the whole log, linear in its size; an index of the request entries,
+	// or the histories cached per audit head, would bound it once logs grow past a few hundred MB.
 	st := s.audit.state(r.Context())
 	if st.Err != nil {
 		s.log.Error(st.Err, "audit check failed")

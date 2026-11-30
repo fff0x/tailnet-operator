@@ -47,13 +47,25 @@ func TestDemo(t *testing.T) {
 				Prefixes: []tnv1.GatewayPrefix{tnv1.GatewayPrefix(fmt.Sprintf("10.%d.0.0/16", 40+i))}},
 			Status: tnv1.TailnetSiteStatus{Conditions: []metav1.Condition{cond("Ready", status, "Ready")}}})
 	}
+	var hosts []tnv1.GatewayPrefix // a target label wider than the form
+	for i := range 24 {
+		hosts = append(hosts, tnv1.GatewayPrefix(fmt.Sprintf("10.98.%d.%d/32", 100+i, 10+i)))
+	}
+	objs = append(objs, &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "datacentre-hosts"},
+		Spec:   tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, Owner: "platform team", Prefixes: hosts},
+		Status: tnv1.TailnetSiteStatus{Conditions: []metav1.Condition{cond("Ready", "True", "Ready")}}})
 	objs = append(objs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testAnchorCM}})
 	dir := t.TempDir()
 	c := newTestConsole(t, func(cfg *Config) { cfg.AuditDir, cfg.AuditAnchor, cfg.Namespace = dir, testAnchorCM, testNS }, objs...)
 	c.fourEyes = true
-	users, _ := json.Marshal([]headscale.User{{ID: "1", Name: "alice", DisplayName: "Alice Example", Email: "alice@example.com", ProviderID: c.idp.srv.URL + "/" + testSubject},
+	people := []headscale.User{{ID: "1", Name: "alice", DisplayName: "Alice Example", Email: "alice@example.com", ProviderID: c.idp.srv.URL + "/" + testSubject},
 		{ID: "2", Name: "bob", DisplayName: "Bob Example", ProviderID: c.id("bob")}, {ID: "3", Name: "carol", DisplayName: "Carol Example", ProviderID: c.id("carol")},
-		{ID: "4", Name: "dave"}})
+		{ID: "4", Name: "dave"}}
+	for i := range 12 { // more recipients than the list of the grant form shows at once
+		name := fmt.Sprintf("staff-%02d", i)
+		people = append(people, headscale.User{ID: fmt.Sprint(10 + i), Name: name, DisplayName: "Staff " + name[6:], ProviderID: c.id(name)})
+	}
+	users, _ := json.Marshal(people)
 	policy, _ := json.Marshal(`{"groups":{"group:staff":["alice@"]},"grants":[` +
 		`{"src":["alice@"],"dst":["tag:wiki"],"ip":["tcp:443","tcp:22"]},` +
 		`{"src":["alice@"],"dst":["tag:db-zeta-1"],"ip":["tcp:5432"]},` +

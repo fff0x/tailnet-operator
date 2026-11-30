@@ -30,7 +30,7 @@ type accessRow struct {
 	Ports   []string
 	Via     []string // what in src matched: "you", a group, autogroup:member or *
 	Origin  string
-	Expires string
+	Expires detailed
 }
 
 type accessSection struct {
@@ -268,7 +268,7 @@ func describe(d string, refs map[string]bool, objs tailnetObjects) target {
 // provenance; a base-policy rule identical to a CR's is attributed to the CR. Exact origins need the
 // renderer to record them. Equal sources are tried before a shortened source list, so of two CRs
 // with the same target and ports the one that wrote the rule is named.
-func origin(r liveRule, objs tailnetObjects, now time.Time) (string, string) {
+func origin(r liveRule, objs tailnetObjects, now time.Time) (string, detailed) {
 	for _, sources := range []func(live, spec []string) bool{sameSet, subset} {
 		for _, g := range objs.grants {
 			if !meta.IsStatusConditionTrue(g.Status.Conditions, "Ready") {
@@ -282,11 +282,7 @@ func origin(r liveRule, objs tailnetObjects, now time.Time) (string, string) {
 				}
 			}
 			if sameSet(r.dst, dst) && sameSet(r.ports, tcpPorts(g.Spec.Ports)) && sources(r.src, g.Spec.Sources) {
-				expires := ""
-				if g.Spec.ExpiresAt != nil {
-					expires = remaining(g.Spec.ExpiresAt.Sub(now)) + " (" + g.Spec.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC") + ")"
-				}
-				return "TailnetGrant " + g.Name, expires
+				return "TailnetGrant " + g.Name, expiryOf(g.Spec.ExpiresAt, now)
 			}
 		}
 		for _, in := range objs.ingresses {
@@ -295,11 +291,11 @@ func origin(r liveRule, objs tailnetObjects, now time.Time) (string, string) {
 				ports = append(ports, e.Port)
 			}
 			if in.Status.Tag != "" && sameSet(r.dst, []string{in.Status.Tag}) && sameSet(r.ports, tcpPorts(ports)) && sources(r.src, in.Spec.AllowFrom) {
-				return "TailnetIngress " + in.Namespace + "/" + in.Name, ""
+				return "TailnetIngress " + in.Namespace + "/" + in.Name, detailed{}
 			}
 		}
 	}
-	return "Policy", ""
+	return "Policy", detailed{}
 }
 
 func tcpPorts(ports []int32) []string {

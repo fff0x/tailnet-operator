@@ -29,7 +29,7 @@ var assets embed.FS
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; " +
 	"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
-// pollInterval is how often the overview's module reloads the map and tables.
+// pollInterval is how often the page module fetches a live page again.
 const pollInterval = 10 * time.Second
 
 // Server is the console's HTTP surface.
@@ -59,6 +59,7 @@ type page struct {
 	// requests for an admin.
 	Requests bool
 	Pending  int
+	PollMS   int64 // how often the page module fetches a live page again; 0 disables it
 	Body     any
 }
 
@@ -159,6 +160,7 @@ func headers(next http.Handler) http.Handler {
 func (s *Server) render(w http.ResponseWriter, status int, name string, p page) {
 	p.Requests = s.audit != nil && p.Session != nil
 	p.Manage = p.Requests && p.Session.Role == roleAdmin
+	p.PollMS = s.poll.Milliseconds()
 	if p.Manage {
 		// ponytail: one request list per admin page view; read the count from an informer if
 		// admins or requests become many.

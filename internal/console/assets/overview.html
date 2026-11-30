@@ -2,7 +2,7 @@
 <h1>Overview</h1>
 <p class="lede">What the operator on this hub reports. <span class="live" data-live-status>The page shows the state when it loaded; reload for the current one.</span></p>
 
-<div data-live data-poll="{{.Body.PollMS}}">
+<div data-live data-poll="{{.PollMS}}">
 <section class="panel">
   <h2>Map</h2>
   <ul class="legend" aria-label="Legend">
@@ -63,7 +63,7 @@
     <thead><tr><th>Tailnet</th><th>Name</th><th>Prefixes</th><th>Owner</th><th>Description</th><th>Ready</th></tr></thead>
     <tbody>{{range .}}<tr>
       <td><code>{{.Tailnet}}</code></td><td><code>{{.Name}}</code></td><td>{{template "list" .Prefixes}}</td><td>{{.Owner}}</td>
-      <td>{{or .Description "—"}}</td><td>{{template "state" .Ready}}</td>
+      <td class="wrap">{{or .Description "—"}}</td><td>{{template "state" .Ready}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No TailnetSite.</p>{{end}}

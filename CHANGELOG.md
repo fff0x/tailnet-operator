@@ -4,6 +4,30 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Fixed
+
+- Console: a target with a long label no longer pushes the target field of **New grant** and
+  **New request** out of its panel. A site with more than three prefixes names the first three in
+  its label; the form still lists every prefix.
+- Console: table cells and the navigation keep their words on one line. A table that runs out of
+  room scrolls sideways; only free text and long identifiers wrap.
+
+### Changed
+
+- Console: the navigation bar stays at the top of a long page, the buttons of a table row stand
+  side by side while there is room, and the introduction of a page keeps a readable line length.
+- Console: a grant's expiry shows the time left with the instant on a second line, and a recipient
+  the person's name with the reference on a second line. The two tables of **My access** share
+  their column widths, and a long list of recipients in **New grant** scrolls inside its box.
+- Console: **Grants** and **Requests** check every 10 seconds whether their list changed. A notice
+  then asks to reload; the rows never move under the pointer, and the time a grant has left does
+  not count as a change. The number of undecided requests in the navigation follows every check.
+  **New grant** and **New request** still load no script
+  ([Live updates](docs/console/use.md#live-updates)).
+- Documentation: the console has its own section, [Console](docs/console/_index.md), with pages for
+  setup, the overview and My access, grants and requests, the audit log and troubleshooting.
+  `docs/how-to/console.md` remains and lists where each part moved.
+
 ## [0.28.2] - 2026-11-28
 
 ### Fixed

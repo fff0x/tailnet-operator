@@ -67,7 +67,6 @@ type siteRow struct {
 
 type overview struct {
 	Maps      []tailnetMap
-	PollMS    int64 // how often the page module reloads the live part; 0 disables it
 	Tailnets  []tailnetRow
 	Spokes    []spokeRow
 	Ingresses []ingressRow
@@ -165,7 +164,6 @@ func (s *Server) loadOverview(ctx context.Context) (overview, error) {
 		o.Maps = append(o.Maps, buildMap(tn, tIns, tSites, data, err))
 	}
 	slices.SortFunc(o.Maps, func(a, b tailnetMap) int { return strings.Compare(a.Name, b.Name) })
-	o.PollMS = s.poll.Milliseconds()
 	slices.SortFunc(o.Tailnets, func(a, b tailnetRow) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(o.Spokes, func(a, b spokeRow) int { return strings.Compare(a.Tailnet+"/"+a.Name, b.Tailnet+"/"+b.Name) })
 	slices.SortFunc(o.Ingresses, func(a, b ingressRow) int {

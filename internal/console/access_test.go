@@ -81,12 +81,15 @@ func TestAccessRule(t *testing.T) {
 	}
 	personal, everyone := byPort(sec.Personal), byPort(sec.Everyone)
 	join := func(v []string) string { return strings.Join(v, ",") }
-	for port, want := range map[string]struct{ via, target, name, origin, expires string }{
-		"443":  {"you", "tag:wiki", "ingress apps/wiki (wiki.tail.example)", "TailnetIngress apps/wiki", ""}, // user name
-		"5432": {"you", "tag:db", "", "TailnetGrant db-alice", "2h 30m (2026-11-27 12:30 UTC)"},              // e-mail
-		"22":   {"you", "10.20.0.0/16", "site office", "Policy", ""},                                         // providerId
-		"8001": {"group:staff", "tag:ci", "", "Policy", ""},                                                  // own group
-		"8005": {"group:pid", "your devices", "", "Policy", ""},                                              // personal wins over everyone
+	for port, want := range map[string]struct {
+		via, target, name, origin string
+		expires                   detailed
+	}{
+		"443":  {"you", "tag:wiki", "ingress apps/wiki (wiki.tail.example)", "TailnetIngress apps/wiki", detailed{}}, // user name
+		"5432": {"you", "tag:db", "", "TailnetGrant db-alice", detailed{"2h 30m", "2026-11-27 12:30 UTC"}},           // e-mail
+		"22":   {"you", "10.20.0.0/16", "site office", "Policy", detailed{}},                                         // providerId
+		"8001": {"group:staff", "tag:ci", "", "Policy", detailed{}},                                                  // own group
+		"8005": {"group:pid", "your devices", "", "Policy", detailed{}},                                              // personal wins over everyone
 	} {
 		r, ok := personal[port]
 		if !ok || join(r.Via) != want.via || r.Targets[0].Value != want.target || r.Targets[0].Name != want.name ||
@@ -200,8 +203,8 @@ func TestOriginPrefersEqualSources(t *testing.T) {
 			t.Errorf("origin(src %s) = %q, want %q", src, got, want)
 		}
 	}
-	if _, expires := origin(liveRule{src: []string{"alice@"}, dst: []string{"tag:db"}, ports: []string{"tcp:5432"}}, objs, accessNow); !strings.HasPrefix(expires, "1h 00m") {
-		t.Errorf("expiry = %q, want the narrow grant's", expires)
+	if _, expires := origin(liveRule{src: []string{"alice@"}, dst: []string{"tag:db"}, ports: []string{"tcp:5432"}}, objs, accessNow); expires.Text != "1h 00m" {
+		t.Errorf("expiry = %+v, want the narrow grant's", expires)
 	}
 }
 

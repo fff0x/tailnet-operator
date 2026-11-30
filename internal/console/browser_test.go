@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -17,63 +18,115 @@ import (
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
 )
 
-// TestBrowserLive runs the page module in a real browser under the console's CSP: the overview
-// picks up a change after its first load, and an ended session replaces the map by a notice. Set
-// CONSOLE_BROWSER to a Chromium binary to run it.
+// TestBrowserLive runs the page module in a real browser under the console's CSP. The overview
+// picks up a change after its first load, and an ended session replaces the map by a notice.
+// Grants stays quiet while only the time left moves; Requests shows the notice and the new count
+// but keeps its rows. Set CONSOLE_BROWSER to a Chromium binary to run it.
 func TestBrowserLive(t *testing.T) {
 	browser := os.Getenv("CONSOLE_BROWSER")
 	if browser == "" {
 		t.Skip("CONSOLE_BROWSER not set")
 	}
-	for name, keepSession := range map[string]bool{"update": true, "session expired": false} {
+	type check struct {
+		path        string
+		keepSession bool
+		setup       func(t *testing.T) (*testConsole, []*http.Cookie)
+		// change runs once, after the first page load.
+		change func(t *testing.T, c *testConsole)
+		verify func(t *testing.T, c *testConsole, dom string)
+	}
+	overview := func(t *testing.T) (*testConsole, []*http.Cookie) {
+		c := newTestConsole(t, nil, sampleObjects()...)
+		return c, []*http.Cookie{cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"users"}}), sessionCookie)}
+	}
+	addSite := func(t *testing.T, c *testConsole) {
+		added := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "added-after-load"},
+			Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, Prefixes: []tnv1.GatewayPrefix{"10.30.0.0/16"}}}
+		if err := c.reader.(interface {
+			Create(context.Context, client.Object, ...client.CreateOption) error
+		}).Create(context.Background(), added); err != nil {
+			t.Error(err)
+		}
+	}
+	const shownNotice, hiddenNotice = `role="status">The list changed`, `role="status" hidden="">The list changed`
+	checks := map[string]check{
+		"update": {path: "/", keepSession: true, setup: overview, change: addSite, verify: func(t *testing.T, _ *testConsole, dom string) {
+			for _, want := range []string{"added-after-load", "Live: updated", "data-tip="} {
+				if !strings.Contains(dom, want) {
+					t.Errorf("DOM lacks %q", want)
+				}
+			}
+			if strings.Contains(dom, "<title>ingress") {
+				t.Error("native tooltips not replaced")
+			}
+		}},
+		"session expired": {path: "/", setup: overview, change: addSite, verify: func(t *testing.T, _ *testConsole, dom string) {
+			if !strings.Contains(dom, "Session expired.") || !strings.Contains(dom, `href="/auth/login?return=%2F"`) ||
+				strings.Contains(dom, `<figure class="map">`) {
+				t.Errorf("no session notice:\n%s", dom)
+			}
+		}},
+		"grants quiet": {path: "/grants", keepSession: true, setup: func(t *testing.T) (*testConsole, []*http.Cookie) {
+			c := newGrantConsole(t)
+			admin := c.admin(t)
+			form := url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"443"}, "sources": {aliceRef}, "duration": {"24h"}}
+			if resp := c.post(t, "/grants", admin, form); resp.StatusCode != http.StatusSeeOther {
+				t.Fatalf("create: %d", resp.StatusCode)
+			}
+			var minutes atomic.Int64
+			c.now = func() time.Time { return grantNow.Add(time.Duration(minutes.Add(1)) * time.Minute) }
+			return c, admin
+		}, verify: func(t *testing.T, _ *testConsole, dom string) {
+			if !strings.Contains(dom, hiddenNotice) || !strings.Contains(dom, "Live: no change at") {
+				t.Errorf("the clock alone raised the notice:\n%s", dom)
+			}
+		}},
+		"requests notice": {path: "/requests", keepSession: true, setup: func(t *testing.T) (*testConsole, []*http.Cookie) {
+			c := newRequestConsole(t, false)
+			return c, c.as(t, "ada", true)
+		}, change: func(t *testing.T, c *testConsole) {
+			if resp := c.post(t, "/requests", c.as(t, "uma", false), wikiForm); resp.StatusCode != http.StatusSeeOther {
+				t.Errorf("request: %d", resp.StatusCode)
+			}
+		}, verify: func(t *testing.T, c *testConsole, dom string) {
+			if !strings.Contains(dom, shownNotice) || !strings.Contains(dom, "Live: the list changed") ||
+				!strings.Contains(dom, `<span class="count" title="1 undecided">1</span>`) {
+				t.Errorf("no notice or count:\n%s", dom)
+			}
+			if reqs := c.requests(t); len(reqs) != 1 || strings.Contains(dom, reqs[0].Name) {
+				t.Errorf("the rows moved: %d requests\n%s", len(reqs), dom)
+			}
+		}},
+	}
+	for name, tc := range checks {
 		t.Run(name, func(t *testing.T) {
-			c := newTestConsole(t, nil, sampleObjects()...)
+			c, cookies := tc.setup(t)
 			c.poll = 300 * time.Millisecond
-			sc := cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"users"}}), sessionCookie)
 			var pages atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				// The browser cannot be handed the __Host- cookie, so the test server adds it.
-				if r.URL.Path == "/" && (pages.Add(1) == 1 || keepSession) {
-					r.AddCookie(sc)
+				if r.URL.Path == tc.path && (pages.Add(1) == 1 || tc.keepSession) {
+					for _, ck := range cookies {
+						r.AddCookie(ck)
+					}
 				}
 				c.h.ServeHTTP(w, r)
-				if r.URL.Path == "/" && pages.Load() == 1 {
-					added := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "added-after-load"},
-						Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, Prefixes: []tnv1.GatewayPrefix{"10.30.0.0/16"}}}
-					if err := c.reader.(interface {
-						Create(context.Context, client.Object, ...client.CreateOption) error
-					}).Create(context.Background(), added); err != nil {
-						t.Error(err)
-					}
+				if r.URL.Path == tc.path && pages.Load() == 1 && tc.change != nil {
+					tc.change(t, c)
 				}
 			}))
 			t.Cleanup(srv.Close)
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			out, err := exec.CommandContext(ctx, browser, "--headless=new", "--disable-gpu", "--no-sandbox",
-				"--user-data-dir="+t.TempDir(), "--virtual-time-budget=5000", "--dump-dom", srv.URL+"/").Output()
+				"--user-data-dir="+t.TempDir(), "--virtual-time-budget=5000", "--dump-dom", srv.URL+tc.path).Output()
 			if err != nil {
 				t.Fatalf("browser: %v", err)
 			}
-			dom := string(out)
 			if pages.Load() < 2 {
-				t.Fatalf("the module did not poll: %d page loads\n%s", pages.Load(), dom)
+				t.Fatalf("the module did not poll: %d page loads\n%s", pages.Load(), out)
 			}
-			if keepSession {
-				for _, want := range []string{"added-after-load", "Live: updated", "data-tip="} {
-					if !strings.Contains(dom, want) {
-						t.Errorf("DOM lacks %q", want)
-					}
-				}
-				if strings.Contains(dom, "<title>ingress") {
-					t.Error("native tooltips not replaced")
-				}
-				return
-			}
-			if !strings.Contains(dom, "Session expired.") || !strings.Contains(dom, `href="/auth/login?return=%2F"`) ||
-				strings.Contains(dom, `<figure class="map">`) {
-				t.Errorf("no session notice:\n%s", dom)
-			}
+			tc.verify(t, c, string(out))
 		})
 	}
 }

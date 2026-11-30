@@ -107,8 +107,12 @@ func (s *Server) grantOptions(ctx context.Context) ([]grantTailnet, error) {
 			for _, p := range st.Spec.Prefixes {
 				ps = append(ps, string(p))
 			}
+			shown := strings.Join(ps, ", ")
+			if len(ps) > 3 { // the form lists every prefix under its field
+				shown = strings.Join(ps[:3], ", ") + " and " + strconv.Itoa(len(ps)-3) + " more"
+			}
 			gt.Targets = append(gt.Targets, grantTarget{Key: tn.Name + "/site/" + st.Name, Tailnet: tn.Name,
-				Label: "site " + st.Name + " (" + strings.Join(ps, ", ") + ")", Site: ps})
+				Label: "site " + st.Name + " (" + shown + ")", Site: ps})
 		}
 		slices.SortFunc(gt.Targets, func(a, b grantTarget) int { return strings.Compare(a.Key, b.Key) })
 		for _, u := range data.Users {
@@ -362,13 +366,33 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, e auditEntry, ap
 	return false
 }
 
+// detailed is a value with a second, muted line under it: the time a grant has left above the
+// instant, a person's name above the reference.
+type detailed struct{ Text, Detail string }
+
+func expiryOf(at *metav1.Time, now time.Time) detailed {
+	if at == nil {
+		return detailed{}
+	}
+	return detailed{remaining(at.Sub(now)), at.UTC().Format("2006-01-02 15:04 UTC")}
+}
+
+// recipientOf names a person from names, the persons by provider identifier; a group or an
+// unknown reference stands as it is.
+func recipientOf(src string, names map[string]string) detailed {
+	if n := names[strings.TrimSuffix(src, "@")]; n != "" {
+		return detailed{n, src}
+	}
+	return detailed{Text: src}
+}
+
 // grantRow is one line of the grant list. Recipients carry names: only admins see the list.
 type grantRow struct {
 	Name, Tailnet, Description string
 	Target                     []string
 	Ports                      []string
-	Recipients                 []string
-	Expires                    string
+	Recipients                 []detailed
+	Expires                    detailed
 	Expired                    bool
 	Ready                      state
 	Managed                    bool
@@ -383,7 +407,7 @@ type grantsBody struct {
 // grantRowOf names recipients from names, the persons by provider identifier.
 func grantRowOf(g *tnv1.TailnetGrant, names map[string]string, now time.Time) grantRow {
 	row := grantRow{Name: g.Name, Tailnet: g.Spec.TailnetRef.Name, Description: g.Spec.Description, Ports: tcpPorts(g.Spec.Ports),
-		Ready: condState(g.Status.Conditions, "Ready"), Managed: g.Labels[managedByLabel] == managedBy, Expires: "permanent"}
+		Ready: condState(g.Status.Conditions, "Ready"), Managed: g.Labels[managedByLabel] == managedBy, Expires: detailed{Text: "permanent"}}
 	if g.Spec.Target.Tag != "" {
 		row.Target = []string{g.Spec.Target.Tag}
 	}
@@ -391,14 +415,11 @@ func grantRowOf(g *tnv1.TailnetGrant, names map[string]string, now time.Time) gr
 		row.Target = append(row.Target, string(p))
 	}
 	for _, src := range g.Spec.Sources {
-		if n := names[strings.TrimSuffix(src, "@")]; n != "" {
-			src = n + " (" + src + ")"
-		}
-		row.Recipients = append(row.Recipients, src)
+		row.Recipients = append(row.Recipients, recipientOf(src, names))
 	}
 	if g.Spec.ExpiresAt != nil {
 		row.Expired = !now.Before(g.Spec.ExpiresAt.Time)
-		row.Expires = remaining(g.Spec.ExpiresAt.Sub(now)) + " (" + g.Spec.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC") + ")"
+		row.Expires = expiryOf(g.Spec.ExpiresAt, now)
 	}
 	return row
 }

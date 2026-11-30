@@ -1,8 +1,12 @@
-// The overview's island: tooltips for the map and a periodic reload of the live part of the page.
-// Without the module the map keeps its native <title> tooltips and the page shows the state when
-// it loaded. The reload fetches the same server-rendered, escaped page; it never runs its scripts.
+// The page module of the overview, Grants and Requests. On the overview it adds tooltips to the
+// map and reloads the live part periodically. On Grants and Requests it only checks: when the list
+// changed, a notice asks to reload, and the rows never move under the pointer. Without the module
+// the map keeps its native <title> tooltips and every page shows the state when it loaded. A check
+// fetches the same server-rendered, escaped page; it never runs its scripts.
 
 const live = document.querySelector("[data-live]");
+const notify = live?.dataset.live === "notify";
+const notice = document.querySelector("[data-live-notice]");
 const status = document.querySelector("[data-live-status]");
 
 const tip = document.createElement("div");
@@ -54,20 +58,42 @@ function say(text) {
   if (status) status.textContent = text;
 }
 
-// The session has ended: the map gives way to a notice and polling stops.
+// shown is what a check compares: the live part without the time left, which changes every minute.
+function shown(root) {
+  const copy = root.cloneNode(true);
+  copy.querySelectorAll("[data-clock]").forEach((n) => n.remove());
+  return copy.innerHTML;
+}
+
+// The undecided-request count in the navigation follows the fetched page.
+function count(doc) {
+  const selector = '.nav a[href="/requests"]';
+  const here = document.querySelector(selector);
+  const there = doc.querySelector(selector);
+  if (here && there) here.replaceChildren(...document.adoptNode(there).childNodes);
+}
+
+// The session has ended and polling stops. The overview's map gives way to a notice; Grants and
+// Requests keep their lists and show the notice above them.
 function expire() {
   hide();
-  const p = document.createElement("p");
-  p.className = "notice notice--bad";
   const a = document.createElement("a");
   a.href = "/auth/login?return=" + encodeURIComponent(location.pathname);
   a.textContent = "Sign in again";
-  p.append("Session expired. ", a, ".");
-  live.replaceChildren(p);
+  if (notify && notice) {
+    notice.className = "notice notice--bad";
+    notice.replaceChildren("Session expired. ", a, ".");
+    notice.hidden = false;
+  } else {
+    const p = document.createElement("p");
+    p.className = "notice notice--bad";
+    p.append("Session expired. ", a, ".");
+    live.replaceChildren(p);
+  }
   say("Session expired.");
 }
 
-// refresh returns the live part's HTML as last sent, or null when polling must stop.
+// refresh returns the live part as last shown, or null when polling must stop.
 async function refresh(last) {
   let resp;
   try {
@@ -84,10 +110,21 @@ async function refresh(last) {
     say(`The console answered ${resp.status}; this is the last state it sent.`);
     return last;
   }
-  const next = new DOMParser().parseFromString(await resp.text(), "text/html").querySelector("[data-live]");
+  const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+  const next = doc.querySelector("[data-live]");
   if (!next) {
     expire();
     return null;
+  }
+  if (notify) {
+    count(doc);
+    if (shown(next) !== last) {
+      if (notice) notice.hidden = false;
+      say("Live: the list changed; reload to see it.");
+    } else {
+      say(`Live: no change at ${new Date().toLocaleTimeString()}.`);
+    }
+    return last;
   }
   // A focused entry would lose its focus; the swap waits for the next round.
   const html = next.innerHTML;
@@ -107,7 +144,7 @@ async function refresh(last) {
 
 if (live) {
   const every = Number(live.dataset.poll) || 0;
-  let last = live.innerHTML;
+  let last = notify ? shown(live) : live.innerHTML;
   enhance(live);
   if (every > 0) {
     let timer;
@@ -121,7 +158,8 @@ if (live) {
       if (last !== null && !document.hidden) timer = setTimeout(tick, every);
     };
     document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
-    say(`Live: updates every ${Math.round(every / 1000)} s.`);
+    const seconds = Math.round(every / 1000);
+    say(notify ? `Live: checks for changes every ${seconds} s.` : `Live: updates every ${seconds} s.`);
     timer = setTimeout(tick, every);
   }
 }

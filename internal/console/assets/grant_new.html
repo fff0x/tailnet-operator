@@ -39,7 +39,7 @@
     {{else}}
     <fieldset>
       <legend>Recipients</legend>
-      {{range $i, $r := $.Body.Tailnet.Recipients}}<label class="check"><input type="checkbox" name="sources" value="{{$r.Value}}"{{range $.Body.Form.Sources}}{{if eq . $r.Value}} checked{{end}}{{end}}> {{$r.Label}}</label>{{else}}<p class="muted">No user with an identity-provider sign-in and no group in the live policy.</p>{{end}}
+      <div class="choices">{{range $i, $r := $.Body.Tailnet.Recipients}}<label class="check"><input type="checkbox" name="sources" value="{{$r.Value}}"{{range $.Body.Form.Sources}}{{if eq . $r.Value}} checked{{end}}{{end}}> {{$r.Label}}</label>{{else}}<p class="muted">No user with an identity-provider sign-in and no group in the live policy.</p>{{end}}</div>
       <p class="form__hint">People who never signed in to the tailnet with the identity provider cannot be chosen.</p>
     </fieldset>
     {{end}}

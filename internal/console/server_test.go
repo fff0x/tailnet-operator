@@ -39,17 +39,18 @@ func TestStaticAssetsAndHealth(t *testing.T) {
 	}
 }
 
-// The page module is the only script, it is loaded by the overview alone, and the CSP admits no
-// other source.
-func TestScriptOnlyOnOverview(t *testing.T) {
+// The page module is the only script, it is loaded by the overview, Grants and Requests alone,
+// and the CSP admits no other source. The forms never load it.
+func TestScriptOnLivePagesOnly(t *testing.T) {
 	if !strings.Contains(contentSecurityPolicy, "script-src 'self';") || strings.Contains(contentSecurityPolicy, "unsafe") {
 		t.Fatalf("CSP %q", contentSecurityPolicy)
 	}
-	c := newTestConsole(t, nil)
-	sc := cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"users"}}), sessionCookie)
+	c := newGrantConsole(t)
+	admin := c.admin(t)
 	const tag = `<script type="module" src="/static/console.js"></script>`
-	for path, want := range map[string]bool{"/": true, "/access": false} {
-		body, _ := io.ReadAll(c.do(t, http.MethodGet, path, []*http.Cookie{sc}).Body)
+	for path, want := range map[string]bool{"/": true, "/grants": true, "/requests": true,
+		"/access": false, "/grants/new": false, "/requests/new": false, "/audit": false} {
+		body, _ := io.ReadAll(c.do(t, http.MethodGet, path, admin).Body)
 		if strings.Contains(string(body), tag) != want || strings.Count(string(body), "<script") != map[bool]int{true: 1}[want] {
 			t.Errorf("%s: script present = %t, want %t", path, !want, want)
 		}
@@ -134,7 +135,7 @@ func TestGrantPagesEscapeAndLog(t *testing.T) {
 	}
 	c.post(t, "/grants", admin, url.Values{"target": {"lab/site/office"}, "prefixes": {"10.99.0.0/24"}, "ports": {"x"}, "duration": {"1h"}})
 	pages := map[string][]string{
-		"/grants":     {"Alice A (" + aliceRef + ")", "&lt;img src=x", "from-git", "Git or kubectl", "Revoke", "24h 00m"},
+		"/grants":     {`Alice A<span class="target__name">` + aliceRef + "</span>", "&lt;img src=x", "from-git", "Git or kubectl", "Revoke", "24h 00m"},
 		"/grants/new": {"ingress apps/wiki (tag:wiki)", "spoke zeta tag:db-zeta-1", "site office (10.20.0.0/16)"},
 		"/grants/new?target=lab/ingress/apps/wiki": {`name="ports" value="443, 22"`, "Alice A · alice@example.com", "group:staff"},
 		"/grants/new?target=lab/site/office":       {`name="prefixes" value="10.20.0.0/16"`},
