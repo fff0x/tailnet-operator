@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.28.3] - 2026-11-30
+
 ### Fixed
 
 - Console: a target with a long label no longer pushes the target field of **New grant** and
