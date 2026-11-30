@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.28.4] - 2026-11-30
+
 ### Fixed
 
 - Console: **My access** resolves a user reference as Headscale does: it drops one trailing `@`
