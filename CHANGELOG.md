@@ -4,6 +4,13 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Fixed
+
+- Console: **My access** resolves a user reference as Headscale does: it drops one trailing `@`
+  and compares the rest with the provider identifier, the e-mail address and the user name. A user
+  whose name contains `@`, such as an Entra sign-in name written `name@domain@` in the policy,
+  used to see no personal rule. A reference that two users share by e-mail or name names nobody.
+
 ## [0.28.3] - 2026-11-30
 
 ### Fixed

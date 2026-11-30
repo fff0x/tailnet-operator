@@ -153,6 +153,72 @@ func TestAccessRuleIdentity(t *testing.T) {
 	}
 }
 
+// The rule of a user reference, case by case: one trailing "@" goes, the providerId wins at once,
+// e-mail or name must name exactly one user, and nothing empty matches.
+func TestResolveUser(t *testing.T) {
+	users := []headscale.User{
+		{ID: "1", Name: "Ada.Lovelace@example.com", ProviderID: "https://id.example/sub-ada"},
+		{ID: "2", Name: "carl", Email: "carl@example.com", ProviderID: "https://id.example/sub-carl"},
+		{ID: "3", Name: "twin", ProviderID: "https://id.example/sub-t1"},
+		{ID: "4", Name: "twin", ProviderID: "https://id.example/sub-t2"},
+		{ID: "5", Name: "https://id.example/sub-carl"}, // a name equal to another user's providerId
+		{ID: "6"},
+	}
+	for ref, want := range map[string]string{
+		"Ada.Lovelace@example.com@":    "1", // a name with "@" plus the trailing one
+		"Ada.Lovelace@example.com":     "1", // the same name without it
+		"carl@":                        "2", // a name without "@"
+		"carl@example.com":             "2", // the e-mail
+		"https://id.example/sub-ada@":  "1", // the providerId
+		"https://id.example/sub-carl@": "2", // the providerId wins over user 5's name
+		"twin@":                        "",  // two users, nobody
+		"@":                            "",  // empty
+		"":                             "",
+		"ada.lovelace@example.com@":    "", // case matters
+		"carl@@":                       "", // only one "@" goes
+	} {
+		got := ""
+		if u := resolveUser(ref, users); u != nil {
+			got = u.ID
+		}
+		if got != want {
+			t.Errorf("resolveUser(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}
+
+// A person whose Headscale name carries an "@" (an Entra sign-in name) is found in groups and
+// sources written with the trailing "@"; a name two users share names neither.
+func TestAccessRuleAtInName(t *testing.T) {
+	users := []headscale.User{
+		{ID: "1", Name: "Ada.Lovelace@example.com", ProviderID: accessIssuer + "/sub-ada"},
+		{ID: "2", Name: "twin", ProviderID: accessIssuer + "/sub-t1"},
+		{ID: "3", Name: "twin", ProviderID: accessIssuer + "/sub-t2"},
+	}
+	policy := `{"groups": {"group:devs": ["Ada.Lovelace@example.com@", "twin@"]},
+	  "grants": [
+	    {"src": ["group:devs"], "dst": ["tag:ci"], "ip": ["tcp:1"]},
+	    {"src": ["Ada.Lovelace@example.com@"], "dst": ["tag:db"], "ip": ["tcp:2"]},
+	    {"src": ["autogroup:member"], "dst": ["Ada.Lovelace@example.com@"], "ip": ["tcp:3"]},
+	    {"src": ["twin@"], "dst": ["tag:x"], "ip": ["tcp:4"]}]}`
+	for sub, want := range map[string]string{"sub-ada": "tcp:1 group:devs; tcp:2 you", "sub-t1": ""} {
+		var sec accessSection
+		if err := evaluate(&sec, tailnetData{Users: users, Policy: policy}, accessIssuer, sub, tailnetObjects{}, accessNow); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range sec.Personal {
+			got = append(got, strings.Join(r.Ports, ",")+" "+strings.Join(r.Via, ","))
+		}
+		if strings.Join(got, "; ") != want {
+			t.Errorf("%s: personal = %q, want %q", sub, got, want)
+		}
+		if sub == "sub-ada" && (len(sec.Everyone) != 1 || sec.Everyone[0].Targets[0].Value != "your devices") {
+			t.Errorf("everyone = %+v", sec.Everyone)
+		}
+	}
+}
+
 // The first five expectations are Headscale's own (hscontrol/types/users_test.go at v0.29.6); the
 // next two are subjects that the URL encoding changes.
 func TestProviderID(t *testing.T) {

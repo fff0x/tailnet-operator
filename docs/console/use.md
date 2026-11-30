@@ -65,8 +65,11 @@ serves, not the rendered one, so a `DryRun` Tailnet shows what is in force.
    URL encoded (`auth0|abc` becomes `auth0%7Cabc`). Headscale stores that identifier when you sign
    in to the tailnet with the same identity provider. Without such a user, both lists stay empty and
    the page says so.
-2. A reference names you when it equals your e-mail address, your user name or your provider
-   identifier, each with `@` appended when it has none. Empty fields never match.
+2. A reference names you as Headscale resolves it: one trailing `@` is dropped, and the rest must
+   equal your provider identifier, your e-mail address or your user name. A provider identifier
+   match counts at once. A reference that matches more than one user by e-mail or name names
+   nobody. Empty fields never match. A user name that contains `@` (an Entra sign-in name, for
+   example) is therefore written with a second `@`: `Ada.Lovelace@example.com@`.
 3. Your policy groups are the groups that list such a reference.
 4. The page reads all `grants` and all `acls` with `action: accept`.
 5. **Personal**: `src` names you or one of your groups. **For everyone**: `src` names

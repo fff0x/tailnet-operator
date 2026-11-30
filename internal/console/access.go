@@ -53,12 +53,31 @@ type tailnetObjects struct {
 	grants    []tnv1.TailnetGrant
 }
 
-// userRef applies Headscale's rule: a user reference has an "@", appended when the value has none.
-func userRef(v string) string {
-	if v == "" || strings.Contains(v, "@") {
-		return v
+// resolveUser applies Headscale's rule (hscontrol/policy/v2 Username.resolveUser at v0.29.7): one
+// trailing "@" is dropped, a provider identifier equal to the rest wins at once, otherwise exactly
+// one user whose e-mail or name equals it. Two such users, an empty rest or empty fields name
+// nobody (nil).
+func resolveUser(ref string, users []headscale.User) *headscale.User {
+	want := strings.TrimSuffix(ref, "@")
+	if want == "" {
+		return nil
 	}
-	return v + "@"
+	var found *headscale.User
+	matches := 0
+	for i := range users {
+		u := &users[i]
+		if u.ProviderID == want {
+			return u
+		}
+		if u.Email == want || u.Name == want {
+			found = u
+			matches++
+		}
+	}
+	if matches != 1 {
+		return nil
+	}
+	return found
 }
 
 // providerID builds the identifier exactly as Headscale does (hscontrol/types at v0.29.6,
@@ -163,8 +182,9 @@ func parseLive(doc string) (map[string][]string, []liveRule, error) {
 // evaluate sorts the live rules of one Tailnet into the two lists of "My access":
 //  1. The person is the Headscale user whose providerId is the one Headscale builds from the
 //     issuer and the subject (providerID). Without one, both lists stay empty.
-//  2. A reference means the person when it equals the user's e-mail, name or providerId, each
-//     with "@" appended when it has none. Empty fields never match.
+//  2. A reference means the person when, without one trailing "@", it equals the user's
+//     providerId, e-mail or name. A providerId match counts at once. A reference that matches
+//     more than one user by e-mail or name means nobody. Empty fields never match (resolveUser).
 //  3. The person's policy groups are the groups that list such a reference.
 //  4. All grants and all accepting ACLs of the live policy count.
 //  5. Personal: src names the person or one of their groups. For everyone: src names
@@ -188,15 +208,10 @@ func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs
 		sec.Unknown = true
 		return nil
 	}
-	refs := map[string]bool{}
-	for _, v := range []string{me.Email, me.Name, me.ProviderID} {
-		if v != "" {
-			refs[userRef(v)] = true
-		}
-	}
+	isMe := func(ref string) bool { return resolveUser(ref, data.Users) == me }
 	mine := map[string]bool{}
 	for name, members := range groups {
-		if slices.ContainsFunc(members, func(m string) bool { return refs[m] }) {
+		if slices.ContainsFunc(members, isMe) {
 			mine[name] = true
 		}
 	}
@@ -204,7 +219,7 @@ func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs
 		var personal, everyone []string
 		for _, s := range r.src {
 			switch {
-			case refs[s]:
+			case strings.Contains(s, "@") && isMe(s):
 				if !slices.Contains(personal, "you") {
 					personal = append(personal, "you")
 				}
@@ -219,7 +234,7 @@ func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs
 		}
 		row := accessRow{Ports: r.ports, Origin: "Policy"}
 		for _, d := range r.dst {
-			row.Targets = append(row.Targets, describe(d, refs, objs))
+			row.Targets = append(row.Targets, describe(d, isMe, objs))
 		}
 		if r.grant {
 			row.Origin, row.Expires = origin(r, objs, now)
@@ -236,11 +251,11 @@ func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs
 }
 
 // describe never shows another person's reference: a user destination is masked.
-func describe(d string, refs map[string]bool, objs tailnetObjects) target {
-	switch {
-	case refs[d]:
-		return target{Value: "your devices", Masked: true}
-	case strings.Contains(d, "@"):
+func describe(d string, isMe func(string) bool, objs tailnetObjects) target {
+	if strings.Contains(d, "@") {
+		if isMe(d) {
+			return target{Value: "your devices", Masked: true}
+		}
 		return target{Value: "a user's devices", Masked: true}
 	}
 	t := target{Value: d}
