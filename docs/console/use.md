@@ -1,0 +1,93 @@
+---
+title: "Read the overview and My access"
+weight: 20
+description: "What the overview map shows, how the pages update themselves, and how My access finds the rules of the live policy that name the signed-in person."
+---
+
+Both roles see the overview and **My access**.
+
+## Map
+
+The overview draws one SVG map per Tailnet, rendered by the server. The hub is on the left, one
+box per `spec.policy.spokes[]` entry on the right, sorted by name, with a line from the hub to each
+spoke.
+
+1. The hub box shows the Tailnet's server, Headscale version, policy mode and `PolicyApplied`, then
+   its TailnetIngresses and TailnetSites.
+2. A spoke box shows `SpokeReachable`, `SpokeFragmentValid`, `SpokeFragmentApproved`, whether a
+   change is pending, and the spoke's tags. A spoke the hub cannot reach is drawn dashed.
+3. A spoke tag is the tag of a tagged node or a `tag:` destination of a live rule. It belongs to
+   the first spoke, by name, whose `tagPatterns` match it (default `tag:*-<spoke>-*`); a tag no
+   spoke matches is not drawn. The tags of the hub's own ingresses never count. The details of a
+   tag list the ports of all live rules with that tag as destination.
+4. A square shows `Ready` (green true, red false, grey unknown). An ingress also has a circle for
+   its node: filled when a node with its tag is online, a red ring when nodes exist but none is
+   online, a grey ring when the console API knows no node with the tag. A spoke tag has only the
+   square, which shows that node state (green online, red offline, grey unknown).
+5. A list shows at most 12 entries, sorted by name. Above that, a last field says `+N more` and,
+   when some hidden entries are not ready, `, k not ready`. The tables below list everything.
+
+Hover, focus or tap an entry for its details (ports, hosts, condition, node state). The map shows
+no user references, node names, rule sources or owners. When the console API does not answer for a
+Tailnet within 3 seconds, the map says so: node state is unknown and the spoke boxes show no tags.
+While a Tailnet is in `DryRun`, the operator does not write the spoke fragments to the live policy:
+a spoke tag whose rules are not live appears only through its nodes, without ports.
+
+## Live updates
+
+Three pages load `/static/console.js`, the console's only script: the overview, **Grants** and
+**Requests**. Every 10 seconds the script fetches the page again; it pauses while the browser tab
+is hidden. The line under the heading shows the time of the last check, or that the console is
+unreachable and the page shows the last state.
+
+- The **overview** replaces the map and the tables when they changed. It waits, and says so, while
+  an entry inside them has the focus.
+- **Grants** and **Requests** never replace their rows, so no button moves under the pointer. When
+  the list changed since the page loaded, a notice above it asks to reload. The time a grant has
+  left does not count as a change. The number of undecided requests next to **Requests** in the
+  navigation follows every check.
+
+When the session has expired, the script stops and shows a notice with a sign-in link: on the
+overview in place of the map and the tables, on **Grants** and **Requests** above the lists, which
+stay. Without JavaScript every page works as before and shows the state of its load. **My access**,
+**New grant**, **New request** and **Audit log** load no script.
+
+The Content Security Policy allows scripts and fetches from the console's own origin only
+(`script-src 'self'; connect-src 'self'`), and no inline script or style.
+
+## My access
+
+The page has one section per Tailnet, with two lists. It evaluates the live policy that Headscale
+serves, not the rendered one, so a `DryRun` Tailnet shows what is in force.
+
+1. You are the Headscale user whose provider identifier is the one Headscale builds from the
+   console's issuer and your `sub` claim: both joined by one `/`, empty path segments dropped, the
+   URL encoded (`auth0|abc` becomes `auth0%7Cabc`). Headscale stores that identifier when you sign
+   in to the tailnet with the same identity provider. Without such a user, both lists stay empty and
+   the page says so.
+2. A reference names you when it equals your e-mail address, your user name or your provider
+   identifier, each with `@` appended when it has none. Empty fields never match.
+3. Your policy groups are the groups that list such a reference.
+4. The page reads all `grants` and all `acls` with `action: accept`.
+5. **Personal**: `src` names you or one of your groups. **For everyone**: `src` names
+   `autogroup:member` or `*`, and the rule is not personal.
+6. Tags, hosts, addresses, `autogroup:tagged` and `autogroup:danger-all` name devices, not people;
+   such rules do not appear.
+
+Each row shows the destinations and ports as the rule writes them, with the name of a known
+ingress or site, the entry of `src` that matched (`you`, a group, `autogroup:member` or `*`), the
+origin and, for a grant with `expiresAt`, the remaining time. An ACL gives one row per distinct set
+of ports, with exactly the destinations that have these ports. Another person's reference never
+appears: a destination that names a user shows as "a user's devices".
+
+The origin is a comparison, not a record:
+
+| Origin | When |
+| --- | --- |
+| `TailnetGrant <name>` | A grant with `Ready=True` has the same destinations and ports, and its `sources` contain the rule's sources |
+| `TailnetIngress <namespace>/<name>` | Otherwise, an ingress whose tag is the only destination, with the same ports, and whose `allowFrom` contains the rule's sources |
+| `Policy` | Everything else: the base policy or a spoke fragment |
+
+A grant or ingress with exactly the rule's sources is preferred to one that only contains them.
+A base-policy rule that equals a grant's rule therefore shows the grant and its expiry, although
+the rule stays after the grant expires. SSH rules, `via` and app capabilities are not shown.

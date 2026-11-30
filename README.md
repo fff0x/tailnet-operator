@@ -51,7 +51,7 @@ Go · [controller-runtime](https://github.com/kubernetes-sigs/controller-runtime
   pinned in a state Secret and immutable receipts; **fresh-only** — it creates a new node and never
   adopts, restarts or replaces one. Suspended by default.
 - **`TailnetAccessRequest`** (cluster-scoped) — a request for a `TailnetGrant` or its extension,
-  written and decided in the [console](docs/how-to/console.md); the operator ignores it.
+  written and decided in the [console](docs/console/_index.md); the operator ignores it.
 - **The tag is the authorization.** Each CR is its own node with its own tag; the policy's grants for
   that tag decide what it may reach (egress) or who may reach it (ingress). Without
   `Tailnet.spec.policy` the operator only *reads* the policy and reports what is missing; with it, the
@@ -147,7 +147,7 @@ Metrics (operator TCP 8080, agents TCP 9080) and the bundled alerts with their r
 Six reconcilers (Tailnet, Egress, Ingress, Gateway, DNS, Policy) turn CRs into desired state
 applied with server-side apply; one agent pod per CR is a userspace tsnet node, the same image
 carrying `/tailnet-operator` and `/tailnet-agent`. The optional
-[console](docs/how-to/console.md) (`/tailnet-console`), read-only unless its admins manage
+[console](docs/console/_index.md) (`/tailnet-console`), read-only unless its admins manage
 TailnetGrants and access requests behind an audit log, is in that image too. The full walk-through — key rotation, route
 diagnosis, policy rendering and replay, the data plane — is
 [Model and how it works](docs/explanation/model.md#how-it-works).

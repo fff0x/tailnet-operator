@@ -169,7 +169,7 @@ has no Headscale key: users, tagged nodes and the live policy come from the oper
 API, which every operator replica serves and which admits only the console's ServiceAccount. The
 server renders the overview's map as SVG; the browser fetches the page again every 10 seconds, so
 no update channel exists beyond plain GETs. The admin publishes the console with a
-`TailnetIngress` in `mode: http` ([Console](../how-to/console.md)).
+`TailnetIngress` in `mode: http` ([Console](../console/_index.md)).
 
 ## What the operator creates
 

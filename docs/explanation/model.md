@@ -36,7 +36,7 @@ Diagrams of the resulting shape, one per scenario, and the full list of objects 
   policy-owning cluster. The operator renders one grant and removes it at `expiresAt` by its own
   clock. The kind is administrative: a grant bypasses `allowFrom`.
 - **`TailnetAccessRequest`** (cluster-scoped) — a person's request for a `TailnetGrant` or for a new
-  expiry of one, written and decided only in the [console](../how-to/console.md#requests). The
+  expiry of one, written and decided only in the [console](../console/access-management.md#requests). The
   operator does not read it and no reconciler acts on it: an approved request becomes a
   `TailnetGrant`. Its status names nobody; the approvals are in the console's audit log.
 - **`TailnetGateway`** (cluster-scoped) — the subnet router and split-DNS resolver as a CR: one

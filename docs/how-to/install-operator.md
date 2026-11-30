@@ -142,7 +142,7 @@ on TCP 9080 in every namespace. Agent pods get their own generated policies rega
 With `console.enabled`, the chart also isolates the console pod for the same provider and requires
 `console.networkPolicy.idpCIDRs`, the addresses of the identity provider. With `provider:
 kubernetes` the operator's policy admits the console on TCP 8082
-([Console § Network policy](console.md#network-policy)).
+([Console § Network policy](../console/setup.md#network-policy)).
 
 ## Kustomize
 

@@ -85,7 +85,8 @@ code. Versions and the preflight matrix are in [Compatibility](compatibility.md)
 | "My access" and the map's node state can be up to 15 seconds old. | The console keeps each answer of the console API, and each error, for 15 seconds. | Wait for the next update or reload. |
 | The map shows at most 12 entries per list, and only the first spoke whose patterns match a tag. | One fixed layout per Tailnet; overlapping `tagPatterns` have no single owner. | The tables list every ingress and site; keep spoke patterns disjoint. |
 | In `DryRun` a spoke tag whose rules are not live appears on the map only through its nodes, without ports. | The map reads the live policy, which gets the spoke fragments only when the operator writes it (`Apply`). | Read the rendered policy ConfigMap for the ports. |
-| Live updates poll the whole page every 10 seconds. | No server push; the console renders the page again for every update. | Close idle tabs; polling pauses while a tab is hidden. |
+| The overview, Grants and Requests poll the whole page every 10 seconds. | No server push; the console renders the page again for every check. | Close idle tabs; polling pauses while a tab is hidden. |
+| Grants and Requests do not update their rows; a notice asks to reload. | A row that moved under the pointer could approve, reject or revoke the wrong entry, and a chosen duration would reset. | Reload the page. |
 | **One replica**; a restart signs everybody out. | The session key lives in memory only, so no Secret holds it and no second replica could open its cookies. | Sign in again after a rollout. |
 | A session stays valid for its hour after the person leaves the group or the IdP. | The console checks the groups at sign-in only and keeps no refresh token. | Remove the person from the console ingress's `allowFrom` source group to cut access at the network level. |
 | Sign-out ends the console session only. | No RP-initiated logout at the IdP. | Sign out at the IdP as well. |
