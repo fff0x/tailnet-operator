@@ -37,8 +37,17 @@ a spoke tag whose rules are not live appears only through its nodes, without por
 
 Every page with a table loads `/static/console.js`, the console's only script: the overview,
 **Grants**, **Requests**, **My access** and **Audit log**. Under a table wider than its panel the
-script puts a scrollbar that stays at the bottom of the window while the table is in view, so a
-long list scrolls sideways without a trip to its end.
+script puts a bar that stays at the bottom of the window while the table is in view, so a long
+list scrolls sideways without a trip to its end:
+
+- The bar shows as long as the table is wider than its panel. Drag its handle, or click beside
+  the handle to move by most of a panel width. The touchpad, Shift and the wheel, and a swipe on
+  the table work as before.
+- The table fades out at each edge that hides more of it.
+
+In the **Audit log** the script marks every row of the grant under the pointer, so the history of
+one grant stands out: its requests, approvals, creation, extensions and end. It marks the rows of
+the page shown, not those of older pages.
 
 On the overview, **Grants** and **Requests** the script fetches the page again every 10 seconds;
 it pauses while the browser tab is hidden. The line under the heading shows the time of the last
@@ -70,8 +79,8 @@ view:
 
 - **Simple**, the default, lists the destinations the personal rules give you: one row per
   destination, equal rows once, by name. **Access to** is the application (the namespace of an
-  ingress), the site or the destination as written; **Address** the ingress's host names or the
-  site's prefix.
+  ingress), the site or the destination as written; **Address** the ingress's host names, one
+  per line, or the site's prefix.
 - **Advanced** (`/access?view=advanced`) has the two lists **Personal** and **For everyone**, one
   row per rule, with the entry of `src` that matched and the object behind the source.
 
@@ -106,7 +115,7 @@ on only while the live policy equals the render:
 | --- | --- | --- | --- |
 | Console | — | `TailnetGrant <name>` | A TailnetGrant the console created (label `app.kubernetes.io/managed-by: tailnet-console`) |
 | Operator CR | `application <namespace>` for an ingress or egress | `TailnetGrant <name>`, `TailnetIngress <namespace>/<name>` | Another TailnetGrant, a TailnetIngress or a TailnetEgress |
-| Spoke | the spoke | the spoke | A spoke's fragment (or a committed fragment ConfigMap) |
+| Spoke: `<spoke>` | — | — | A spoke's fragment (or a committed fragment ConfigMap); the spoke's name stands in the label |
 | Base policy | — | — | A rule the record does not list, every ACL included |
 | unknown | — | — | No record: the live policy differs from the render (`DryRun`, file mode, a spoke, an older operator) |
 

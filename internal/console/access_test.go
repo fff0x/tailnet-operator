@@ -54,7 +54,7 @@ func accessObjects() tailnetObjects {
 	return tailnetObjects{
 		ingresses: []tnv1.TailnetIngress{{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "wiki"},
 			Spec:   tnv1.TailnetIngressSpec{AllowFrom: []string{"alice@", "group:ops"}, Exposes: []tnv1.Expose{{Port: 443}}},
-			Status: tnv1.TailnetIngressStatus{Tag: "tag:wiki", Hosts: []string{"wiki.tail.example"}}}},
+			Status: tnv1.TailnetIngressStatus{Tag: "tag:wiki", Hosts: []string{"wiki.tail.example", "wiki-alt.tail.example"}}}},
 		sites: []tnv1.TailnetSite{{ObjectMeta: metav1.ObjectMeta{Name: "office"},
 			Spec: tnv1.TailnetSiteSpec{Prefixes: []tnv1.GatewayPrefix{"10.20.0.0/16"}}}},
 		grants: []tnv1.TailnetGrant{
@@ -95,11 +95,11 @@ func TestAccessRule(t *testing.T) {
 		via, target, name, source string
 		expires                   detailed
 	}{
-		"443":  {"you", "tag:wiki", "ingress apps/wiki (wiki.tail.example)", "TailnetIngress apps/wiki", detailed{}}, // user name
-		"5432": {"you", "tag:db", "", "TailnetGrant db-alice", detailed{"2h 30m", "2026-11-27 12:30 UTC"}},           // e-mail
-		"22":   {"you", "10.20.0.0/16", "site office", "Base policy", detailed{}},                                    // providerId
-		"8001": {"group:staff", "tag:ci", "", "Base policy", detailed{}},                                             // own group
-		"8005": {"group:pid", "your devices", "", "Base policy", detailed{}},                                         // personal wins over everyone
+		"443":  {"you", "tag:wiki", "ingress apps/wiki (wiki.tail.example, wiki-alt.tail.example)", "TailnetIngress apps/wiki", detailed{}}, // user name
+		"5432": {"you", "tag:db", "", "TailnetGrant db-alice", detailed{"2h 30m", "2026-11-27 12:30 UTC"}},                                  // e-mail
+		"22":   {"you", "10.20.0.0/16", "site office", "Base policy", detailed{}},                                                           // providerId
+		"8001": {"group:staff", "tag:ci", "", "Base policy", detailed{}},                                                                    // own group
+		"8005": {"group:pid", "your devices", "", "Base policy", detailed{}},                                                                // personal wins over everyone
 	} {
 		r, ok := personal[port]
 		if !ok || join(r.Via) != want.via || r.Targets[0].Value != want.target || r.Targets[0].Name != want.name ||
@@ -124,12 +124,12 @@ func TestAccessRule(t *testing.T) {
 	if sec.Unknown {
 		t.Error("person not found")
 	}
-	// The simple view: one row per personal destination, equal rows once, by title.
+	// The simple view: one row per personal destination, equal rows once, by title; one host per line.
 	var simple []string
 	for _, r := range sec.Simple {
 		simple = append(simple, r.Target.Title+"|"+r.Target.Address+"|"+join(r.Ports)+"|"+r.Source.Label+"|"+r.Source.Detail)
 	}
-	if want := "apps|wiki.tail.example|tcp:443|Operator CR|application apps; " +
+	if want := "apps|wiki.tail.example\nwiki-alt.tail.example|tcp:443|Operator CR|application apps; " +
 		"site office|10.20.0.0/16|tcp:22|Base policy|; " +
 		"tag:ci||tcp:8001|Base policy|; tag:db||tcp:5432|Operator CR|; tag:git||2222,8006|Base policy|; " +
 		"your devices||tcp:8005|Base policy|"; strings.Join(simple, "; ") != want {
@@ -304,17 +304,17 @@ func TestAccessSource(t *testing.T) {
 		want    source
 		expires string
 	}{
-		{rule("tcp:1", true), record, source{"console", "Console", "", "TailnetGrant console-ab12"}, "1h 00m"},
-		{rule("tcp:2", true), record, source{"cr", "Operator CR", "", "TailnetGrant from-git"}, ""},
-		{rule("tcp:3", true), record, source{"cr", "Operator CR", "application shop", "TailnetIngress shop/db"}, ""},
-		{rule("tcp:4", true), record, source{"cr", "Operator CR", "application billing", "TailnetEgress billing/oracle"}, ""},
-		{rule("tcp:5", true), record, source{"spoke", "Spoke", "kc", "kc"}, ""},
-		{rule("tcp:6", true), record, source{"cr", "Operator CR", "", "TailnetGrant gone"}, ""}, // not in the cache yet
-		{rule("tcp:7", true), record, source{"unknown", "unknown", "", ""}, ""},
-		{rule("tcp:8", true), record, source{"base", "Base policy", "", ""}, ""},  // not recorded
-		{rule("tcp:9", false), record, source{"base", "Base policy", "", ""}, ""}, // an ACL is never recorded
-		{rule("tcp:8", true), map[string]policy.Origin{}, source{"base", "Base policy", "", ""}, ""},
-		{rule("tcp:1", true), nil, source{"unknown", "unknown", "", ""}, ""}, // no record
+		{rule("tcp:1", true), record, source{"console", "Console", "", "TailnetGrant console-ab12", ""}, "1h 00m"},
+		{rule("tcp:2", true), record, source{"cr", "Operator CR", "", "TailnetGrant from-git", ""}, ""},
+		{rule("tcp:3", true), record, source{"cr", "Operator CR", "application shop", "TailnetIngress shop/db", ""}, ""},
+		{rule("tcp:4", true), record, source{"cr", "Operator CR", "application billing", "TailnetEgress billing/oracle", ""}, ""},
+		{rule("tcp:5", true), record, source{"spoke", "Spoke", "", "", "kc"}, ""},
+		{rule("tcp:6", true), record, source{"cr", "Operator CR", "", "TailnetGrant gone", ""}, ""}, // not in the cache yet
+		{rule("tcp:7", true), record, source{"unknown", "unknown", "", "", ""}, ""},
+		{rule("tcp:8", true), record, source{"base", "Base policy", "", "", ""}, ""},  // not recorded
+		{rule("tcp:9", false), record, source{"base", "Base policy", "", "", ""}, ""}, // an ACL is never recorded
+		{rule("tcp:8", true), map[string]policy.Origin{}, source{"base", "Base policy", "", "", ""}, ""},
+		{rule("tcp:1", true), nil, source{"unknown", "unknown", "", "", ""}, ""}, // no record
 	} {
 		got, expires := sourceOf(tc.rule, tc.origins, objs, accessNow)
 		if got != tc.want || expires.Text != tc.expires {
@@ -355,24 +355,28 @@ func TestAccessPage(t *testing.T) {
 	})
 	policy, _ := json.Marshal(`{"groups":{"group:ops":["bob@"]},"grants":[` +
 		`{"src":["alice@","bob@example.com"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
+		`{"src":["alice@"],"dst":["tag:db-kc-1"],"ip":["tcp:5432"]},` +
 		`{"src":["group:ops"],"dst":["tag:secret-ops"],"ip":["tcp:9"]},` +
 		`{"src":["autogroup:member"],"dst":["bob@"],"ip":["tcp:22"]}]}`)
-	origins := `,"origins":[{"src":["alice@","bob@example.com"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetIngress","namespace":"apps","name":"wiki"}]`
+	origins := `,"origins":[{"src":["alice@","bob@example.com"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetIngress","namespace":"apps","name":"wiki"},` +
+		`{"src":["alice@"],"dst":["tag:db-kc-1"],"ip":["tcp:5432"],"kind":"Spoke","name":"kc"}]`
 	op, _, _ := fakeOperator(t, string(users), string(policy)+origins)
 	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
 	sc := cookie(c.signIn(t, flow{returnTo: "/access"}, map[string]any{"groups": []string{"users"}}), sessionCookie)
+	// A spoke's name stands in the badge, as written, with no line under it.
+	const spokeBadge = `<span class="badge badge--spoke">Spoke: <span class="badge__name">kc</span></span></td>`
 	for _, view := range []struct {
 		path, preview string
 		want, not     []string
 	}{
 		{"/access", "access.html",
-			[]string{"<th>Access to</th>", "<td>apps</td>", "<code>&lt;i&gt;wiki&lt;/i&gt;</code>", "badge--cr", "application apps",
-				`aria-current="page">Simple`, "advanced view"},
+			[]string{"<th>Access to</th>", "<td>apps</td>", `<td class="wrap lines"><code>&lt;i&gt;wiki&lt;/i&gt;</code>`, "badge--cr", "application apps",
+				spokeBadge, `aria-current="page">Simple`, "advanced view"},
 			[]string{"For everyone", "Matched by", "autogroup:member", "TailnetIngress apps/wiki"}},
 		{"/access?view=advanced", "access-advanced.html",
 			[]string{"<h3>Personal</h3>", "<h3>For everyone</h3>", "<th>Matched by</th>", "<th>Source</th>", "tag:wiki",
-				"ingress apps/wiki (&lt;i&gt;wiki&lt;/i&gt;)", "TailnetIngress apps/wiki", "autogroup:member", "a user&#39;s devices",
-				"Base policy", `aria-current="page">Advanced`},
+				`<span class="target__name wrap">ingress apps/wiki (&lt;i&gt;wiki&lt;/i&gt;)`, "TailnetIngress apps/wiki", "autogroup:member",
+				"a user&#39;s devices", "Base policy", spokeBadge, `aria-current="page">Advanced`},
 			[]string{"application apps"}},
 	} {
 		resp := c.do(t, http.MethodGet, view.path, []*http.Cookie{sc})

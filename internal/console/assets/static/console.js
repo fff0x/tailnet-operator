@@ -1,5 +1,6 @@
 // The page module of the pages with tables. Under every table that scrolls sideways it keeps a
-// scrollbar at the bottom of the window. On the overview it adds tooltips to the map and reloads
+// bar at the bottom of the window and fades the table's hidden edges. In the audit log it marks
+// the rows of the grant under the pointer. On the overview it adds tooltips to the map and reloads
 // the live parts periodically, each section on its own. On Grants and Requests it only checks:
 // when the list changed, a notice asks to reload, and the rows never move under the pointer.
 // Without the module the map keeps its native <title> tooltips, a table keeps its own scrollbar
@@ -38,29 +39,68 @@ function show(node) {
 
 // A table wider than its box scrolls under a bar that sticks to the bottom of the window while
 // the table is in view (position: sticky in the stylesheet); the table's own scrollbar gives way.
-// The script only keeps the bar's width and position equal to the table's.
+// The handle in the bar is as long as the share of the table in view, at least 40 px, and stands
+// where the table stands. An edge that hides more of the table fades (scroll--left, --right).
+function place(box) {
+  const bar = box.nextElementSibling;
+  if (!bar?.classList.contains("hbar")) return;
+  const over = box.scrollWidth - box.clientWidth;
+  bar.hidden = over <= 1;
+  box.classList.toggle("scroll--bar", !bar.hidden);
+  box.classList.toggle("scroll--left", !bar.hidden && box.scrollLeft > 1);
+  box.classList.toggle("scroll--right", !bar.hidden && box.scrollLeft < over - 1);
+  if (bar.hidden) return;
+  const thumb = bar.firstElementChild;
+  const width = Math.max(40, Math.round(box.clientWidth * box.clientWidth / box.scrollWidth));
+  thumb.style.width = `${width}px`;
+  thumb.style.transform = `translateX(${Math.round((box.clientWidth - width) * box.scrollLeft / over)}px)`;
+}
+
 const sized = new ResizeObserver((entries) => {
-  for (const { target } of entries) {
-    const box = target.closest(".scroll") ?? target;
-    const bar = box.nextElementSibling;
-    if (!bar?.classList.contains("hbar")) continue;
-    bar.firstElementChild.style.width = `${box.scrollWidth}px`;
-    bar.hidden = box.scrollWidth <= box.clientWidth;
-    box.classList.toggle("scroll--bar", !bar.hidden);
-    bar.scrollLeft = box.scrollLeft;
-  }
+  for (const { target } of entries) place(target.closest(".scroll"));
 });
+
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 function bars(within) {
   within.querySelectorAll(".scroll").forEach((box) => {
     const bar = document.createElement("div");
+    const thumb = document.createElement("div");
     bar.className = "hbar";
     bar.setAttribute("aria-hidden", "true");
     bar.hidden = true;
-    bar.append(document.createElement("div"));
+    thumb.className = "hbar__thumb";
+    bar.append(thumb);
     box.after(bar);
-    box.addEventListener("scroll", () => { bar.scrollLeft = box.scrollLeft; }, { passive: true });
-    bar.addEventListener("scroll", () => { box.scrollLeft = bar.scrollLeft; }, { passive: true });
+    box.addEventListener("scroll", () => place(box), { passive: true });
+    bar.addEventListener("wheel", (e) => { box.scrollLeft += e.deltaX; }, { passive: true });
+    // The handle drags the table; the pointer stays captured when it leaves the bar.
+    let dragged = false;
+    bar.addEventListener("pointerdown", (e) => {
+      dragged = false;
+      if (e.target !== thumb || e.button !== 0) return;
+      e.preventDefault();
+      const from = e.clientX;
+      const at = box.scrollLeft;
+      const ratio = (box.scrollWidth - box.clientWidth) / (box.clientWidth - thumb.offsetWidth);
+      const move = (m) => {
+        dragged = true;
+        box.scrollLeft = at + (m.clientX - from) * ratio;
+      };
+      bar.classList.add("hbar--drag");
+      thumb.setPointerCapture(e.pointerId);
+      thumb.addEventListener("pointermove", move);
+      thumb.addEventListener("lostpointercapture", () => {
+        thumb.removeEventListener("pointermove", move);
+        bar.classList.remove("hbar--drag");
+      }, { once: true });
+    });
+    // A click beside the handle moves the table by most of its width in view.
+    bar.addEventListener("click", (e) => {
+      if (dragged || e.target === thumb) return;
+      const left = e.clientX < thumb.getBoundingClientRect().left ? -0.9 : 0.9;
+      box.scrollBy({ left: left * box.clientWidth, behavior: calm.matches ? "auto" : "smooth" });
+    });
     sized.observe(box);
     if (box.firstElementChild) sized.observe(box.firstElementChild);
   });
@@ -93,6 +133,18 @@ document.addEventListener("click", (e) => { if (nodeOf(e)) show(nodeOf(e)); });
 document.addEventListener("pointerdown", (e) => { if (!nodeOf(e)) hide(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
 window.addEventListener("blur", hide);
+
+// In the audit log every row of the grant under the pointer is marked, so its history stands out.
+let same = "";
+function mark(grant) {
+  if (grant === same) return;
+  same = grant;
+  document.querySelectorAll("tr[data-grant]").forEach((row) => {
+    row.classList.toggle("row--same", grant !== "" && row.dataset.grant === grant);
+  });
+}
+document.addEventListener("pointerover", (e) => mark(e.target.closest?.("tr[data-grant]")?.dataset.grant ?? ""));
+document.documentElement.addEventListener("pointerleave", () => mark(""));
 
 function say(text) {
   if (status) status.textContent = text;

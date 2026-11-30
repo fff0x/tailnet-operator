@@ -71,6 +71,8 @@ h2 code { font-size: inherit; }
 .badge--cr { border-color: var(--site-brand); }
 .badge--unknown { color: var(--site-muted); border-style: dashed; }
 td .badge { display: inline-block; }
+/* A spoke's name stands in its badge as written. */
+.badge__name { text-transform: none; letter-spacing: 0; }
 
 .button {
   display: inline-block; padding: .4rem .8rem; border: 1px solid var(--site-border-interactive); border-radius: 0;
@@ -102,13 +104,24 @@ details.panel[open] > summary { margin-bottom: .75rem; }
 details.panel:not([open]) { padding-block: .875rem; }
 summary:focus-visible { outline: 2px solid var(--site-brand); outline-offset: 2px; }
 .scroll { overflow-x: auto; }
-/* The page module puts a bar under a table wider than its box. It sticks to the bottom of the
-   window while the table is in view and replaces the table's own scrollbar. */
-.hbar { position: sticky; bottom: 0; z-index: 1; overflow-x: auto; overflow-y: hidden; background: var(--site-surface); }
-.hbar > div { height: 1px; }
-.hbar[hidden] { display: none; }
+/* The page module puts a bar under a table wider than its box, in place of the table's own
+   scrollbar. The bar shows always, sticks to the bottom of the window while the table is in view,
+   and is a strip 1.25rem high to grab; the handle in it is thin and grows under the pointer. The
+   table fades out at each edge that hides more of it. */
 .scroll--bar { scrollbar-width: none; }
 .scroll--bar::-webkit-scrollbar { display: none; }
+.scroll--right { mask-image: linear-gradient(to left, transparent, #000 3rem); }
+.scroll--left { mask-image: linear-gradient(to right, transparent, #000 3rem); }
+.scroll--left.scroll--right { mask-image: linear-gradient(to right, transparent, #000 3rem, #000 calc(100% - 3rem), transparent); }
+.hbar { position: sticky; bottom: 0; z-index: 1; height: 1.25rem; background: var(--site-surface); cursor: pointer; }
+.hbar[hidden] { display: none; }
+.hbar::before { content: ""; position: absolute; inset: calc(50% - 1px) 0 auto; height: 2px; background: var(--site-border); }
+.hbar__thumb {
+  position: relative; height: 100%; padding: 7px 0; background: var(--site-muted) content-box;
+  cursor: grab; touch-action: none;
+}
+.hbar:hover .hbar__thumb, .hbar--drag .hbar__thumb { padding: 5px 0; background-color: var(--site-brand); }
+.hbar--drag, .hbar--drag .hbar__thumb { cursor: grabbing; }
 table { width: 100%; border-collapse: collapse; font-size: .9375rem; font-variant-numeric: tabular-nums; }
 /* A cell keeps its words on one line; a table that runs out of room scrolls sideways (.scroll).
    Only .wrap gives way: free text and long identifiers, which break anywhere. */
@@ -118,6 +131,12 @@ th, td {
 }
 .wrap { white-space: normal; overflow-wrap: anywhere; }
 td.wrap { min-width: 16rem; }
+/* A description under a name wraps between its words only, so its column is never narrower than
+   a word. The name under a destination of My access lists hosts and breaks anywhere. */
+.target__name.wrap { overflow-wrap: break-word; }
+.access .target__name.wrap { overflow-wrap: anywhere; min-width: 16rem; }
+/* A list with one entry per line; a line too long for its cell breaks. */
+.lines { white-space: pre-line; }
 /* The two tables of a tailnet's access share their column widths, so their columns stand under
    each other. ponytail: holds while every cell fits its share; guaranteed alignment needs one
    table with a row group per section. */
@@ -148,6 +167,9 @@ h3:first-of-type { margin-top: 0; }
 .heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .button--danger { border-color: var(--state-bad); color: var(--state-bad); }
 .inline { display: inline-flex; gap: .375rem; margin: 0 0 .375rem; }
+/* The audit log marks every row of the grant under the pointer; a broken row stays red. */
+.row--same td { background: color-mix(in srgb, var(--site-brand) 12%, transparent); }
+.row--same td:first-child { box-shadow: inset 2px 0 var(--site-brand); }
 .row--bad td { background: color-mix(in srgb, var(--state-bad) 8%, transparent); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* minmax(0, …): a select is as wide as its longest option and would push the column out of the panel. */
@@ -173,6 +195,7 @@ h3:first-of-type { margin-top: 0; }
 input[type="checkbox"] { accent-color: var(--site-brand); }
 
 .state { font-family: var(--mono); font-size: .875rem; white-space: nowrap; }
+p > .state { font-size: inherit; }
 .state::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .4rem; background: var(--site-border-strong); }
 .state--ok::before { background: var(--state-ok); }
 .state--bad { color: var(--state-bad); }
@@ -230,4 +253,5 @@ input[type="checkbox"] { accent-color: var(--site-brand); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .button, .nav a, tbody tr { transition: background-color .12s, border-color .12s, color .12s; }
+  .hbar__thumb { transition: padding .12s, background-color .12s; }
 }

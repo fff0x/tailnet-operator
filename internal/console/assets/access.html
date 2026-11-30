@@ -1,9 +1,9 @@
-{{define "source"}}<span class="badge badge--{{.Kind}}">{{.Label}}</span>{{end}}
+{{define "source"}}<span class="badge badge--{{.Kind}}">{{.Label}}{{with .Name}}: <span class="badge__name">{{.}}</span>{{end}}</span>{{end}}
 {{define "rows"}}
   <div class="scroll"><table class="access">
     <thead><tr><th>Destination</th><th>Ports</th><th>Matched by</th><th>Source</th><th>Expires</th></tr></thead>
     <tbody>{{range .}}<tr>
-      <td>{{range $i, $t := .Targets}}{{if $i}}<br>{{end}}{{if $t.Masked}}<span class="muted">{{$t.Value}}</span>{{else}}<code>{{$t.Value}}</code>{{end}}{{with $t.Name}}<span class="target__name">{{.}}</span>{{end}}{{end}}</td>
+      <td>{{range $i, $t := .Targets}}{{if $i}}<br>{{end}}{{if $t.Masked}}<span class="muted">{{$t.Value}}</span>{{else}}<code>{{$t.Value}}</code>{{end}}{{with $t.Name}}<span class="target__name wrap">{{.}}</span>{{end}}{{end}}</td>
       <td>{{template "list" .Ports}}</td><td>{{template "list" .Via}}</td>
       <td>{{template "source" .Source}}{{with .Source.Ref}}<span class="target__name">{{.}}</span>{{end}}</td><td>{{template "detail" .Expires}}</td>
     </tr>{{end}}</tbody>
@@ -14,7 +14,7 @@
     <thead><tr><th>Access to</th><th>Address</th><th>Ports</th><th>Source</th><th>Expires</th></tr></thead>
     <tbody>{{range .}}<tr>
       <td>{{if .Target.Masked}}<span class="muted">{{.Target.Title}}</span>{{else}}{{.Target.Title}}{{end}}</td>
-      <td>{{with .Target.Address}}<code>{{.}}</code>{{else}}<span class="muted">—</span>{{end}}</td>
+      <td class="wrap lines">{{with .Target.Address}}<code>{{.}}</code>{{else}}<span class="muted">—</span>{{end}}</td>
       <td>{{template "list" .Ports}}</td>
       <td>{{template "source" .Source}}{{with .Source.Detail}}<span class="target__name">{{.}}</span>{{end}}</td><td>{{template "detail" .Expires}}</td>
     </tr>{{end}}</tbody>

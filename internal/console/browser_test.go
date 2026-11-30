@@ -74,7 +74,9 @@ func TestBrowserLive(t *testing.T) {
 			}
 		}},
 		"scrollbar": {path: "/", keepSession: true, window: "480,800", setup: overview, verify: func(t *testing.T, _ *testConsole, dom string) {
-			if !strings.Contains(dom, `class="scroll scroll--bar"`) || !regexp.MustCompile(`<div class="hbar" aria-hidden="true"><div style="width: [1-9][0-9]*px;">`).MatchString(dom) {
+			// The table stands at its left edge: a handle in the bar and a fade on the right only.
+			if !strings.Contains(dom, `class="scroll scroll--bar scroll--right"`) || strings.Contains(dom, "scroll--left") ||
+				!regexp.MustCompile(`<div class="hbar" aria-hidden="true"><div class="hbar__thumb" style="width: [1-9][0-9]*px; transform: translateX\(0px\);">`).MatchString(dom) {
 				t.Errorf("no bar under a wide table:\n%s", dom)
 			}
 		}},

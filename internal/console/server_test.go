@@ -140,7 +140,7 @@ func TestGrantPagesEscapeAndLog(t *testing.T) {
 		"/grants/new": {"ingress apps/wiki (tag:wiki)", "spoke zeta tag:db-zeta-1", "site office (10.20.0.0/16)"},
 		"/grants/new?target=lab/ingress/apps/wiki": {`name="ports" value="443, 22"`, "Alice A · alice@example.com", "group:staff"},
 		"/grants/new?target=lab/site/office":       {`name="prefixes" value="10.20.0.0/16"`},
-		"/audit":                                   {"intact", "grant.create", testName, "&lt;img src=x"},
+		"/audit":                                   {"intact", "grant.create", testName, "&lt;img src=x", ` data-grant="console-`},
 	}
 	for path, wants := range pages {
 		resp := c.do(t, http.MethodGet, path, admin)

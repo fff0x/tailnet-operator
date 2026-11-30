@@ -4,6 +4,26 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Fixed
+
+- Console: the bar under a wide table is the console's own instead of a second native scrollbar,
+  which most browsers show only under the pointer. It shows as long as the table is wider than its
+  panel, has a strip 20 px high to grab, and its handle grows under the pointer. A click beside
+  the handle moves the table by most of a panel width. The table fades out at each edge that hides
+  more of it.
+- Console: **My access** shows the host names of an ingress one per line and wraps the name under
+  a destination of the advanced view, so a rule with many hosts no longer stretches the table.
+- Console: a description under a grant or request name wraps at word boundaries; it used to break
+  inside words when the column was narrow.
+- Console: the state in the **Chain** section of the audit log has the size of the sentence next
+  to it.
+
+### Changed
+
+- Console: the source label of a spoke's rule in **My access** carries the spoke's name
+  (`Spoke: kc`) instead of a line under the label.
+- Console: the audit log marks every row of the grant under the pointer.
+
 ## [0.28.4] - 2026-11-30
 
 ### Fixed

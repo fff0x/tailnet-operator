@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"testing"
@@ -54,6 +55,12 @@ func TestDemo(t *testing.T) {
 	objs = append(objs, &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "datacentre-hosts"},
 		Spec:   tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, Owner: "platform team", Prefixes: hosts},
 		Status: tnv1.TailnetSiteStatus{Conditions: []metav1.Condition{cond("Ready", "True", "Ready")}}})
+	// An ingress with many hosts, one of them long: the address column of My access must wrap.
+	objs = append(objs, &tnv1.TailnetIngress{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "storefront"},
+		Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, Exposes: []tnv1.Expose{{Name: "web", Mode: "http", Port: 443}}},
+		Status: tnv1.TailnetIngressStatus{Tag: "tag:shop", Conditions: []metav1.Condition{cond("Ready", "True", "Ready")},
+			Hosts: []string{"shop.tail.example", "checkout.shop.tail.example", "api.shop.tail.example", "admin.shop.tail.example",
+				"storefront-preview-feature-long-branch-name-0123456789.shop.staging.tail.example", "status.shop.tail.example"}}})
 	objs = append(objs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testAnchorCM}})
 	dir := t.TempDir()
 	c := newTestConsole(t, func(cfg *Config) { cfg.AuditDir, cfg.AuditAnchor, cfg.Namespace = dir, testAnchorCM, testNS }, objs...)
@@ -71,6 +78,7 @@ func TestDemo(t *testing.T) {
 	policy, _ := json.Marshal(`{"groups":{"group:staff":["Alice.Example@example.com@"]},"grants":[` +
 		`{"src":["Alice.Example@example.com@"],"dst":["tag:wiki"],"ip":["tcp:443","tcp:22"]},` +
 		`{"src":["Alice.Example@example.com@"],"dst":["tag:db-zeta-1"],"ip":["tcp:5432"]},` +
+		`{"src":["Alice.Example@example.com@"],"dst":["tag:shop"],"ip":["tcp:443"]},` +
 		`{"src":["group:staff"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
 		`{"src":["` + alice + `"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
 		`{"src":["Alice.Example@example.com@"],"dst":["10.20.0.0/16"],"ip":["tcp:3389"]},` +
@@ -79,6 +87,7 @@ func TestDemo(t *testing.T) {
 	origins := `,"origins":[` +
 		`{"src":["Alice.Example@example.com@"],"dst":["tag:wiki"],"ip":["tcp:443","tcp:22"],"kind":"TailnetIngress","namespace":"apps","name":"wiki"},` +
 		`{"src":["Alice.Example@example.com@"],"dst":["tag:db-zeta-1"],"ip":["tcp:5432"],"kind":"Spoke","name":"zeta"},` +
+		`{"src":["Alice.Example@example.com@"],"dst":["tag:shop"],"ip":["tcp:443"],"kind":"TailnetIngress","namespace":"shop","name":"storefront"},` +
 		`{"src":["group:staff"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetGrant","name":"staff-wiki"},` +
 		`{"src":["` + alice + `"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetGrant","name":"console-alice00001"}]`
 	op, _, _ := fakeOperator(t, string(users), string(policy)+origins)
@@ -88,7 +97,10 @@ func TestDemo(t *testing.T) {
 		"admin2": c.as(t, "bob", true)[0],
 		"user":   c.as(t, "carol", false)[0],
 	}
-	c.expect(t, "demo request", c.post(t, "/requests", []*http.Cookie{sessions["user"]}, wikiForm), http.StatusSeeOther)
+	// A description long enough to wrap, in a request and in a grant.
+	const long = "Access for the quarterly incident review of the storefront checkout, agreed with the platform team"
+	c.expect(t, "demo request", c.post(t, "/requests", []*http.Cookie{sessions["user"]},
+		url.Values{"target": wikiForm["target"], "ports": wikiForm["ports"], "duration": wikiForm["duration"], "description": {long}}), http.StatusSeeOther)
 	// Grants for the first observation: one from Git, Carol's and Alice's own and an expired one.
 	grant := func(name string, managed bool, expires time.Duration, source string) *tnv1.TailnetGrant {
 		g := &tnv1.TailnetGrant{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: tnv1.TailnetGrantSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"},
@@ -103,10 +115,20 @@ func TestDemo(t *testing.T) {
 	}
 	expired := grant("console-expired001", true, -48*time.Hour, c.id("bob")+"@")
 	expired.Status.Conditions = []metav1.Condition{cond("Ready", "False", "Expired")}
-	for _, g := range []*tnv1.TailnetGrant{grant("staff-wiki", false, 0, "group:staff"), grant("console-carol00001", true, 8*time.Hour, c.id("carol")+"@"),
+	carol := grant("console-carol00001", true, 8*time.Hour, c.id("carol")+"@")
+	carol.Spec.Description = long
+	for _, g := range []*tnv1.TailnetGrant{grant("staff-wiki", false, 0, "group:staff"), carol,
 		grant("console-alice00001", true, 4*time.Hour, alice), expired} {
 		if err := c.writer.Create(context.Background(), g); err != nil {
 			t.Fatal(err)
+		}
+	}
+	// Alice's grant has a history of several entries: an extension asked for and approved.
+	admin2 := []*http.Cookie{sessions["admin2"]}
+	c.expect(t, "demo extension", c.post(t, "/grants/console-alice00001/extend", []*http.Cookie{sessions["admin"]}, url.Values{"duration": {"24h"}}), http.StatusSeeOther)
+	for _, req := range c.requests(t) {
+		if req.Spec.GrantName == "console-alice00001" {
+			c.expect(t, "demo approval", c.post(t, "/requests/"+req.Name+"/approve", admin2, nil), http.StatusSeeOther)
 		}
 	}
 

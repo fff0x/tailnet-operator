@@ -93,7 +93,9 @@ code. Versions and the preflight matrix are in [Compatibility](compatibility.md)
 | Sign-out ends the console session only. | No RP-initiated logout at the IdP. | Sign out at the IdP as well. |
 | The page shows the state at load time without JavaScript. | Live updates need the page module. | Reload the page. |
 | A folded section of the overview opens again when the page is reloaded. | The console keeps no state per viewer. | Fold it again. |
-| Without JavaScript a wide table's scrollbar sits at the table's end. | The bar that stays in the window needs the page module. | Scroll the table with the touchpad or Shift and the wheel. |
+| Without JavaScript a wide table's scrollbar sits at the table's end, and no edge fades. | The bar that stays in the window and the fade need the page module. | Scroll the table with the touchpad or Shift and the wheel. |
+| The bar under a wide table cannot be reached with the keyboard. | It doubles the table's own scrolling and is hidden from assistive technology. | Scroll the table itself: touchpad, Shift and the wheel, or a swipe. |
+| The audit log marks the rows of one grant only on the page shown, only under a pointer and only with JavaScript. | The mark compares the rows in the browser. | Read the **Grant** column, or search the page for the grant's name. |
 | Without access management the console has no metrics, and the console API has none. | The console's two metrics need the audit log and the requests. | Watch the console log lines `access read failed` and `sign-in rejected`. |
 | The console NetworkPolicy needs the identity provider as CIDRs. | NetworkPolicy and `toCIDR` cannot select a hostname. | Update `console.networkPolicy.idpCIDRs` when the IdP's addresses change. |
 | The IdP needs a certificate from a public CA. | The scratch image carries the public roots only; no CA ConfigMap is mounted for the console. | Use a publicly trusted issuer certificate. |

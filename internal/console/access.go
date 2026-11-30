@@ -19,8 +19,8 @@ import (
 
 // target is one destination as written in the rule, with the name of a known ingress or site.
 // A masked target stands for a user destination and is prose, not a policy value. Title and
-// Address are what the simple view shows: an ingress's namespace and hosts, a site's name and
-// prefix, else the destination itself.
+// Address are what the simple view shows: an ingress's namespace and hosts (one per line), a
+// site's name and prefix, else the destination itself.
 type target struct {
 	Value, Name    string
 	Masked         bool
@@ -28,9 +28,10 @@ type target struct {
 }
 
 // source names what added a rule: Kind selects the badge, Detail is the simple view's addition
-// (application or spoke), Ref the advanced view's (the object).
+// (the application), Ref the advanced view's (the object). Name is the spoke of a spoke's rule;
+// it stands in the badge.
 type source struct {
-	Kind, Label, Detail, Ref string
+	Kind, Label, Detail, Ref, Name string
 }
 
 type accessRow struct {
@@ -295,7 +296,7 @@ func sourceOf(r liveRule, origins map[string]policy.Origin, objs tailnetObjects,
 	case policy.OriginIngress, policy.OriginEgress:
 		return source{Kind: "cr", Label: "Operator CR", Detail: "application " + o.Namespace, Ref: o.Kind + " " + o.Namespace + "/" + o.Name}, detailed{}
 	case policy.OriginSpoke:
-		return source{Kind: "spoke", Label: "Spoke", Detail: o.Name, Ref: o.Name}, detailed{}
+		return source{Kind: "spoke", Label: "Spoke", Name: o.Name}, detailed{}
 	}
 	return source{Kind: "unknown", Label: "unknown"}, detailed{}
 }
@@ -334,7 +335,7 @@ func describe(d string, isMe func(string) bool, objs tailnetObjects) target {
 			t.Title, t.Address = in.Namespace, d
 			if len(in.Status.Hosts) > 0 {
 				t.Name += " (" + strings.Join(in.Status.Hosts, ", ") + ")"
-				t.Address = strings.Join(in.Status.Hosts, ", ")
+				t.Address = strings.Join(in.Status.Hosts, "\n")
 			}
 			return t
 		}
