@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.28.5] - 2026-11-30
+
 ### Fixed
 
 - Console: the bar under a wide table is the console's own instead of a second native scrollbar,
