@@ -121,7 +121,7 @@ func resolveGrants(now time.Time, grants []tnv1.TailnetGrant, ingressTags, fragm
 				dst = append(dst, string(p))
 			}
 		}
-		in = append(in, policy.Grant{Sources: slices.Clone(g.Spec.Sources), Dst: dst, Ports: slices.Clone(g.Spec.Ports)})
+		in = append(in, policy.Grant{Name: g.Name, Sources: slices.Clone(g.Spec.Sources), Dst: dst, Ports: slices.Clone(g.Spec.Ports)})
 	}
 	return in, verdicts, nextExpiry(now, grants)
 }

@@ -36,7 +36,8 @@ func serviceAccountToken(t *testing.T, ctx context.Context, name string, audienc
 }
 
 // TestConsoleAPI: the real API server's TokenReview admits only the console's token for the
-// console audience, and the answer carries the Headscale users and the live policy.
+// console audience, and the answer carries the Headscale users and the live policy with the grant
+// origins of the render it equals.
 func TestConsoleAPI(t *testing.T) {
 	for _, version := range versions {
 		t.Run(version, func(t *testing.T) {
@@ -75,7 +76,7 @@ func TestConsoleAPI(t *testing.T) {
 			if code != http.StatusOK || json.Unmarshal([]byte(body), &users) != nil || len(users.Users) != 1 || users.Users[0].Name != "fixture" {
 				t.Fatalf("users: %d %s", code, body)
 			}
-			if code, body = call("/v1/tailnets/"+name+"/policy", console); code != http.StatusOK || !strings.Contains(body, "192.0.2.1:443") {
+			if code, body = call("/v1/tailnets/"+name+"/policy", console); code != http.StatusOK || !strings.Contains(body, "192.0.2.1:443") || !strings.Contains(body, `"origins":`) {
 				t.Fatalf("policy: %d %s", code, body)
 			}
 			if code, _ = call("/v1/tailnets/"+name+"/users", serviceAccountToken(t, ctx, "console")); code != http.StatusUnauthorized {

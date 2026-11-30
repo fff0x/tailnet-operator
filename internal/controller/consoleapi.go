@@ -9,6 +9,7 @@ import (
 	"time"
 
 	authv1 "k8s.io/api/authentication/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -17,6 +18,7 @@ import (
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
 	"tsunaro.io/tailnet-operator/internal/headscale"
 	operatormetrics "tsunaro.io/tailnet-operator/internal/metrics"
+	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
 // ConsoleAPIAudience is the audience of the projected ServiceAccount token the console presents.
@@ -44,14 +46,14 @@ type ConsoleNode struct {
 // Handler authenticates every request before routing it.
 func (a *ConsoleAPI) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/tailnets/{name}/users", a.serve(func(ctx context.Context, hs *headscale.Client) (any, error) {
+	mux.HandleFunc("GET /v1/tailnets/{name}/users", a.serve(func(ctx context.Context, hs *headscale.Client, _ *tnv1.Tailnet) (any, error) {
 		users, err := hs.ListUsers(ctx)
 		if users == nil {
 			users = []headscale.User{}
 		}
 		return map[string]any{"users": users}, err
 	}))
-	mux.HandleFunc("GET /v1/tailnets/{name}/nodes", a.serve(func(ctx context.Context, hs *headscale.Client) (any, error) {
+	mux.HandleFunc("GET /v1/tailnets/{name}/nodes", a.serve(func(ctx context.Context, hs *headscale.Client, _ *tnv1.Tailnet) (any, error) {
 		nodes, err := hs.ListNodes(ctx)
 		out := []ConsoleNode{}
 		for _, n := range nodes {
@@ -67,9 +69,15 @@ func (a *ConsoleAPI) Handler() http.Handler {
 		}
 		return map[string]any{"nodes": out}, err
 	}))
-	mux.HandleFunc("GET /v1/tailnets/{name}/policy", a.serve(func(ctx context.Context, hs *headscale.Client) (any, error) {
-		policy, err := hs.GetPolicy(ctx)
-		return map[string]string{"policy": policy}, err
+	mux.HandleFunc("GET /v1/tailnets/{name}/policy", a.serve(func(ctx context.Context, hs *headscale.Client, tn *tnv1.Tailnet) (any, error) {
+		live, err := hs.GetPolicy(ctx)
+		out := map[string]any{"policy": live}
+		if err == nil {
+			if origins := a.origins(ctx, tn, live); origins != nil {
+				out["origins"] = origins
+			}
+		}
+		return out, err
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -104,7 +112,32 @@ func (a *ConsoleAPI) authenticate(r *http.Request) int {
 	return http.StatusOK
 }
 
-func (a *ConsoleAPI) serve(read func(context.Context, *headscale.Client) (any, error)) http.HandlerFunc {
+// origins returns the grant origins of the Tailnet's render while the live policy equals it, and nil
+// otherwise: a record of another policy would name wrong origins. Only a rendered ConfigMap this
+// Tailnet owns counts.
+func (a *ConsoleAPI) origins(ctx context.Context, tn *tnv1.Tailnet, live string) json.RawMessage {
+	if tn.Spec.Policy.BaseConfigMap == "" || tn.Spec.Policy.Mode == "Export" {
+		return nil
+	}
+	var cm corev1.ConfigMap
+	if err := a.Client.Get(ctx, types.NamespacedName{Namespace: a.OperatorNamespace, Name: renderedConfigMap(tn)}, &cm); err != nil || !ownedBy(&cm, tn.UID) {
+		return nil
+	}
+	record, rendered := cm.Data[originsKey], cm.Data[policyKey]
+	if !json.Valid([]byte(record)) {
+		return nil
+	}
+	want, err := policy.Normalize([]byte(rendered))
+	if err != nil {
+		return nil
+	}
+	if got, err := policy.Normalize([]byte(live)); err != nil || got != want {
+		return nil
+	}
+	return json.RawMessage(record)
+}
+
+func (a *ConsoleAPI) serve(read func(context.Context, *headscale.Client, *tnv1.Tailnet) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		log := logf.FromContext(ctx).WithName("console-api")
@@ -128,7 +161,7 @@ func (a *ConsoleAPI) serve(read func(context.Context, *headscale.Client) (any, e
 		if apiURL == "" {
 			apiURL = tn.Spec.Server
 		}
-		body, err := read(ctx, headscale.New(apiURL, key, a.Metrics.Headscale(tn.Name)))
+		body, err := read(ctx, headscale.New(apiURL, key, a.Metrics.Headscale(tn.Name)), &tn)
 		if err != nil {
 			// headscale errors are sanitized; the upstream body is never read or forwarded.
 			log.Info("Headscale read failed", "tailnet", tn.Name, "error", err.Error())

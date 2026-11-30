@@ -473,3 +473,61 @@ func TestGrantDstTags(t *testing.T) {
 		t.Fatal("no fragments must yield no tags")
 	}
 }
+
+// Every added grant is recorded under what added it; a base grant is not, also where a CR implies
+// the same rule. An origin follows its grant through a dropped source and goes with a grant that
+// vanishes. Of two CRs with the same rule, the first to add it is the origin.
+func TestRenderOrigins(t *testing.T) {
+	const originBase = `{"groups":{"group:ops":["ops@"]},"tagOwners":{"tag:fabric":["group:ops"]},
+	  "grants":[{"src":["group:ops"],"dst":["tag:ingress-base"],"ip":["tcp:443"]}]}`
+	in := Inputs{
+		TagOwners: []string{"group:ops"}, IngressSourceAllowlist: []string{"group:*", "*@"},
+		Egresses: []Egress{{Namespace: "op", Name: "db", Tag: "tag:egress-db", Targets: []Target{{CIDR: "10.0.0.5/32", Port: 5432}}}},
+		Ingresses: []Ingress{
+			{Namespace: "apps", Name: "base-twin", Tag: "tag:ingress-base", AllowFrom: []string{"group:ops"}, Ports: []int32{443}},
+			{Namespace: "apps", Name: "wiki", Tag: "tag:ingress-wiki", AllowFrom: []string{"group:ops"}, Ports: []int32{443}},
+		},
+		Grants: []Grant{
+			{Name: "zz-twin", Sources: []string{"group:ops"}, Dst: []string{"tag:ingress-wiki"}, Ports: []int32{443}}, // equals the ingress's rule
+			{Name: "short", Sources: []string{"group:ghost", "ada@"}, Dst: []string{"tag:ingress-wiki"}, Ports: []int32{22}},
+			{Name: "gone", Sources: []string{"group:ghost"}, Dst: []string{"tag:ingress-wiki"}, Ports: []int32{23}},
+			{Name: "b-equal", Sources: []string{"ada@"}, Dst: []string{"tag:ingress-wiki"}, Ports: []int32{80}},
+			{Name: "a-equal", Sources: []string{"ada@"}, Dst: []string{"tag:ingress-wiki"}, Ports: []int32{80}},
+		},
+	}
+	frag := []byte(`{"grants":[{"src":["group:ops"],"dst":["tag:spoke-api"],"ip":["tcp:8080"]},
+	  {"src":["group:ops"],"dst":["tag:ingress-wiki"],"ip":["tcp:443"]}]}`)
+	out, record, _, err := RenderOrigins([]byte(originBase), in, []Fragment{{Name: "kc", Doc: frag}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _, _ := Render([]byte(originBase), in, frag)
+	if string(out) != string(plain) {
+		t.Fatal("RenderOrigins renders other than Render")
+	}
+	var got []string
+	for _, r := range record {
+		got = append(got, strings.Join(r.Dst, ",")+" "+strings.Join(r.IP, ",")+" "+strings.Join(r.Src, ",")+" <- "+r.Kind+" "+r.Namespace+"/"+r.Name)
+	}
+	want := []string{
+		"10.0.0.5/32 tcp:5432 tag:egress-db <- TailnetEgress op/db",
+		"tag:ingress-wiki tcp:443 group:ops <- TailnetIngress apps/wiki",
+		"tag:ingress-wiki tcp:22 ada@ <- TailnetGrant /short",
+		"tag:ingress-wiki tcp:80 ada@ <- TailnetGrant /a-equal",
+		"tag:spoke-api tcp:8080 group:ops <- Spoke /kc",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("record:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// Every recorded grant is in the render, and every rendered grant but the base one is recorded.
+	rendered := grantEntries(t, out)
+	if len(rendered) != len(record)+1 {
+		t.Errorf("%d rendered grants, %d recorded", len(rendered), len(record))
+	}
+	for _, r := range record {
+		g, _ := json.Marshal(map[string][]string{"dst": r.Dst, "ip": r.IP, "src": r.Src})
+		if !contains(rendered, string(g)) {
+			t.Errorf("recorded grant %s not rendered", g)
+		}
+	}
+}

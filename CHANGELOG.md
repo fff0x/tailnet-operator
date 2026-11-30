@@ -11,6 +11,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   whose name contains `@`, such as an Entra sign-in name written `name@domain@` in the policy,
   used to see no personal rule. A reference that two users share by e-mail or name names nobody.
 
+### Changed
+
+- Policy: the rendered ConfigMap records in key `origins` which TailnetEgress, TailnetIngress,
+  TailnetGrant or spoke fragment added each grant. The console API passes the record on with the
+  live policy while that policy equals the render.
+
 ## [0.28.3] - 2026-11-30
 
 ### Fixed

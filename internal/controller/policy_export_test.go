@@ -70,6 +70,9 @@ func TestPolicyExportSpoke(t *testing.T) {
 	if err := c.Get(context.Background(), types.NamespacedName{Namespace: "operator", Name: "corp-policy-fragment"}, &cm); err != nil {
 		t.Fatal(err)
 	}
+	if _, ok := cm.Data[originsKey]; ok {
+		t.Fatal("a fragment must not carry grant origins")
+	}
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(cm.Data[policyKey]), &doc); err != nil {
 		t.Fatal(err)
@@ -358,7 +361,7 @@ func TestPublishRenderAdoption(t *testing.T) {
 				Data: map[string]string{policyKey: "# stale"}}
 			c := fake.NewClientBuilder().WithScheme(s).WithObjects(tn, cm).Build()
 			r := TailnetPolicyReconciler{Client: c, Scheme: s, OperatorNamespace: "operator"}
-			conflict, err := r.publishRender(context.Background(), tn, "headscale-policy-rendered", "# new")
+			conflict, err := r.publishRender(context.Background(), tn, "headscale-policy-rendered", "# new", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

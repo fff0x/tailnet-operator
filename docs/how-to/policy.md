@@ -158,6 +158,17 @@ kubectl -n tailnet-system get cm headscale-policy-rendered -o jsonpath='{.data.p
 (`site/<name>`, see [Declare a site network](site-network.md)).
 `renderedHash == appliedHash` means Headscale runs exactly this document.
 
+Key `origins` of the same ConfigMap records what added each grant the base does not hold: a
+TailnetEgress, TailnetIngress or TailnetGrant (`kind`, `namespace`, `name`) or a spoke fragment
+(`kind: Spoke`, `name` = spoke or fragment ConfigMap). The console's **My access** names the
+source from it while the live policy equals the render; a spoke's fragment ConfigMap has no
+record.
+
+```sh
+kubectl -n tailnet-system get cm headscale-policy-rendered -o jsonpath='{.data.origins}' | jq -c '.[]'
+# {"src":["group:shop"],"dst":["tag:ingress-shop"],"ip":["tcp:5432"],"kind":"TailnetIngress","namespace":"shop","name":"db"}
+```
+
 ## Change the base policy (admin)
 
 *A new group needs SSH to the gateways.*

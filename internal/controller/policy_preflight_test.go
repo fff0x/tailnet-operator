@@ -99,6 +99,9 @@ func TestPolicyFileModeGuard(t *testing.T) {
 			if err := c.Get(context.Background(), types.NamespacedName{Namespace: "operator", Name: "base-rendered"}, &rendered); err != nil {
 				t.Fatal(err)
 			}
+			if rendered.Data[originsKey] != "[]" {
+				t.Fatalf("origins = %q, want the empty record", rendered.Data[originsKey])
+			}
 		})
 	}
 }

@@ -45,13 +45,13 @@ const (
 // that is unreachable or sends an invalid fragment keeps its last approved fragment merged: a hub
 // never drops a spoke's live grants because of a transient failure. Only the caller's status write
 // persists statuses; this function writes the hub-side copies (approved/pending ConfigMaps).
-func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.Tailnet, base []byte, in policy.Inputs) ([][]byte, []tnv1.SpokeStatus, error) {
+func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.Tailnet, base []byte, in policy.Inputs) ([]policy.Fragment, []tnv1.SpokeStatus, error) {
 	spokes := tn.Spec.Policy.Spokes
 	if err := r.pruneSpokeCopies(ctx, tn, spokes); err != nil {
 		return nil, nil, err
 	}
 	now := metav1.Now()
-	var frags [][]byte
+	var frags []policy.Fragment
 	var statuses []tnv1.SpokeStatus
 	for i := range spokes {
 		sp := &spokes[i]
@@ -167,7 +167,7 @@ func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.T
 			merge = intersectFragment(approved, fetched)
 		}
 		if merge != nil {
-			frags = append(frags, merge)
+			frags = append(frags, policy.Fragment{Name: sp.Name, Doc: merge})
 		}
 		statuses = append(statuses, st)
 	}

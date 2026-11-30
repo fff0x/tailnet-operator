@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -41,6 +42,9 @@ import (
 const (
 	// policyKey is the ConfigMap key of both the base and the rendered policy.
 	policyKey = "policy"
+	// originsKey of the rendered ConfigMap holds what added each grant (policy.GrantOrigin, JSON).
+	// A fragment ConfigMap has none.
+	originsKey = "origins"
 	// roleLabel tells the operator's ConfigMaps apart (dns hosts file vs rendered policy) so one
 	// feature switching off never deletes the other's output.
 	roleLabel        = "tsunaro.io/role"
@@ -198,7 +202,14 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	frags = append(frags, spokeFrags...)
+	fragments := make([]policy.Fragment, 0, len(frags)+len(spokeFrags))
+	for i, f := range frags {
+		fragments = append(fragments, policy.Fragment{Name: spec.FragmentConfigMaps[i], Doc: f})
+	}
+	fragments = append(fragments, spokeFrags...)
+	for _, f := range spokeFrags {
+		frags = append(frags, f.Doc)
+	}
 	// TailnetGrants: valid spoke ingress tags are known only now, after every fragment is in.
 	ingressTags := make([]string, 0, len(in.Ingresses))
 	for _, i := range in.Ingresses {
@@ -218,7 +229,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 		s, reason, msg := spokesReady(spokeStatuses)
 		setCond(&t.Status.Conditions, t.Generation, "SpokesReady", s, reason, msg)
 	}
-	rendered, sum, err := policy.Render([]byte(base), in, frags...)
+	rendered, origins, sum, err := policy.RenderOrigins([]byte(base), in, fragments)
 	if err != nil {
 		reason := "BaseInvalid"
 		switch {
@@ -241,11 +252,8 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	hash := policy.Hash(canonical)
 
 	// Publish for review (owner guard as for the hosts ConfigMap).
-	outName := spec.RenderedConfigMap
-	if outName == "" {
-		outName = spec.BaseConfigMap + "-rendered"
-	}
-	if conflict, err := r.publishRender(ctx, &tn, outName, string(rendered)); err != nil {
+	outName := renderedConfigMap(&tn)
+	if conflict, err := r.publishRender(ctx, &tn, outName, string(rendered), origins); err != nil {
 		return ctrl.Result{}, err
 	} else if conflict {
 		l.Error(nil, "rendered ConfigMap exists and is not owned by this Tailnet; refusing to overwrite", "configmap", outName)
@@ -431,7 +439,7 @@ func (r *TailnetPolicyReconciler) export(ctx context.Context, tn *tnv1.Tailnet) 
 	if outName == "" {
 		outName = tn.Name + "-policy-fragment"
 	}
-	if conflict, err := r.publishRender(ctx, tn, outName, string(rendered)); err != nil {
+	if conflict, err := r.publishRender(ctx, tn, outName, string(rendered), nil); err != nil {
 		return ctrl.Result{}, err
 	} else if conflict {
 		log.FromContext(ctx).Error(nil, "fragment ConfigMap exists and is not owned by this Tailnet; refusing to overwrite", "configmap", outName)
@@ -531,9 +539,10 @@ func truncateList(ss []string, n int) []string {
 	return append(append([]string(nil), ss[:n]...), "…")
 }
 
-// publishRender writes the rendered policy or fragment to outName under the owner guard. It reports
+// publishRender writes the rendered policy or fragment to outName under the owner guard, with the
+// grant origins of a rendered policy (nil for a fragment) in the same write. It reports
 // conflict=true when another owner holds the ConfigMap (the caller then requeues without writing).
-func (r *TailnetPolicyReconciler) publishRender(ctx context.Context, tn *tnv1.Tailnet, outName, rendered string) (conflict bool, err error) {
+func (r *TailnetPolicyReconciler) publishRender(ctx context.Context, tn *tnv1.Tailnet, outName, rendered string, origins []policy.GrantOrigin) (conflict bool, err error) {
 	var existing corev1.ConfigMap
 	err = r.Get(ctx, types.NamespacedName{Namespace: r.OperatorNamespace, Name: outName}, &existing)
 	// An ownerRef-less render/fragment ConfigMap of ours (e.g. left over a Tailnet re-create) is
@@ -550,10 +559,25 @@ func (r *TailnetPolicyReconciler) publishRender(ctx context.Context, tn *tnv1.Ta
 			Labels: map[string]string{"app.kubernetes.io/managed-by": fieldOwner, roleLabel: rolePolicyRender}},
 		Data: map[string]string{policyKey: rendered},
 	}
+	if origins != nil {
+		record, err := json.Marshal(origins)
+		if err != nil {
+			return false, err
+		}
+		cm.Data[originsKey] = string(record)
+	}
 	if err := controllerutil.SetControllerReference(tn, cm, r.Scheme); err != nil {
 		return false, err
 	}
 	return false, ssaApply(ctx, r.Client, cm)
+}
+
+// renderedConfigMap is the name of the ConfigMap (operator namespace) a hub publishes its render in.
+func renderedConfigMap(tn *tnv1.Tailnet) string {
+	if tn.Spec.Policy.RenderedConfigMap != "" {
+		return tn.Spec.Policy.RenderedConfigMap
+	}
+	return tn.Spec.Policy.BaseConfigMap + "-rendered"
 }
 
 // readFragments loads the policy fragments (operator namespace, key "policy") this hub merges. A
@@ -629,7 +653,7 @@ func (r *TailnetPolicyReconciler) collect(ctx context.Context, tn *tnv1.Tailnet)
 		if eg.Spec.TailnetRef.Name != tn.Name {
 			continue
 		}
-		e := policy.Egress{Tag: egressTag(tn, &eg)}
+		e := policy.Egress{Namespace: eg.Namespace, Name: eg.Name, Tag: egressTag(tn, &eg)}
 		for _, t := range eg.Spec.Targets {
 			addr, err := netip.ParseAddr(t.Address)
 			if err != nil {
@@ -654,7 +678,7 @@ func (r *TailnetPolicyReconciler) collect(ctx context.Context, tn *tnv1.Tailnet)
 		if ig.Spec.TailnetRef.Name != tn.Name {
 			continue
 		}
-		i := policy.Ingress{Tag: ingressTag(tn, &ig), AllowFrom: ig.Spec.AllowFrom}
+		i := policy.Ingress{Namespace: ig.Namespace, Name: ig.Name, Tag: ingressTag(tn, &ig), AllowFrom: ig.Spec.AllowFrom}
 		for _, ex := range ig.Spec.Exposes {
 			i.Ports = append(i.Ports, ex.Port)
 		}

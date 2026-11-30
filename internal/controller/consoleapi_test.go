@@ -170,3 +170,29 @@ func TestConsoleAPIResponseFields(t *testing.T) {
 		t.Fatalf("rejection reason not logged:\n%s", logs)
 	}
 }
+
+func TestConsoleAPIOrigins(t *testing.T) {
+	const rendered, record = `{"grants":[{"src":["*"],"dst":["tag:a"],"ip":["*"]}]}`, `[{"src":["*"],"dst":["tag:a"],"ip":["*"],"kind":"TailnetGrant","name":"g"}]`
+	tn := &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "corp", UID: "uid"}, Spec: tnv1.TailnetSpec{Policy: tnv1.PolicySpec{BaseConfigMap: "base"}}}
+	owned := []metav1.OwnerReference{{APIVersion: "tsunaro.io/v1alpha1", Kind: "Tailnet", Name: "corp", UID: "uid"}}
+	for _, tc := range []struct {
+		name, live, record string
+		owners             []metav1.OwnerReference
+		want               bool
+	}{
+		{"equal after normalising", `{ "grants": [ {"src":["*"],"dst":["tag:a"],"ip":["*"]} ] }`, record, owned, true},
+		{"live policy differs", `{"grants":[]}`, record, owned, false},
+		{"not owned", rendered, record, nil, false},
+		{"broken record", rendered, `[{`, owned, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "operator", Name: "base-rendered", OwnerReferences: tc.owners},
+				Data: map[string]string{policyKey: rendered, originsKey: tc.record}}
+			a := &ConsoleAPI{Client: fake.NewClientBuilder().WithScheme(exportScheme(t)).WithObjects(cm).Build(), OperatorNamespace: "operator"}
+			got := a.origins(context.Background(), tn, tc.live)
+			if (got != nil) != tc.want || (tc.want && string(got) != record) {
+				t.Fatalf("origins = %s, want record=%v", got, tc.want)
+			}
+		})
+	}
+}

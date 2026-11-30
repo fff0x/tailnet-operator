@@ -38,15 +38,17 @@ type Target struct {
 
 // Egress is one TailnetEgress as seen by the policy: its tag and TCP targets.
 type Egress struct {
-	Tag     string
-	Targets []Target
+	Namespace, Name string // origin of the egress's grants
+	Tag             string
+	Targets         []Target
 }
 
 // Ingress is one TailnetIngress: its tag, who may reach it and the ports it listens on.
 type Ingress struct {
-	Tag       string
-	AllowFrom []string
-	Ports     []int32
+	Namespace, Name string // origin of the ingress's grant
+	Tag             string
+	AllowFrom       []string
+	Ports           []int32
 }
 
 // Gateway is one TailnetGateway as seen by the policy: the tags its node carries and the canonical
@@ -67,9 +69,42 @@ type Site struct {
 // prefixes on which TCP ports. The destination is not checked here: the controller admits only
 // declared ingress tags and prefixes inside unblocked sites.
 type Grant struct {
+	Name    string // origin of the rendered grant
 	Sources []string
 	Dst     []string
 	Ports   []int32
+}
+
+// Origin names what added a grant to the rendered policy: a TailnetEgress, TailnetIngress or
+// TailnetGrant (Kind, Namespace, Name) or a spoke fragment (Kind Spoke, Name of the spoke or of
+// the fragment ConfigMap).
+type Origin struct {
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name"`
+}
+
+// Origin kinds.
+const (
+	OriginEgress  = "TailnetEgress"
+	OriginIngress = "TailnetIngress"
+	OriginGrant   = "TailnetGrant"
+	OriginSpoke   = "Spoke"
+)
+
+// GrantOrigin is one rendered grant as written (src, dst, ip) with its origin. A grant of the base
+// has none: the base is the admin's word, also where a CR implies the same grant.
+type GrantOrigin struct {
+	Src []string `json:"src"`
+	Dst []string `json:"dst"`
+	IP  []string `json:"ip"`
+	Origin
+}
+
+// Fragment is one spoke fragment and the name its grants are recorded under.
+type Fragment struct {
+	Name string
+	Doc  []byte
 }
 
 // Inputs is everything Render needs besides the base document.
@@ -111,26 +146,51 @@ func Allowed(src string, allowlist []string) bool {
 // this cluster's own entries always win), as indented JSON (comments of the base are not carried
 // over; they live in Git).
 func Render(base []byte, in Inputs, fragments ...[]byte) ([]byte, Summary, error) {
+	frags := make([]Fragment, len(fragments))
+	for i, f := range fragments {
+		frags[i] = Fragment{Doc: f}
+	}
+	out, _, sum, err := RenderOrigins(base, in, frags)
+	return out, sum, err
+}
+
+// RenderOrigins renders as Render does and also returns the origin of every grant it added, in the
+// order of the rendered grants. ponytail: an origin repeats its grant's src, dst and ip, so the
+// record is about as large as the generated grants (a ConfigMap holds 1 MiB); keying by a grant
+// hash would halve it.
+func RenderOrigins(base []byte, in Inputs, fragments []Fragment) ([]byte, []GrantOrigin, Summary, error) {
 	var sum Summary
 	doc, err := parse(base)
 	if err != nil {
-		return nil, sum, err
+		return nil, nil, sum, err
 	}
 	if _, ok := doc["tagOwners"].(map[string]any); !ok || (len(arr(doc["acls"])) == 0 && len(arr(doc["grants"])) == 0) {
-		return nil, sum, ErrEmpty
+		return nil, nil, sum, ErrEmpty
 	}
 	baseGrants := map[string]bool{}
 	for _, g := range arr(doc["grants"]) {
 		baseGrants[canon(g)] = true
 	}
-	generate(doc, in, &sum)
+	origins := map[string]Origin{}
+	generate(doc, in, &sum, origins)
 	for _, f := range fragments {
-		if err := mergeFragment(doc, f, &sum); err != nil {
-			return nil, sum, err
+		if err := mergeFragment(doc, f.Doc, &sum, origins, Origin{Kind: OriginSpoke, Name: f.Name}); err != nil {
+			return nil, nil, sum, err
 		}
 	}
-	dropUnknownSources(doc, baseGrants, &sum)
-	return marshal(doc, sum)
+	dropUnknownSources(doc, baseGrants, &sum, origins)
+	out, sum, err := marshal(doc, sum)
+	if err != nil {
+		return nil, nil, sum, err
+	}
+	record := []GrantOrigin{}
+	for _, g := range arr(doc["grants"]) {
+		if o, ok := origins[canon(g)]; ok {
+			gm, _ := g.(map[string]any)
+			record = append(record, GrantOrigin{Src: strs(gm["src"]), Dst: strs(gm["dst"]), IP: strs(gm["ip"]), Origin: o})
+		}
+	}
+	return out, record, sum, nil
 }
 
 // RenderFragment returns only what this Tailnet's CRs imply (tagOwners, autoApprovers.routes,
@@ -143,7 +203,7 @@ func RenderFragment(in Inputs) ([]byte, Summary, error) {
 		"autoApprovers": map[string]any{"routes": map[string]any{}},
 		"grants":        []any{},
 	}
-	generate(doc, in, &sum)
+	generate(doc, in, &sum, nil)
 	return marshal(doc, sum)
 }
 
@@ -156,8 +216,9 @@ func marshal(doc map[string]any, sum Summary) ([]byte, Summary, error) {
 }
 
 // generate appends the tagOwners, autoApprovers.routes and grants implied by in to doc, in place.
-// It relies only on doc being a map; missing tagOwners/autoApprovers/grants are created.
-func generate(doc map[string]any, in Inputs, sum *Summary) {
+// It relies only on doc being a map; missing tagOwners/autoApprovers/grants are created. A grant it
+// adds is recorded in origins, when that is not nil.
+func generate(doc map[string]any, in Inputs, sum *Summary, origins map[string]Origin) {
 	owners := ensureMap(doc, "tagOwners")
 
 	// tagOwners: declare every CR tag the base does not already own.
@@ -226,11 +287,14 @@ func generate(doc map[string]any, in Inputs, sum *Summary) {
 	for _, g := range grants {
 		seen[canon(g)] = true
 	}
-	add := func(g map[string]any) {
+	add := func(g map[string]any, o Origin) {
 		if k := canon(g); !seen[k] {
 			seen[k] = true
 			grants = append(grants, g)
 			sum.Grants++
+			if origins != nil {
+				origins[k] = o
+			}
 		}
 	}
 	for _, e := range in.Egresses {
@@ -245,7 +309,8 @@ func generate(doc map[string]any, in Inputs, sum *Summary) {
 		sort.Ints(ports)
 		for _, p := range ports {
 			dst := dedupe(byPort[int32(p)])
-			add(map[string]any{"src": []any{e.Tag}, "dst": toAny(dst), "ip": []any{fmt.Sprintf("tcp:%d", p)}})
+			add(map[string]any{"src": []any{e.Tag}, "dst": toAny(dst), "ip": []any{fmt.Sprintf("tcp:%d", p)}},
+				Origin{Kind: OriginEgress, Namespace: e.Namespace, Name: e.Name})
 		}
 	}
 	for _, i := range in.Ingresses {
@@ -263,19 +328,30 @@ func generate(doc map[string]any, in Inputs, sum *Summary) {
 			sum.Denied = append(sum.Denied, i.Tag)
 			continue
 		}
-		add(map[string]any{"src": toAny(dedupe(i.AllowFrom)), "dst": []any{i.Tag}, "ip": tcpPorts(i.Ports)})
+		add(map[string]any{"src": toAny(dedupe(i.AllowFrom)), "dst": []any{i.Tag}, "ip": tcpPorts(i.Ports)},
+			Origin{Kind: OriginIngress, Namespace: i.Namespace, Name: i.Name})
 	}
-	// TailnetGrants, one entry each. Sorted by content, so the render does not depend on list order.
-	extra := make([]map[string]any, 0, len(in.Grants))
+	// TailnetGrants, one entry each. Sorted by content and then name, so neither the render nor the
+	// origin of two equal grants depends on list order.
+	type named struct {
+		rule map[string]any
+		name string
+	}
+	extra := make([]named, 0, len(in.Grants))
 	for _, g := range in.Grants {
 		if len(g.Sources) == 0 || len(g.Dst) == 0 || len(g.Ports) == 0 {
 			continue
 		}
-		extra = append(extra, map[string]any{"src": toAny(dedupe(g.Sources)), "dst": toAny(dedupe(g.Dst)), "ip": tcpPorts(g.Ports)})
+		extra = append(extra, named{map[string]any{"src": toAny(dedupe(g.Sources)), "dst": toAny(dedupe(g.Dst)), "ip": tcpPorts(g.Ports)}, g.Name})
 	}
-	sort.Slice(extra, func(a, b int) bool { return canon(extra[a]) < canon(extra[b]) })
+	sort.Slice(extra, func(a, b int) bool {
+		if ca, cb := canon(extra[a].rule), canon(extra[b].rule); ca != cb {
+			return ca < cb
+		}
+		return extra[a].name < extra[b].name
+	})
 	for _, g := range extra {
-		add(g)
+		add(g.rule, Origin{Kind: OriginGrant, Name: g.name})
 	}
 	doc["grants"] = grants
 }
@@ -323,7 +399,8 @@ func GrantDstTags(fragments ...[]byte) []string {
 // frozen). Base grants (keyed before generate) are never touched: the base is the admin's word. A
 // grant left with no source disappears, as does one that now equals another grant. Unknown sources are reported so the owning ingress can show
 // SourceTagUnknown or SourceGroupUnknown. Users are not checked: Headscale accepts unknown users.
-func dropUnknownSources(doc map[string]any, baseGrants map[string]bool, sum *Summary) {
+// An origin follows its grant to the shortened source list and goes with a grant that vanishes.
+func dropUnknownSources(doc map[string]any, baseGrants map[string]bool, sum *Summary, origins map[string]Origin) {
 	owners := ensureMap(doc, "tagOwners")
 	groups, _ := doc["groups"].(map[string]any) // read only: a missing key must stay missing
 	grants := arr(doc["grants"])
@@ -337,6 +414,9 @@ func dropUnknownSources(doc map[string]any, baseGrants map[string]bool, sum *Sum
 			out = append(out, g)
 			continue
 		}
+		key := canon(g)
+		o, recorded := origins[key]
+		delete(origins, key)
 		src := strs(gm["src"])
 		kept := make([]string, 0, len(src))
 		for _, s := range src {
@@ -361,11 +441,14 @@ func dropUnknownSources(doc map[string]any, baseGrants map[string]bool, sum *Sum
 			gm["src"] = toAny(kept)
 		}
 		// Without the dropped source the grant can equal one that is already there.
-		if k := canon(gm); seen[k] {
+		k := canon(gm)
+		if seen[k] {
 			sum.Grants--
 			continue
-		} else {
-			seen[k] = true
+		}
+		seen[k] = true
+		if recorded {
+			origins[k] = o
 		}
 		out = append(out, gm)
 	}
@@ -380,7 +463,7 @@ func dropUnknownSources(doc map[string]any, baseGrants map[string]bool, sum *Sum
 // tagOwners are added, autoApprovers.routes are unioned, grants are appended with canon de-dupe.
 // It rejects any top-level key beyond tagOwners/autoApprovers/grants (ErrFragment), so a spoke
 // cannot slip in acls, groups, tests or ssh through the hub.
-func mergeFragment(doc map[string]any, frag []byte, sum *Summary) error {
+func mergeFragment(doc map[string]any, frag []byte, sum *Summary, origins map[string]Origin, o Origin) error {
 	m, err := parse(frag)
 	if err != nil {
 		return fmt.Errorf("%w: not valid policy HuJSON", ErrFragment)
@@ -423,6 +506,7 @@ func mergeFragment(doc map[string]any, frag []byte, sum *Summary) error {
 			seen[k] = true
 			grants = append(grants, g)
 			sum.Grants++
+			origins[k] = o
 		}
 	}
 	doc["grants"] = grants
