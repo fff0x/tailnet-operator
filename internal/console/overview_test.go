@@ -123,10 +123,11 @@ func TestOverviewPageMasksAndEscapes(t *testing.T) {
 			t.Errorf("page contains %q", leak)
 		}
 	}
-	// The map: one per Tailnet inside the live part, with the poll interval; its text names no
-	// person, node, source or owner.
+	// The map: one per Tailnet inside the first of five live parts, under the poll interval; its
+	// text names no person, node, source or owner.
 	start, end := strings.Index(html, `<figure class="map">`), strings.Index(html, "</figure>")
-	if start < 0 || end < start || !strings.Contains(html, `data-live data-poll="10000"`) {
+	if start < 0 || end < start || !strings.Contains(html, `<div data-poll="10000">`) || strings.Count(html, "<div data-live>") != 5 ||
+		strings.Index(html, "<div data-live>") > start {
 		t.Fatalf("no map or live part:\n%s", html)
 	}
 	fig := html[start:end]

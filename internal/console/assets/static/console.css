@@ -43,7 +43,7 @@ h1 { font-size: 1.75rem; margin: 0 0 .5rem; letter-spacing: -.01em; }
 h2 { font-size: 1.25rem; margin: 0 0 .75rem; }
 h2 code { font-size: inherit; }
 .muted, .lede { color: var(--site-muted); }
-.lede { margin: 0 0 1.5rem; max-width: 75ch; }
+.lede { margin: 0 0 1.5rem; }
 
 .bar {
   display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; flex-wrap: wrap;
@@ -88,7 +88,27 @@ td .badge { display: inline-block; }
   border-top: 2px solid var(--site-brand); background: var(--site-surface);
 }
 .panel--message { max-width: 36rem; margin: 3rem auto; }
+/* A section of the overview folds by its heading; the chevron points down while it is open. */
+details.panel > summary { display: flex; align-items: center; gap: .625rem; cursor: pointer; list-style: none; }
+details.panel > summary::-webkit-details-marker { display: none; }
+details.panel > summary::before {
+  content: ""; flex: none; width: .45rem; height: .45rem; margin: 0 .1rem .2rem;
+  border-right: 2px solid var(--site-muted); border-bottom: 2px solid var(--site-muted); transform: rotate(45deg);
+}
+details.panel:not([open]) > summary::before { margin-bottom: 0; transform: rotate(-45deg); }
+details.panel > summary:hover::before { border-color: var(--site-brand); }
+details.panel > summary h2 { margin: 0; }
+details.panel[open] > summary { margin-bottom: .75rem; }
+details.panel:not([open]) { padding-block: .875rem; }
+summary:focus-visible { outline: 2px solid var(--site-brand); outline-offset: 2px; }
 .scroll { overflow-x: auto; }
+/* The page module puts a bar under a table wider than its box. It sticks to the bottom of the
+   window while the table is in view and replaces the table's own scrollbar. */
+.hbar { position: sticky; bottom: 0; z-index: 1; overflow-x: auto; overflow-y: hidden; background: var(--site-surface); }
+.hbar > div { height: 1px; }
+.hbar[hidden] { display: none; }
+.scroll--bar { scrollbar-width: none; }
+.scroll--bar::-webkit-scrollbar { display: none; }
 table { width: 100%; border-collapse: collapse; font-size: .9375rem; font-variant-numeric: tabular-nums; }
 /* A cell keeps its words on one line; a table that runs out of room scrolls sideways (.scroll).
    Only .wrap gives way: free text and long identifiers, which break anywhere. */

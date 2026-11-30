@@ -39,9 +39,10 @@ func TestStaticAssetsAndHealth(t *testing.T) {
 	}
 }
 
-// The page module is the only script, it is loaded by the overview, Grants and Requests alone,
-// and the CSP admits no other source. The forms never load it.
-func TestScriptOnLivePagesOnly(t *testing.T) {
+// The page module is the only script, it is loaded by every page with a table (the overview,
+// Grants, Requests, My access and the audit log), and the CSP admits no other source. The forms
+// never load it.
+func TestScriptOnPagesWithTables(t *testing.T) {
 	if !strings.Contains(contentSecurityPolicy, "script-src 'self';") || strings.Contains(contentSecurityPolicy, "unsafe") {
 		t.Fatalf("CSP %q", contentSecurityPolicy)
 	}
@@ -49,7 +50,7 @@ func TestScriptOnLivePagesOnly(t *testing.T) {
 	admin := c.admin(t)
 	const tag = `<script type="module" src="/static/console.js"></script>`
 	for path, want := range map[string]bool{"/": true, "/grants": true, "/requests": true,
-		"/access": false, "/grants/new": false, "/requests/new": false, "/audit": false} {
+		"/access": true, "/grants/new": false, "/requests/new": false, "/audit": true} {
 		body, _ := io.ReadAll(c.do(t, http.MethodGet, path, admin).Body)
 		if strings.Contains(string(body), tag) != want || strings.Count(string(body), "<script") != map[bool]int{true: 1}[want] {
 			t.Errorf("%s: script present = %t, want %t", path, !want, want)

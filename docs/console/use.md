@@ -35,13 +35,19 @@ a spoke tag whose rules are not live appears only through its nodes, without por
 
 ## Live updates
 
-Three pages load `/static/console.js`, the console's only script: the overview, **Grants** and
-**Requests**. Every 10 seconds the script fetches the page again; it pauses while the browser tab
-is hidden. The line under the heading shows the time of the last check, or that the console is
-unreachable and the page shows the last state.
+Every page with a table loads `/static/console.js`, the console's only script: the overview,
+**Grants**, **Requests**, **My access** and **Audit log**. Under a table wider than its panel the
+script puts a scrollbar that stays at the bottom of the window while the table is in view, so a
+long list scrolls sideways without a trip to its end.
 
-- The **overview** replaces the map and the tables when they changed. It waits, and says so, while
-  an entry inside them has the focus.
+On the overview, **Grants** and **Requests** the script fetches the page again every 10 seconds;
+it pauses while the browser tab is hidden. The line under the heading shows the time of the last
+check, or that the console is unreachable and the page shows the last state.
+
+- The **overview** folds each section by its heading; all are open when the page loads. A check
+  replaces the content of each section that changed, keeps the sideways position of its tables,
+  and leaves the folding as it is. It waits, and says so, while an entry inside a changed section
+  has the focus. A page from another console version is loaded whole.
 - **Grants** and **Requests** never replace their rows, so no button moves under the pointer. When
   the list changed since the page loaded, a notice above it asks to reload. The time a grant has
   left does not count as a change. The number of undecided requests next to **Requests** in the
@@ -49,8 +55,9 @@ unreachable and the page shows the last state.
 
 When the session has expired, the script stops and shows a notice with a sign-in link: on the
 overview in place of the map and the tables, on **Grants** and **Requests** above the lists, which
-stay. Without JavaScript every page works as before and shows the state of its load. **My access**,
-**New grant**, **New request** and **Audit log** load no script.
+stay. Without JavaScript every page works as before: it shows the state of its load, every
+section stays foldable, and a wide table has its own scrollbar at its end. **New grant** and
+**New request** load no script.
 
 The Content Security Policy allows scripts and fetches from the console's own origin only
 (`script-src 'self'; connect-src 'self'`), and no inline script or style.

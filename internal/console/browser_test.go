@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,7 +20,8 @@ import (
 )
 
 // TestBrowserLive runs the page module in a real browser under the console's CSP. The overview
-// picks up a change after its first load, and an ended session replaces the map by a notice.
+// picks up a change after its first load and keeps its sections open, an ended session replaces
+// the map by a notice, and a table wider than a narrow window gets the sticky bar.
 // Grants stays quiet while only the time left moves; Requests shows the notice and the new count
 // but keeps its rows. Set CONSOLE_BROWSER to a Chromium binary to run it.
 func TestBrowserLive(t *testing.T) {
@@ -30,6 +32,7 @@ func TestBrowserLive(t *testing.T) {
 	type check struct {
 		path        string
 		keepSession bool
+		window      string // --window-size, default the browser's
 		setup       func(t *testing.T) (*testConsole, []*http.Cookie)
 		// change runs once, after the first page load.
 		change func(t *testing.T, c *testConsole)
@@ -51,10 +54,14 @@ func TestBrowserLive(t *testing.T) {
 	const shownNotice, hiddenNotice = `role="status">The list changed`, `role="status" hidden="">The list changed`
 	checks := map[string]check{
 		"update": {path: "/", keepSession: true, setup: overview, change: addSite, verify: func(t *testing.T, _ *testConsole, dom string) {
-			for _, want := range []string{"added-after-load", "Live: updated", "data-tip="} {
+			for _, want := range []string{"added-after-load", "Live: updated", "data-tip=", `<details class="panel" open="">`,
+				"<summary><h2>Map</h2></summary>", "<summary><h2>Sites</h2></summary>"} {
 				if !strings.Contains(dom, want) {
 					t.Errorf("DOM lacks %q", want)
 				}
+			}
+			if n := strings.Count(dom, `<details class="panel" open="">`); n != 5 {
+				t.Errorf("%d open sections, want 5", n)
 			}
 			if strings.Contains(dom, "<title>ingress") {
 				t.Error("native tooltips not replaced")
@@ -64,6 +71,11 @@ func TestBrowserLive(t *testing.T) {
 			if !strings.Contains(dom, "Session expired.") || !strings.Contains(dom, `href="/auth/login?return=%2F"`) ||
 				strings.Contains(dom, `<figure class="map">`) {
 				t.Errorf("no session notice:\n%s", dom)
+			}
+		}},
+		"scrollbar": {path: "/", keepSession: true, window: "480,800", setup: overview, verify: func(t *testing.T, _ *testConsole, dom string) {
+			if !strings.Contains(dom, `class="scroll scroll--bar"`) || !regexp.MustCompile(`<div class="hbar" aria-hidden="true"><div style="width: [1-9][0-9]*px;">`).MatchString(dom) {
+				t.Errorf("no bar under a wide table:\n%s", dom)
 			}
 		}},
 		"grants quiet": {path: "/grants", keepSession: true, setup: func(t *testing.T) (*testConsole, []*http.Cookie) {
@@ -118,8 +130,11 @@ func TestBrowserLive(t *testing.T) {
 			t.Cleanup(srv.Close)
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(ctx, browser, "--headless=new", "--disable-gpu", "--no-sandbox",
-				"--user-data-dir="+t.TempDir(), "--virtual-time-budget=5000", "--dump-dom", srv.URL+tc.path).Output()
+			args := []string{"--headless=new", "--disable-gpu", "--no-sandbox", "--user-data-dir=" + t.TempDir(), "--virtual-time-budget=5000", "--dump-dom"}
+			if tc.window != "" {
+				args = append(args, "--window-size="+tc.window)
+			}
+			out, err := exec.CommandContext(ctx, browser, append(args, srv.URL+tc.path)...).Output()
 			if err != nil {
 				t.Fatalf("browser: %v", err)
 			}

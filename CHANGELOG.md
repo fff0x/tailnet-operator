@@ -21,6 +21,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   lists, now with the source. The source follows the operator's record (Console, Operator CR with
   the application, Spoke, Base policy) and is "unknown" without it; it replaces the origin the
   console guessed by comparison.
+- Console: a table wider than its panel scrolls under a bar that stays at the bottom of the window
+  while the table is in view. **My access** and **Audit log** load the page module for it.
+- Console: the overview folds each section by its heading. A check replaces only the sections that
+  changed and keeps their sideways position.
+- Console: the introduction of a page uses the full width again; v0.28.3 limited its line length,
+  which left the text half as wide as the list under it.
 
 ## [0.28.3] - 2026-11-30
 

@@ -1,11 +1,14 @@
-// The page module of the overview, Grants and Requests. On the overview it adds tooltips to the
-// map and reloads the live part periodically. On Grants and Requests it only checks: when the list
-// changed, a notice asks to reload, and the rows never move under the pointer. Without the module
-// the map keeps its native <title> tooltips and every page shows the state when it loaded. A check
-// fetches the same server-rendered, escaped page; it never runs its scripts.
+// The page module of the pages with tables. Under every table that scrolls sideways it keeps a
+// scrollbar at the bottom of the window. On the overview it adds tooltips to the map and reloads
+// the live parts periodically, each section on its own. On Grants and Requests it only checks:
+// when the list changed, a notice asks to reload, and the rows never move under the pointer.
+// Without the module the map keeps its native <title> tooltips, a table keeps its own scrollbar
+// and every page shows the state when it loaded. A check fetches the same server-rendered,
+// escaped page; it never runs its scripts.
 
-const live = document.querySelector("[data-live]");
-const notify = live?.dataset.live === "notify";
+const root = document.querySelector("[data-poll]");
+const parts = [...document.querySelectorAll("[data-live]")];
+const notify = parts[0]?.dataset.live === "notify";
 const notice = document.querySelector("[data-live-notice]");
 const status = document.querySelector("[data-live-status]");
 
@@ -31,6 +34,43 @@ function show(node) {
   const left = Math.max(8, Math.min(r.left, width - tip.offsetWidth - 8));
   tip.style.left = `${left + window.scrollX}px`;
   tip.style.top = `${r.bottom + window.scrollY + 6}px`;
+}
+
+// A table wider than its box scrolls under a bar that sticks to the bottom of the window while
+// the table is in view (position: sticky in the stylesheet); the table's own scrollbar gives way.
+// The script only keeps the bar's width and position equal to the table's.
+const sized = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    const box = target.closest(".scroll") ?? target;
+    const bar = box.nextElementSibling;
+    if (!bar?.classList.contains("hbar")) continue;
+    bar.firstElementChild.style.width = `${box.scrollWidth}px`;
+    bar.hidden = box.scrollWidth <= box.clientWidth;
+    box.classList.toggle("scroll--bar", !bar.hidden);
+    bar.scrollLeft = box.scrollLeft;
+  }
+});
+
+function bars(within) {
+  within.querySelectorAll(".scroll").forEach((box) => {
+    const bar = document.createElement("div");
+    bar.className = "hbar";
+    bar.setAttribute("aria-hidden", "true");
+    bar.hidden = true;
+    bar.append(document.createElement("div"));
+    box.after(bar);
+    box.addEventListener("scroll", () => { bar.scrollLeft = box.scrollLeft; }, { passive: true });
+    bar.addEventListener("scroll", () => { box.scrollLeft = bar.scrollLeft; }, { passive: true });
+    sized.observe(box);
+    if (box.firstElementChild) sized.observe(box.firstElementChild);
+  });
+}
+
+function unbar(within) {
+  within.querySelectorAll(".scroll").forEach((box) => {
+    sized.unobserve(box);
+    if (box.firstElementChild) sized.unobserve(box.firstElementChild);
+  });
 }
 
 // The native tooltip would double the custom one, so its text moves into data-tip.
@@ -88,12 +128,13 @@ function expire() {
     const p = document.createElement("p");
     p.className = "notice notice--bad";
     p.append("Session expired. ", a, ".");
-    live.replaceChildren(p);
+    parts.forEach(unbar);
+    root.replaceChildren(p);
   }
   say("Session expired.");
 }
 
-// refresh returns the live part as last shown, or null when polling must stop.
+// refresh returns the live parts as last shown, or null when polling must stop.
 async function refresh(last) {
   let resp;
   try {
@@ -111,14 +152,19 @@ async function refresh(last) {
     return last;
   }
   const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-  const next = doc.querySelector("[data-live]");
-  if (!next) {
+  const next = [...doc.querySelectorAll("[data-live]")];
+  if (next.length === 0) {
     expire();
+    return null;
+  }
+  // A page of another console version has other parts; it is loaded whole.
+  if (next.length !== parts.length) {
+    location.reload();
     return null;
   }
   if (notify) {
     count(doc);
-    if (shown(next) !== last) {
+    if (next.some((n, i) => shown(n) !== last[i])) {
       if (notice) notice.hidden = false;
       say("Live: the list changed; reload to see it.");
     } else {
@@ -126,26 +172,35 @@ async function refresh(last) {
     }
     return last;
   }
-  // A focused entry would lose its focus; the swap waits for the next round.
-  const html = next.innerHTML;
-  if (html !== last && live.contains(document.activeElement)) {
-    say("Live: a change waits while an entry has the focus.");
-    return last;
-  }
-  if (html !== last) {
-    live.replaceChildren(...document.adoptNode(next).childNodes);
-    enhance(live);
-    if (active && !live.contains(active)) hide();
-    last = html;
-  }
-  say(`Live: updated ${new Date().toLocaleTimeString()}.`);
+  // A focused entry would lose its focus; the swap of its part waits for the next round.
+  let waiting = false;
+  next.forEach((n, i) => {
+    const html = n.innerHTML;
+    const part = parts[i];
+    if (html === last[i]) return;
+    if (part.contains(document.activeElement)) {
+      waiting = true;
+      return;
+    }
+    const scrolled = [...part.querySelectorAll(".scroll")].map((box) => box.scrollLeft);
+    unbar(part);
+    part.replaceChildren(...document.adoptNode(n).childNodes);
+    part.querySelectorAll(".scroll").forEach((box, j) => { box.scrollLeft = scrolled[j] ?? 0; });
+    enhance(part);
+    bars(part);
+    if (active && !active.isConnected) hide();
+    last[i] = html;
+  });
+  say(waiting ? "Live: a change waits while an entry has the focus." : `Live: updated ${new Date().toLocaleTimeString()}.`);
   return last;
 }
 
-if (live) {
-  const every = Number(live.dataset.poll) || 0;
-  let last = notify ? shown(live) : live.innerHTML;
-  enhance(live);
+// The parts as sent, before the bars change them.
+let last = parts.map((p) => (notify ? shown(p) : p.innerHTML));
+bars(document);
+if (root && parts.length > 0) {
+  const every = Number(root.dataset.poll) || 0;
+  parts.forEach(enhance);
   if (every > 0) {
     let timer;
     let busy = false;

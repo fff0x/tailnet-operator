@@ -2,9 +2,10 @@
 <h1>Overview</h1>
 <p class="lede">What the operator on this hub reports. <span class="live" data-live-status>The page shows the state when it loaded; reload for the current one.</span></p>
 
-<div data-live data-poll="{{.PollMS}}">
-<section class="panel">
-  <h2>Map</h2>
+<div data-poll="{{.PollMS}}">
+<details class="panel" open>
+  <summary><h2>Map</h2></summary>
+  <div data-live>
   <ul class="legend" aria-label="Legend">
     <li><svg class="legend__icon" viewBox="0 0 12 12" aria-hidden="true"><rect class="map__mark map__mark--ok" x="2" y="2" width="8" height="8"/></svg>Ready; on a spoke tag: nodes online</li>
     <li><svg class="legend__icon" viewBox="0 0 12 12" aria-hidden="true"><rect class="map__mark map__mark--bad" x="2" y="2" width="8" height="8"/></svg>Not ready; on a spoke tag: nodes offline</li>
@@ -15,10 +16,12 @@
     <li><svg class="legend__icon legend__icon--wide" viewBox="0 0 24 12" aria-hidden="true"><rect class="map__frame map__frame--dashed" x="1" y="1" width="22" height="10"/></svg>Spoke not reachable</li>
   </ul>
   {{range .Body.Maps}}<h3>Tailnet <code>{{.Name}}</code></h3>{{template "map" .}}{{else}}<p class="muted">No Tailnet.</p>{{end}}
-</section>
+  </div>
+</details>
 
-<section class="panel">
-  <h2>Tailnets</h2>
+<details class="panel" open>
+  <summary><h2>Tailnets</h2></summary>
+  <div data-live>
   {{with .Body.Tailnets}}
   <div class="scroll"><table>
     <thead><tr><th>Name</th><th>Server</th><th>Headscale</th><th>Policy mode</th><th>Policy</th><th>Generated</th></tr></thead>
@@ -28,10 +31,12 @@
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No Tailnet.</p>{{end}}
-</section>
+  </div>
+</details>
 
-<section class="panel">
-  <h2>Spokes</h2>
+<details class="panel" open>
+  <summary><h2>Spokes</h2></summary>
+  <div data-live>
   {{with .Body.Spokes}}
   <div class="scroll"><table>
     <thead><tr><th>Tailnet</th><th>Spoke</th><th>Reachable</th><th>Fragment</th><th>Approved</th><th>Pending change</th></tr></thead>
@@ -41,10 +46,12 @@
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No spoke.</p>{{end}}
-</section>
+  </div>
+</details>
 
-<section class="panel">
-  <h2>Ingresses</h2>
+<details class="panel" open>
+  <summary><h2>Ingresses</h2></summary>
+  <div data-live>
   {{with .Body.Ingresses}}
   <div class="scroll"><table>
     <thead><tr><th>Namespace</th><th>Name</th><th>Tailnet</th><th>Tag</th><th>Hosts</th><th>Ports</th><th>Allowed from</th><th>Ready</th></tr></thead>
@@ -54,10 +61,12 @@
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No TailnetIngress.</p>{{end}}
-</section>
+  </div>
+</details>
 
-<section class="panel">
-  <h2>Sites</h2>
+<details class="panel" open>
+  <summary><h2>Sites</h2></summary>
+  <div data-live>
   {{with .Body.Sites}}
   <div class="scroll"><table>
     <thead><tr><th>Tailnet</th><th>Name</th><th>Prefixes</th><th>Owner</th><th>Description</th><th>Ready</th></tr></thead>
@@ -67,7 +76,8 @@
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No TailnetSite.</p>{{end}}
-</section>
+  </div>
+</details>
 </div>
 {{end}}
 {{define "scripts"}}<script type="module" src="/static/console.js"></script>{{end}}
