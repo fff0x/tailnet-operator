@@ -16,6 +16,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Policy: the rendered ConfigMap records in key `origins` which TailnetEgress, TailnetIngress,
   TailnetGrant or spoke fragment added each grant. The console API passes the record on with the
   live policy while that policy equals the render.
+- Console: **My access** opens in a simple view with one row per destination of the personal
+  rules: application or site, address, ports, source and expiry. `?view=advanced` keeps the two
+  lists, now with the source. The source follows the operator's record (Console, Operator CR with
+  the application, Spoke, Base policy) and is "unknown" without it; it replaces the origin the
+  console guessed by comparison.
 
 ## [0.28.3] - 2026-11-30
 

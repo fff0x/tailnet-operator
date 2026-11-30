@@ -1,25 +1,50 @@
+{{define "source"}}<span class="badge badge--{{.Kind}}">{{.Label}}</span>{{end}}
 {{define "rows"}}
   <div class="scroll"><table class="access">
-    <thead><tr><th>Destination</th><th>Ports</th><th>Matched by</th><th>Origin</th><th>Expires</th></tr></thead>
+    <thead><tr><th>Destination</th><th>Ports</th><th>Matched by</th><th>Source</th><th>Expires</th></tr></thead>
     <tbody>{{range .}}<tr>
       <td>{{range $i, $t := .Targets}}{{if $i}}<br>{{end}}{{if $t.Masked}}<span class="muted">{{$t.Value}}</span>{{else}}<code>{{$t.Value}}</code>{{end}}{{with $t.Name}}<span class="target__name">{{.}}</span>{{end}}{{end}}</td>
-      <td>{{template "list" .Ports}}</td><td>{{template "list" .Via}}</td><td>{{.Origin}}</td><td>{{template "detail" .Expires}}</td>
+      <td>{{template "list" .Ports}}</td><td>{{template "list" .Via}}</td>
+      <td>{{template "source" .Source}}{{with .Source.Ref}}<span class="target__name">{{.}}</span>{{end}}</td><td>{{template "detail" .Expires}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+{{end}}
+{{define "simple"}}
+  <div class="scroll"><table class="access access--simple">
+    <thead><tr><th>Access to</th><th>Address</th><th>Ports</th><th>Source</th><th>Expires</th></tr></thead>
+    <tbody>{{range .}}<tr>
+      <td>{{if .Target.Masked}}<span class="muted">{{.Target.Title}}</span>{{else}}{{.Target.Title}}{{end}}</td>
+      <td>{{with .Target.Address}}<code>{{.}}</code>{{else}}<span class="muted">—</span>{{end}}</td>
+      <td>{{template "list" .Ports}}</td>
+      <td>{{template "source" .Source}}{{with .Source.Detail}}<span class="target__name">{{.}}</span>{{end}}</td><td>{{template "detail" .Expires}}</td>
     </tr>{{end}}</tbody>
   </table></div>
 {{end}}
 {{define "content"}}
-<h1>My access</h1>
-<p class="lede">What the live policy of each tailnet allows your devices to reach. The console reads it from the operator, at most 15 seconds old.</p>
-{{range .Body}}
+<div class="heading">
+  <h1>My access</h1>
+  <nav class="views" aria-label="View">
+    <a href="/access"{{if not .Body.Advanced}} aria-current="page"{{end}}>Simple</a>
+    <a href="/access?view=advanced"{{if .Body.Advanced}} aria-current="page"{{end}}>Advanced</a>
+  </nav>
+</div>
+{{if .Body.Advanced}}
+<p class="lede">Every rule of the live policy of each tailnet that names you, one of your groups or every member, with what matched and what added the rule. The console reads the policy from the operator, at most 15 seconds old.</p>
+{{else}}
+<p class="lede">What the live policy of each tailnet allows your devices to reach because it names you or one of your groups. Rules for every member and what matched are in the <a href="/access?view=advanced">advanced view</a>. The console reads the policy from the operator, at most 15 seconds old.</p>
+{{end}}
+{{range .Body.Sections}}
 <section class="panel">
   <h2><code>{{.Tailnet}}</code></h2>
   {{if .Problem}}<p class="notice notice--bad">The operator cannot provide this tailnet's users or policy right now.</p>
   {{else if .Unknown}}<p class="notice">This tailnet has no user for your sign-in yet. Sign in to the tailnet once with the same identity provider.</p>
-  {{else}}
+  {{else if $.Body.Advanced}}
   <h3>Personal</h3>
   {{with .Personal}}{{template "rows" .}}{{else}}<p class="muted">No rule names you or one of your groups.</p>{{end}}
   <h3>For everyone</h3>
   {{with .Everyone}}{{template "rows" .}}{{else}}<p class="muted">No rule applies to every member.</p>{{end}}
+  {{else}}
+  {{with .Simple}}{{template "simple" .}}{{else}}<p class="muted">No rule names you or one of your groups.</p>{{end}}
   {{end}}
 </section>
 {{else}}

@@ -1,6 +1,7 @@
 package console
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
 	"tsunaro.io/tailnet-operator/internal/headscale"
+	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
 const accessIssuer = "https://id.example"
@@ -56,13 +58,20 @@ func accessObjects() tailnetObjects {
 		sites: []tnv1.TailnetSite{{ObjectMeta: metav1.ObjectMeta{Name: "office"},
 			Spec: tnv1.TailnetSiteSpec{Prefixes: []tnv1.GatewayPrefix{"10.20.0.0/16"}}}},
 		grants: []tnv1.TailnetGrant{
-			// Same rule, but not in the live policy: never the origin.
+			// Same rule, but not recorded: never the source.
 			{ObjectMeta: metav1.ObjectMeta{Name: "stale"}, Spec: tnv1.TailnetGrantSpec{Sources: []string{"alice@example.com"},
 				Target: tnv1.GrantTarget{Tag: "tag:db"}, Ports: []int32{5432}}, Status: tnv1.TailnetGrantStatus{Conditions: ready("False")}},
-			// The live rule lacks bob@ (a shortened source list still matches).
 			{ObjectMeta: metav1.ObjectMeta{Name: "db-alice"}, Spec: tnv1.TailnetGrantSpec{Sources: []string{"alice@example.com", "bob@"},
 				Target: tnv1.GrantTarget{Tag: "tag:db"}, Ports: []int32{5432}, ExpiresAt: &soon}, Status: tnv1.TailnetGrantStatus{Conditions: ready("True")}},
 		},
+	}
+}
+
+// accessOrigins is the operator's record for accessPolicy: the ingress and one grant.
+func accessOrigins() map[string]policy.Origin {
+	return map[string]policy.Origin{
+		grantKey([]string{"alice@"}, []string{"tag:wiki"}, []string{"tcp:443"}):           {Kind: policy.OriginIngress, Namespace: "apps", Name: "wiki"},
+		grantKey([]string{"alice@example.com"}, []string{"tag:db"}, []string{"tcp:5432"}): {Kind: policy.OriginGrant, Name: "db-alice"},
 	}
 }
 
@@ -76,24 +85,25 @@ func byPort(rows []accessRow) map[string]accessRow {
 
 func TestAccessRule(t *testing.T) {
 	var sec accessSection
-	if err := evaluate(&sec, tailnetData{Users: accessUsers, Policy: accessPolicy}, accessIssuer+"/", "sub-1", accessObjects(), accessNow); err != nil {
+	data := tailnetData{Users: accessUsers, Policy: accessPolicy, Origins: accessOrigins()}
+	if err := evaluate(&sec, data, accessIssuer+"/", "sub-1", accessObjects(), accessNow); err != nil {
 		t.Fatal(err)
 	}
 	personal, everyone := byPort(sec.Personal), byPort(sec.Everyone)
 	join := func(v []string) string { return strings.Join(v, ",") }
 	for port, want := range map[string]struct {
-		via, target, name, origin string
+		via, target, name, source string
 		expires                   detailed
 	}{
 		"443":  {"you", "tag:wiki", "ingress apps/wiki (wiki.tail.example)", "TailnetIngress apps/wiki", detailed{}}, // user name
 		"5432": {"you", "tag:db", "", "TailnetGrant db-alice", detailed{"2h 30m", "2026-11-27 12:30 UTC"}},           // e-mail
-		"22":   {"you", "10.20.0.0/16", "site office", "Policy", detailed{}},                                         // providerId
-		"8001": {"group:staff", "tag:ci", "", "Policy", detailed{}},                                                  // own group
-		"8005": {"group:pid", "your devices", "", "Policy", detailed{}},                                              // personal wins over everyone
+		"22":   {"you", "10.20.0.0/16", "site office", "Base policy", detailed{}},                                    // providerId
+		"8001": {"group:staff", "tag:ci", "", "Base policy", detailed{}},                                             // own group
+		"8005": {"group:pid", "your devices", "", "Base policy", detailed{}},                                         // personal wins over everyone
 	} {
 		r, ok := personal[port]
 		if !ok || join(r.Via) != want.via || r.Targets[0].Value != want.target || r.Targets[0].Name != want.name ||
-			r.Origin != want.origin || r.Expires != want.expires {
+			cmp.Or(r.Source.Ref, r.Source.Label) != want.source || r.Expires != want.expires {
 			t.Errorf("personal %s = %+v (present %t), want %+v", port, r, ok, want)
 		}
 	}
@@ -101,18 +111,29 @@ func TestAccessRule(t *testing.T) {
 		t.Errorf("rule as written: %+v", r)
 	}
 	acl := personal["2222"]
-	if join(acl.Ports) != "2222,8006" || join(acl.Via) != "you" || len(acl.Targets) != 1 || acl.Targets[0].Value != "tag:git" || acl.Origin != "Policy" {
+	if join(acl.Ports) != "2222,8006" || join(acl.Via) != "you" || len(acl.Targets) != 1 || acl.Targets[0].Value != "tag:git" || acl.Source.Label != "Base policy" {
 		t.Errorf("ACL row = %+v", acl)
 	}
 	if len(sec.Personal) != 6 {
 		t.Errorf("personal rows = %d, want 6 (no group:ops, no device sources, no app-only grant)", len(sec.Personal))
 	}
 	if len(everyone) != 2 || join(everyone["80"].Via) != "autogroup:member" || join(everyone["8003"].Via) != "*" ||
-		everyone["8003"].Targets[0].Value != "a user's devices" || everyone["80"].Origin != "Policy" {
+		everyone["8003"].Targets[0].Value != "a user's devices" || everyone["80"].Source.Label != "Base policy" {
 		t.Errorf("everyone = %+v", sec.Everyone)
 	}
 	if sec.Unknown {
 		t.Error("person not found")
+	}
+	// The simple view: one row per personal destination, equal rows once, by title.
+	var simple []string
+	for _, r := range sec.Simple {
+		simple = append(simple, r.Target.Title+"|"+r.Target.Address+"|"+join(r.Ports)+"|"+r.Source.Label+"|"+r.Source.Detail)
+	}
+	if want := "apps|wiki.tail.example|tcp:443|Operator CR|application apps; " +
+		"site office|10.20.0.0/16|tcp:22|Base policy|; " +
+		"tag:ci||tcp:8001|Base policy|; tag:db||tcp:5432|Operator CR|; tag:git||2222,8006|Base policy|; " +
+		"your devices||tcp:8005|Base policy|"; strings.Join(simple, "; ") != want {
+		t.Errorf("simple = %q\nwant     %q", strings.Join(simple, "; "), want)
 	}
 }
 
@@ -255,22 +276,50 @@ func TestACLRows(t *testing.T) {
 	}
 }
 
-// Of two grants with the same target and ports, the one with the rule's exact sources is named.
-func TestOriginPrefersEqualSources(t *testing.T) {
-	late, soon := metav1.NewTime(accessNow.Add(72*time.Hour)), metav1.NewTime(accessNow.Add(time.Hour))
-	grant := func(name string, expires *metav1.Time, sources ...string) tnv1.TailnetGrant {
-		return tnv1.TailnetGrant{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: tnv1.TailnetGrantSpec{Sources: sources,
-			Target: tnv1.GrantTarget{Tag: "tag:db"}, Ports: []int32{5432}, ExpiresAt: expires}, Status: tnv1.TailnetGrantStatus{Conditions: ready("True")}}
+// The source rule, case by case: a recorded grant has its recorded source, any other rule the
+// base policy, and without a record every source is unknown.
+func TestAccessSource(t *testing.T) {
+	soon := metav1.NewTime(accessNow.Add(time.Hour))
+	objs := tailnetObjects{grants: []tnv1.TailnetGrant{
+		{ObjectMeta: metav1.ObjectMeta{Name: "console-ab12", Labels: map[string]string{managedByLabel: managedBy}}, Spec: tnv1.TailnetGrantSpec{ExpiresAt: &soon}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "from-git", Labels: map[string]string{managedByLabel: "flux"}}},
+	}}
+	rule := func(port string, grant bool) liveRule {
+		return liveRule{src: []string{"alice@"}, dst: []string{"tag:db"}, ports: []string{port}, grant: grant}
 	}
-	objs := tailnetObjects{grants: []tnv1.TailnetGrant{grant("wide", &late, "alice@", "bob@"), grant("narrow", &soon, "alice@")}}
-	for src, want := range map[string]string{"alice@": "TailnetGrant narrow", "alice@,bob@": "TailnetGrant wide", "bob@": "TailnetGrant wide"} {
-		rule := liveRule{src: strings.Split(src, ","), dst: []string{"tag:db"}, ports: []string{"tcp:5432"}, grant: true}
-		if got, _ := origin(rule, objs, accessNow); got != want {
-			t.Errorf("origin(src %s) = %q, want %q", src, got, want)
+	key := func(port string) string { return grantKey([]string{"alice@"}, []string{"tag:db"}, []string{port}) }
+	record := map[string]policy.Origin{
+		key("tcp:1"): {Kind: policy.OriginGrant, Name: "console-ab12"},
+		key("tcp:2"): {Kind: policy.OriginGrant, Name: "from-git"},
+		key("tcp:3"): {Kind: policy.OriginIngress, Namespace: "shop", Name: "db"},
+		key("tcp:4"): {Kind: policy.OriginEgress, Namespace: "billing", Name: "oracle"},
+		key("tcp:5"): {Kind: policy.OriginSpoke, Name: "kc"},
+		key("tcp:6"): {Kind: policy.OriginGrant, Name: "gone"},
+		key("tcp:7"): {Kind: "Future"},
+		key("tcp:9"): {Kind: policy.OriginIngress, Namespace: "acl", Name: "never"},
+	}
+	for _, tc := range []struct {
+		rule    liveRule
+		origins map[string]policy.Origin
+		want    source
+		expires string
+	}{
+		{rule("tcp:1", true), record, source{"console", "Console", "", "TailnetGrant console-ab12"}, "1h 00m"},
+		{rule("tcp:2", true), record, source{"cr", "Operator CR", "", "TailnetGrant from-git"}, ""},
+		{rule("tcp:3", true), record, source{"cr", "Operator CR", "application shop", "TailnetIngress shop/db"}, ""},
+		{rule("tcp:4", true), record, source{"cr", "Operator CR", "application billing", "TailnetEgress billing/oracle"}, ""},
+		{rule("tcp:5", true), record, source{"spoke", "Spoke", "kc", "kc"}, ""},
+		{rule("tcp:6", true), record, source{"cr", "Operator CR", "", "TailnetGrant gone"}, ""}, // not in the cache yet
+		{rule("tcp:7", true), record, source{"unknown", "unknown", "", ""}, ""},
+		{rule("tcp:8", true), record, source{"base", "Base policy", "", ""}, ""},  // not recorded
+		{rule("tcp:9", false), record, source{"base", "Base policy", "", ""}, ""}, // an ACL is never recorded
+		{rule("tcp:8", true), map[string]policy.Origin{}, source{"base", "Base policy", "", ""}, ""},
+		{rule("tcp:1", true), nil, source{"unknown", "unknown", "", ""}, ""}, // no record
+	} {
+		got, expires := sourceOf(tc.rule, tc.origins, objs, accessNow)
+		if got != tc.want || expires.Text != tc.expires {
+			t.Errorf("%s (record %t) = %+v %q, want %+v %q", tc.rule.ports[0], tc.origins != nil, got, expires.Text, tc.want, tc.expires)
 		}
-	}
-	if _, expires := origin(liveRule{src: []string{"alice@"}, dst: []string{"tag:db"}, ports: []string{"tcp:5432"}}, objs, accessNow); expires.Text != "1h 00m" {
-		t.Errorf("expiry = %+v, want the narrow grant's", expires)
 	}
 }
 
@@ -308,30 +357,45 @@ func TestAccessPage(t *testing.T) {
 		`{"src":["alice@","bob@example.com"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
 		`{"src":["group:ops"],"dst":["tag:secret-ops"],"ip":["tcp:9"]},` +
 		`{"src":["autogroup:member"],"dst":["bob@"],"ip":["tcp:22"]}]}`)
-	op, _, _ := fakeOperator(t, string(users), string(policy))
+	origins := `,"origins":[{"src":["alice@","bob@example.com"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetIngress","namespace":"apps","name":"wiki"}]`
+	op, _, _ := fakeOperator(t, string(users), string(policy)+origins)
 	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
 	sc := cookie(c.signIn(t, flow{returnTo: "/access"}, map[string]any{"groups": []string{"users"}}), sessionCookie)
-	resp := c.do(t, http.MethodGet, "/access", []*http.Cookie{sc})
-	body, _ := io.ReadAll(resp.Body)
-	html := string(body)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	for _, want := range []string{"<h3>Personal</h3>", "<h3>For everyone</h3>", "tag:wiki", "ingress apps/wiki (&lt;i&gt;wiki&lt;/i&gt;)",
-		"TailnetIngress apps/wiki", "autogroup:member", "a user&#39;s devices", "cannot provide this tailnet", `aria-current="page">My access`} {
-		if !strings.Contains(html, want) {
-			t.Errorf("page lacks %q", want)
+	for _, view := range []struct {
+		path, preview string
+		want, not     []string
+	}{
+		{"/access", "access.html",
+			[]string{"<th>Access to</th>", "<td>apps</td>", "<code>&lt;i&gt;wiki&lt;/i&gt;</code>", "badge--cr", "application apps",
+				`aria-current="page">Simple`, "advanced view"},
+			[]string{"For everyone", "Matched by", "autogroup:member", "TailnetIngress apps/wiki"}},
+		{"/access?view=advanced", "access-advanced.html",
+			[]string{"<h3>Personal</h3>", "<h3>For everyone</h3>", "<th>Matched by</th>", "<th>Source</th>", "tag:wiki",
+				"ingress apps/wiki (&lt;i&gt;wiki&lt;/i&gt;)", "TailnetIngress apps/wiki", "autogroup:member", "a user&#39;s devices",
+				"Base policy", `aria-current="page">Advanced`},
+			[]string{"application apps"}},
+	} {
+		resp := c.do(t, http.MethodGet, view.path, []*http.Cookie{sc})
+		body, _ := io.ReadAll(resp.Body)
+		html := string(body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status %d", view.path, resp.StatusCode)
 		}
-	}
-	for _, leak := range []string{"bob", "Bob Secret", "secret-ops", "group:ops", "<i>wiki", c.idp.srv.URL + "/other"} {
-		if strings.Contains(html, leak) {
-			t.Errorf("page contains %q", leak)
+		for _, want := range append(view.want, "cannot provide this tailnet", `aria-current="page">My access`) {
+			if !strings.Contains(html, want) {
+				t.Errorf("%s lacks %q", view.path, want)
+			}
 		}
+		for _, leak := range append(view.not, "bob", "Bob Secret", "secret-ops", "group:ops", "<i>wiki", c.idp.srv.URL+"/other") {
+			if strings.Contains(html, leak) {
+				t.Errorf("%s contains %q", view.path, leak)
+			}
+		}
+		writePreview(t, view.preview, html)
 	}
 	for _, leak := range []string{"alice", "bob", testSubject, "tok"} {
 		if strings.Contains(c.logs.String(), leak) {
 			t.Errorf("log contains %q:\n%s", leak, c.logs)
 		}
 	}
-	writePreview(t, "access.html", html)
 }

@@ -65,7 +65,12 @@ h2 code { font-size: inherit; }
   font: 500 .6875rem/1 var(--mono); text-transform: uppercase; letter-spacing: .04em;
   padding: .3rem .45rem; border: 1px solid var(--site-border-strong);
 }
-.badge--admin { background: var(--site-brand); color: var(--site-ink); border-color: var(--site-brand); }
+.badge--admin, .badge--console { background: var(--site-brand); color: var(--site-ink); border-color: var(--site-brand); }
+/* The source of a rule: the console's grants filled, other operator objects framed in the brand
+   colour, the base policy and spokes neutral, an unknown source muted. */
+.badge--cr { border-color: var(--site-brand); }
+.badge--unknown { color: var(--site-muted); border-style: dashed; }
+td .badge { display: inline-block; }
 
 .button {
   display: inline-block; padding: .4rem .8rem; border: 1px solid var(--site-border-interactive); border-radius: 0;
@@ -99,6 +104,15 @@ td.wrap { min-width: 16rem; }
 .access th:nth-child(1) { width: 36%; }
 .access th:nth-child(2) { width: 12%; }
 .access th:nth-child(3), .access th:nth-child(4) { width: 20%; }
+.access--simple th:nth-child(1) { width: 24%; }
+.access--simple th:nth-child(2) { width: 28%; }
+.access--simple th:nth-child(3) { width: 12%; }
+/* Two links switch the view of My access; the current one is filled. */
+.views { display: inline-flex; border: 1px solid var(--site-border-interactive); font-size: .875rem; }
+.views a { padding: .3rem .75rem; color: inherit; text-decoration: none; }
+.views a + a { border-left: 1px solid var(--site-border-interactive); }
+.views a:hover { background: var(--site-selected); }
+.views a[aria-current="page"] { background: var(--site-brand); color: var(--site-ink); font-weight: 600; }
 /* The forms of a row stand side by side while the table has room and stack when it has none. */
 .actions { white-space: normal; }
 th { color: var(--site-muted); font-weight: 500; font-size: .875rem; }

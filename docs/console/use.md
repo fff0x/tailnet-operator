@@ -57,8 +57,16 @@ The Content Security Policy allows scripts and fetches from the console's own or
 
 ## My access
 
-The page has one section per Tailnet, with two lists. It evaluates the live policy that Headscale
-serves, not the rendered one, so a `DryRun` Tailnet shows what is in force.
+The page has one section per Tailnet. It evaluates the live policy that Headscale serves, not the
+rendered one, so a `DryRun` Tailnet shows what is in force. Two links above the page switch the
+view:
+
+- **Simple**, the default, lists the destinations the personal rules give you: one row per
+  destination, equal rows once, by name. **Access to** is the application (the namespace of an
+  ingress), the site or the destination as written; **Address** the ingress's host names or the
+  site's prefix.
+- **Advanced** (`/access?view=advanced`) has the two lists **Personal** and **For everyone**, one
+  row per rule, with the entry of `src` that matched and the object behind the source.
 
 1. You are the Headscale user whose provider identifier is the one Headscale builds from the
    console's issuer and your `sub` claim: both joined by one `/`, empty path segments dropped, the
@@ -83,14 +91,17 @@ origin and, for a grant with `expiresAt`, the remaining time. An ACL gives one r
 of ports, with exactly the destinations that have these ports. Another person's reference never
 appears: a destination that names a user shows as "a user's devices".
 
-The origin is a comparison, not a record:
+The source comes from the operator's record of what added each grant to the rendered policy (key
+`origins`, see [Let the operator own the policy](../how-to/policy.md)). The console API passes it
+on only while the live policy equals the render:
 
-| Origin | When |
-| --- | --- |
-| `TailnetGrant <name>` | A grant with `Ready=True` has the same destinations and ports, and its `sources` contain the rule's sources |
-| `TailnetIngress <namespace>/<name>` | Otherwise, an ingress whose tag is the only destination, with the same ports, and whose `allowFrom` contains the rule's sources |
-| `Policy` | Everything else: the base policy or a spoke fragment |
+| Source | Simple view adds | Advanced view adds | When |
+| --- | --- | --- | --- |
+| Console | — | `TailnetGrant <name>` | A TailnetGrant the console created (label `app.kubernetes.io/managed-by: tailnet-console`) |
+| Operator CR | `application <namespace>` for an ingress or egress | `TailnetGrant <name>`, `TailnetIngress <namespace>/<name>` | Another TailnetGrant, a TailnetIngress or a TailnetEgress |
+| Spoke | the spoke | the spoke | A spoke's fragment (or a committed fragment ConfigMap) |
+| Base policy | — | — | A rule the record does not list, every ACL included |
+| unknown | — | — | No record: the live policy differs from the render (`DryRun`, file mode, a spoke, an older operator) |
 
-A grant or ingress with exactly the rule's sources is preferred to one that only contains them.
-A base-policy rule that equals a grant's rule therefore shows the grant and its expiry, although
-the rule stays after the grant expires. SSH rules, `via` and app capabilities are not shown.
+A recorded TailnetGrant gives the row its expiry. SSH rules, `via` and app capabilities are not
+shown.

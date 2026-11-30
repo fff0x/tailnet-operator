@@ -58,7 +58,8 @@ func TestDemo(t *testing.T) {
 	dir := t.TempDir()
 	c := newTestConsole(t, func(cfg *Config) { cfg.AuditDir, cfg.AuditAnchor, cfg.Namespace = dir, testAnchorCM, testNS }, objs...)
 	c.fourEyes = true
-	people := []headscale.User{{ID: "1", Name: "alice", DisplayName: "Alice Example", Email: "alice@example.com", ProviderID: c.idp.srv.URL + "/" + testSubject},
+	// Alice's name carries an "@", as an Entra sign-in name does; the policy writes it with the trailing "@".
+	people := []headscale.User{{ID: "1", Name: "Alice.Example@example.com", DisplayName: "Alice Example", ProviderID: c.idp.srv.URL + "/" + testSubject},
 		{ID: "2", Name: "bob", DisplayName: "Bob Example", ProviderID: c.id("bob")}, {ID: "3", Name: "carol", DisplayName: "Carol Example", ProviderID: c.id("carol")},
 		{ID: "4", Name: "dave"}}
 	for i := range 12 { // more recipients than the list of the grant form shows at once
@@ -66,11 +67,21 @@ func TestDemo(t *testing.T) {
 		people = append(people, headscale.User{ID: fmt.Sprint(10 + i), Name: name, DisplayName: "Staff " + name[6:], ProviderID: c.id(name)})
 	}
 	users, _ := json.Marshal(people)
-	policy, _ := json.Marshal(`{"groups":{"group:staff":["alice@"]},"grants":[` +
-		`{"src":["alice@"],"dst":["tag:wiki"],"ip":["tcp:443","tcp:22"]},` +
-		`{"src":["alice@"],"dst":["tag:db-zeta-1"],"ip":["tcp:5432"]},` +
+	alice := c.idp.srv.URL + "/" + testSubject + "@"
+	policy, _ := json.Marshal(`{"groups":{"group:staff":["Alice.Example@example.com@"]},"grants":[` +
+		`{"src":["Alice.Example@example.com@"],"dst":["tag:wiki"],"ip":["tcp:443","tcp:22"]},` +
+		`{"src":["Alice.Example@example.com@"],"dst":["tag:db-zeta-1"],"ip":["tcp:5432"]},` +
+		`{"src":["group:staff"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
+		`{"src":["` + alice + `"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
+		`{"src":["Alice.Example@example.com@"],"dst":["10.20.0.0/16"],"ip":["tcp:3389"]},` +
 		`{"src":["autogroup:member"],"dst":["tag:api-zeta-2"],"ip":["tcp:8443"]}]}`)
-	op, _, _ := fakeOperator(t, string(users), string(policy))
+	// The operator's record names all four sources; the RDP rule and the member rule come from the base policy.
+	origins := `,"origins":[` +
+		`{"src":["Alice.Example@example.com@"],"dst":["tag:wiki"],"ip":["tcp:443","tcp:22"],"kind":"TailnetIngress","namespace":"apps","name":"wiki"},` +
+		`{"src":["Alice.Example@example.com@"],"dst":["tag:db-zeta-1"],"ip":["tcp:5432"],"kind":"Spoke","name":"zeta"},` +
+		`{"src":["group:staff"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetGrant","name":"staff-wiki"},` +
+		`{"src":["` + alice + `"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetGrant","name":"console-alice00001"}]`
+	op, _, _ := fakeOperator(t, string(users), string(policy)+origins)
 	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
 	sessions := map[string]*http.Cookie{
 		"admin":  cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"admins"}, "name": "Demo"}), sessionCookie),
@@ -78,7 +89,7 @@ func TestDemo(t *testing.T) {
 		"user":   c.as(t, "carol", false)[0],
 	}
 	c.expect(t, "demo request", c.post(t, "/requests", []*http.Cookie{sessions["user"]}, wikiForm), http.StatusSeeOther)
-	// Grants for the first observation: one from Git, Carol's own and an expired one.
+	// Grants for the first observation: one from Git, Carol's and Alice's own and an expired one.
 	grant := func(name string, managed bool, expires time.Duration, source string) *tnv1.TailnetGrant {
 		g := &tnv1.TailnetGrant{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: tnv1.TailnetGrantSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"},
 			Sources: []string{source}, Target: tnv1.GrantTarget{Tag: "tag:wiki"}, Ports: []int32{443}}}
@@ -92,7 +103,8 @@ func TestDemo(t *testing.T) {
 	}
 	expired := grant("console-expired001", true, -48*time.Hour, c.id("bob")+"@")
 	expired.Status.Conditions = []metav1.Condition{cond("Ready", "False", "Expired")}
-	for _, g := range []*tnv1.TailnetGrant{grant("staff-wiki", false, 0, "group:staff"), grant("console-carol00001", true, 8*time.Hour, c.id("carol")+"@"), expired} {
+	for _, g := range []*tnv1.TailnetGrant{grant("staff-wiki", false, 0, "group:staff"), grant("console-carol00001", true, 8*time.Hour, c.id("carol")+"@"),
+		grant("console-alice00001", true, 4*time.Hour, alice), expired} {
 		if err := c.writer.Create(context.Background(), g); err != nil {
 			t.Fatal(err)
 		}

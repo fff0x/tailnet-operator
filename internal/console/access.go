@@ -1,6 +1,7 @@
 package console
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,25 +12,40 @@ import (
 	"strings"
 	"time"
 
-	"k8s.io/apimachinery/pkg/api/meta"
-
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
 	"tsunaro.io/tailnet-operator/internal/headscale"
 	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
 // target is one destination as written in the rule, with the name of a known ingress or site.
-// A masked target stands for a user destination and is prose, not a policy value.
+// A masked target stands for a user destination and is prose, not a policy value. Title and
+// Address are what the simple view shows: an ingress's namespace and hosts, a site's name and
+// prefix, else the destination itself.
 type target struct {
-	Value, Name string
-	Masked      bool
+	Value, Name    string
+	Masked         bool
+	Title, Address string
+}
+
+// source names what added a rule: Kind selects the badge, Detail is the simple view's addition
+// (application or spoke), Ref the advanced view's (the object).
+type source struct {
+	Kind, Label, Detail, Ref string
 }
 
 type accessRow struct {
 	Targets []target
 	Ports   []string
 	Via     []string // what in src matched: "you", a group, autogroup:member or *
-	Origin  string
+	Source  source
+	Expires detailed
+}
+
+// simpleRow is one personal destination of the simple view.
+type simpleRow struct {
+	Target  target
+	Ports   []string
+	Source  source
 	Expires detailed
 }
 
@@ -39,6 +55,7 @@ type accessSection struct {
 	Unknown  bool // no Headscale user has this sign-in's provider identifier
 	Personal []accessRow
 	Everyone []accessRow
+	Simple   []simpleRow
 }
 
 type liveRule struct {
@@ -46,7 +63,7 @@ type liveRule struct {
 	grant           bool
 }
 
-// tailnetObjects are the Kubernetes objects of one Tailnet that name targets and origins.
+// tailnetObjects are the Kubernetes objects of one Tailnet that name targets and console grants.
 type tailnetObjects struct {
 	ingresses []tnv1.TailnetIngress
 	sites     []tnv1.TailnetSite
@@ -190,6 +207,10 @@ func parseLive(doc string) (map[string][]string, []liveRule, error) {
 //  5. Personal: src names the person or one of their groups. For everyone: src names
 //     autogroup:member or * and the rule is not personal.
 //  6. Tags, hosts, addresses, autogroup:tagged and autogroup:danger-all mean devices, not people.
+//
+// The source follows the operator's record (data.Origins): a recorded grant has its recorded
+// source, every other rule, grant or ACL, comes from the base policy. Without a record the source
+// is unknown.
 func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs tailnetObjects, now time.Time) error {
 	groups, rules, err := parseLive(data.Policy)
 	if err != nil {
@@ -232,13 +253,11 @@ func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs
 		if len(personal) == 0 && len(everyone) == 0 {
 			continue
 		}
-		row := accessRow{Ports: r.ports, Origin: "Policy"}
+		row := accessRow{Ports: r.ports}
 		for _, d := range r.dst {
 			row.Targets = append(row.Targets, describe(d, isMe, objs))
 		}
-		if r.grant {
-			row.Origin, row.Expires = origin(r, objs, now)
-		}
+		row.Source, row.Expires = sourceOf(r, data.Origins, objs, now)
 		if len(personal) > 0 {
 			row.Via = personal
 			sec.Personal = append(sec.Personal, row)
@@ -247,23 +266,75 @@ func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs
 			sec.Everyone = append(sec.Everyone, row)
 		}
 	}
+	sec.Simple = simpleRows(sec.Personal)
 	return nil
+}
+
+// sourceOf applies the source rule of evaluate; a console grant is a TailnetGrant with the
+// console's label, and a recorded TailnetGrant gives the rule its expiry.
+func sourceOf(r liveRule, origins map[string]policy.Origin, objs tailnetObjects, now time.Time) (source, detailed) {
+	if origins == nil {
+		return source{Kind: "unknown", Label: "unknown"}, detailed{}
+	}
+	o, ok := origins[grantKey(r.src, r.dst, r.ports)]
+	if !r.grant || !ok {
+		return source{Kind: "base", Label: "Base policy"}, detailed{}
+	}
+	switch o.Kind {
+	case policy.OriginGrant:
+		src := source{Kind: "cr", Label: "Operator CR", Ref: "TailnetGrant " + o.Name}
+		for _, g := range objs.grants {
+			if g.Name == o.Name {
+				if g.Labels[managedByLabel] == managedBy {
+					src.Kind, src.Label = "console", "Console"
+				}
+				return src, expiryOf(g.Spec.ExpiresAt, now)
+			}
+		}
+		return src, detailed{}
+	case policy.OriginIngress, policy.OriginEgress:
+		return source{Kind: "cr", Label: "Operator CR", Detail: "application " + o.Namespace, Ref: o.Kind + " " + o.Namespace + "/" + o.Name}, detailed{}
+	case policy.OriginSpoke:
+		return source{Kind: "spoke", Label: "Spoke", Detail: o.Name, Ref: o.Name}, detailed{}
+	}
+	return source{Kind: "unknown", Label: "unknown"}, detailed{}
+}
+
+// simpleRows gives one row per destination of the personal rules, equal rows once, by title.
+func simpleRows(rules []accessRow) []simpleRow {
+	var out []simpleRow
+	for _, r := range rules {
+		for _, t := range r.Targets {
+			row := simpleRow{Target: t, Ports: r.Ports, Source: r.Source, Expires: r.Expires}
+			if !slices.ContainsFunc(out, func(o simpleRow) bool {
+				return o.Target == row.Target && slices.Equal(o.Ports, row.Ports) && o.Source == row.Source && o.Expires == row.Expires
+			}) {
+				out = append(out, row)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b simpleRow) int {
+		return cmp.Or(strings.Compare(a.Target.Title, b.Target.Title), strings.Compare(a.Target.Address, b.Target.Address))
+	})
+	return out
 }
 
 // describe never shows another person's reference: a user destination is masked.
 func describe(d string, isMe func(string) bool, objs tailnetObjects) target {
 	if strings.Contains(d, "@") {
 		if isMe(d) {
-			return target{Value: "your devices", Masked: true}
+			return target{Value: "your devices", Masked: true, Title: "your devices"}
 		}
-		return target{Value: "a user's devices", Masked: true}
+		return target{Value: "a user's devices", Masked: true, Title: "a user's devices"}
 	}
-	t := target{Value: d}
+	t := target{Value: d, Title: d}
 	for _, in := range objs.ingresses {
 		if in.Status.Tag == d {
 			t.Name = "ingress " + in.Namespace + "/" + in.Name
+			t.Title, t.Address = in.Namespace, d
 			if len(in.Status.Hosts) > 0 {
 				t.Name += " (" + strings.Join(in.Status.Hosts, ", ") + ")"
+				t.Address = strings.Join(in.Status.Hosts, ", ")
 			}
 			return t
 		}
@@ -272,45 +343,12 @@ func describe(d string, isMe func(string) bool, objs tailnetObjects) target {
 		for _, p := range s.Spec.Prefixes {
 			if string(p) == d {
 				t.Name = "site " + s.Name
+				t.Title, t.Address = "site "+s.Name, d
 				return t
 			}
 		}
 	}
 	return t
-}
-
-// origin matches a live grant against the CRs that render grants. ponytail: a comparison, not
-// provenance; a base-policy rule identical to a CR's is attributed to the CR. Exact origins need the
-// renderer to record them. Equal sources are tried before a shortened source list, so of two CRs
-// with the same target and ports the one that wrote the rule is named.
-func origin(r liveRule, objs tailnetObjects, now time.Time) (string, detailed) {
-	for _, sources := range []func(live, spec []string) bool{sameSet, subset} {
-		for _, g := range objs.grants {
-			if !meta.IsStatusConditionTrue(g.Status.Conditions, "Ready") {
-				continue
-			}
-			dst := []string{g.Spec.Target.Tag}
-			if g.Spec.Target.Tag == "" {
-				dst = dst[:0]
-				for _, p := range g.Spec.Target.Prefixes {
-					dst = append(dst, string(p))
-				}
-			}
-			if sameSet(r.dst, dst) && sameSet(r.ports, tcpPorts(g.Spec.Ports)) && sources(r.src, g.Spec.Sources) {
-				return "TailnetGrant " + g.Name, expiryOf(g.Spec.ExpiresAt, now)
-			}
-		}
-		for _, in := range objs.ingresses {
-			var ports []int32
-			for _, e := range in.Spec.Exposes {
-				ports = append(ports, e.Port)
-			}
-			if in.Status.Tag != "" && sameSet(r.dst, []string{in.Status.Tag}) && sameSet(r.ports, tcpPorts(ports)) && sources(r.src, in.Spec.AllowFrom) {
-				return "TailnetIngress " + in.Namespace + "/" + in.Name, detailed{}
-			}
-		}
-	}
-	return "Policy", detailed{}
 }
 
 func tcpPorts(ports []int32) []string {
@@ -406,5 +444,9 @@ func (s *Server) accessPage(w http.ResponseWriter, r *http.Request, sess *sessio
 		s.message(w, r, http.StatusServiceUnavailable, "Access unavailable", "The console cannot read the cluster state right now.")
 		return
 	}
-	s.render(w, http.StatusOK, "access", page{Title: "My access", Session: sess, Body: secs})
+	body := struct {
+		Advanced bool
+		Sections []accessSection
+	}{r.URL.Query().Get("view") == "advanced", secs}
+	s.render(w, http.StatusOK, "access", page{Title: "My access", Session: sess, Body: body})
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"tsunaro.io/tailnet-operator/internal/headscale"
+	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
 // ponytail: every answer, an error too, is kept for directoryTTL, so a page shows a grant, a user
@@ -31,6 +32,15 @@ type tailnetData struct {
 	Users  []headscale.User
 	Nodes  []taggedNode
 	Policy string
+	// Origins maps grantKey of a rendered grant to what added it; nil when the operator sends no
+	// record, so no rule's source is known.
+	Origins map[string]policy.Origin
+}
+
+// grantKey identifies a grant by its sources, destinations and ports, in their written order.
+func grantKey(src, dst, ip []string) string {
+	b, _ := json.Marshal([3][]string{src, dst, ip})
+	return string(b)
 }
 
 // taggedNode keeps what the map needs; the node's name is not even decoded.
@@ -98,8 +108,9 @@ func (d *directory) load(ctx context.Context, tailnet string) (tailnetData, erro
 	var nodes struct {
 		Nodes []taggedNode `json:"nodes"`
 	}
-	var policy struct {
-		Policy string `json:"policy"`
+	var live struct {
+		Policy  string               `json:"policy"`
+		Origins []policy.GrantOrigin `json:"origins"`
 	}
 	if err := d.read(ctx, tailnet, "users", &users); err != nil {
 		return tailnetData{}, err
@@ -107,10 +118,17 @@ func (d *directory) load(ctx context.Context, tailnet string) (tailnetData, erro
 	if err := d.read(ctx, tailnet, "nodes", &nodes); err != nil {
 		return tailnetData{}, err
 	}
-	if err := d.read(ctx, tailnet, "policy", &policy); err != nil {
+	if err := d.read(ctx, tailnet, "policy", &live); err != nil {
 		return tailnetData{}, err
 	}
-	return tailnetData{Users: users.Users, Nodes: nodes.Nodes, Policy: policy.Policy}, nil
+	data := tailnetData{Users: users.Users, Nodes: nodes.Nodes, Policy: live.Policy}
+	if live.Origins != nil {
+		data.Origins = make(map[string]policy.Origin, len(live.Origins))
+		for _, o := range live.Origins {
+			data.Origins[grantKey(o.Src, o.Dst, o.IP)] = o.Origin
+		}
+	}
+	return data, nil
 }
 
 // read never returns response text: the error names the path and the status only.

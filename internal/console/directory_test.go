@@ -134,3 +134,26 @@ func TestDirectoryConcurrentReadsOnce(t *testing.T) {
 		t.Fatalf("calls = %d, want 3", calls.Load())
 	}
 }
+
+// The record is optional: present, empty and absent decode to a map, an empty map and nil.
+func TestDirectoryOrigins(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer string
+		want   int // -1: nil
+	}{
+		"present": {`"{}","origins":[{"src":["a@"],"dst":["tag:x"],"ip":["tcp:1"],"kind":"TailnetGrant","name":"g"}]`, 1},
+		"empty":   {`"{}","origins":[]`, 0},
+		"absent":  {`"{}"`, -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, _, _ := fakeOperator(t, `[]`, tc.answer)
+			data, err := newDirectory(srv.URL, tokenFile(t, "tok")).get(context.Background(), "lab")
+			if err != nil || (tc.want < 0) != (data.Origins == nil) || (tc.want >= 0 && len(data.Origins) != tc.want) {
+				t.Fatalf("origins = %v, err = %v", data.Origins, err)
+			}
+			if o := data.Origins[grantKey([]string{"a@"}, []string{"tag:x"}, []string{"tcp:1"})]; tc.want == 1 && (o.Kind != "TailnetGrant" || o.Name != "g") {
+				t.Fatalf("origin = %+v", o)
+			}
+		})
+	}
+}
