@@ -203,6 +203,7 @@ func reason(s string) string {
 		"FreshBlocked", "IdentityChanged", "Provisioning", "FreshRuntimeReady", "RuntimeUnavailable", "ExternallyManaged",
 		"DNSInSync", "DNSUpdateConflict", "DNSUpdateBlocked", "LBPending", "LoadBalancerAssigned",
 		"FragmentMissing", "FragmentInvalid", "Export", "AllMerged", "SpokeUnreachable", "SpokeFragmentInvalid", "ApprovalPending", "NothingApproved",
+		"KubeconfigMissing", "KubeconfigInvalid",
 		"SourceTagUnknown", "SourceGroupUnknown", "TLSChainInvalid", "NameUnresolved", "TLSNameMismatch",
 		"Denied", "WorkloadBlocked", "WorkloadMigrating", "WorkloadMigrationBlocked", "HTTPTransitionPending", "HTTPTransitionBlocked",
 		"AddressAssigned", "PendingAddress", "BackendProbePending",

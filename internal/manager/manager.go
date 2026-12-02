@@ -46,6 +46,9 @@ type Options struct {
 	// ConsoleAPISubject is the console's ServiceAccount username; empty disables the console API.
 	ConsoleAPISubject     string
 	ConsoleAPIBindAddress string
+	// ConsoleAPIActions admits the console API's two write paths (approve a spoke fragment,
+	// restart a gateway Pod). Without the matching RBAC both answer 403.
+	ConsoleAPIActions bool
 }
 
 // New requires an explicit REST config; it never discovers the user's current kube-context.
@@ -124,8 +127,11 @@ func New(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
 		}
 	}
 	if opts.ConsoleAPISubject != "" {
-		// Read-only, so every replica serves it; the Service spreads calls without leader election.
-		api := &controller.ConsoleAPI{Client: mgr.GetClient(), OperatorNamespace: opts.Namespace, Subject: opts.ConsoleAPISubject, Metrics: metrics}
+		// Every replica serves it; the Service spreads calls without leader election. The two
+		// write paths are idempotent and guarded (pending hash, Pod UID), so a second replica
+		// carrying out the same request changes nothing twice.
+		api := &controller.ConsoleAPI{Client: mgr.GetClient(), OperatorNamespace: opts.Namespace, Subject: opts.ConsoleAPISubject,
+			Metrics: metrics, Actions: opts.ConsoleAPIActions}
 		timeout := 20 * time.Second
 		if err := mgr.Add(&runtimemanager.Server{Name: "console-api", ShutdownTimeout: &timeout, Server: &http.Server{
 			Addr: opts.ConsoleAPIBindAddress, Handler: api.Handler(), MaxHeaderBytes: 64 << 10,

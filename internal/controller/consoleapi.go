@@ -25,14 +25,19 @@ import (
 // A token for this audience is useless against the Kubernetes API server.
 const ConsoleAPIAudience = "tailnet-operator"
 
-// ConsoleAPI serves the console the Headscale data it has no key for: users, tagged nodes and the
-// live policy of one Tailnet. Only the ServiceAccount named by Subject may call it. Responses carry
-// personal data; nothing of a request or response reaches logs, status, events or metric labels.
+// ConsoleAPI serves the console the Headscale data it has no key for (users, tagged nodes and the
+// live policy of one Tailnet), the gateways of the hub and its spokes, and a spoke's pending
+// fragment. With Actions it also carries out the two changes a console admin may ask for, so the
+// console itself needs no right to delete a Pod or to patch a Tailnet. Only the ServiceAccount
+// named by Subject may call it. Responses carry personal data; nothing of a request or response
+// reaches logs, status, events or metric labels.
 type ConsoleAPI struct {
 	Client            client.Client
 	OperatorNamespace string
 	Subject           string
 	Metrics           *operatormetrics.Metrics
+	// Actions admits the two write paths; the chart sets it with console.accessManagement.
+	Actions bool
 }
 
 // ConsoleNode is the subset of a tagged node the console map needs.
@@ -79,6 +84,32 @@ func (a *ConsoleAPI) Handler() http.Handler {
 		}
 		return out, err
 	}))
+	mux.HandleFunc("GET /v1/tailnets/{name}/gateways", a.onTailnet(func(ctx context.Context, tn *tnv1.Tailnet, _ *http.Request) (any, int) {
+		return map[string]any{"gateways": a.consoleGateways(ctx, tn)}, http.StatusOK
+	}))
+	mux.HandleFunc("GET /v1/tailnets/{name}/spokes/{spoke}/fragment", a.onTailnet(func(ctx context.Context, tn *tnv1.Tailnet, r *http.Request) (any, int) {
+		frag, ok := a.consoleFragment(ctx, tn, r.PathValue("spoke"))
+		if !ok {
+			return nil, http.StatusNotFound
+		}
+		return frag, http.StatusOK
+	}))
+	if a.Actions {
+		mux.HandleFunc("POST /v1/tailnets/{name}/spokes/{spoke}/approve", a.onTailnet(func(ctx context.Context, tn *tnv1.Tailnet, r *http.Request) (any, int) {
+			act, ok := readAction(r)
+			if !ok {
+				return nil, http.StatusBadRequest
+			}
+			return nil, a.approveSpoke(ctx, tn, r.PathValue("spoke"), act.Hash)
+		}))
+		mux.HandleFunc("POST /v1/tailnets/{name}/gateways/{gateway}/restart", a.onTailnet(func(ctx context.Context, tn *tnv1.Tailnet, r *http.Request) (any, int) {
+			act, ok := readAction(r)
+			if !ok {
+				return nil, http.StatusBadRequest
+			}
+			return nil, a.restartGateway(ctx, tn, act, r.PathValue("gateway"))
+		}))
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if code := a.authenticate(r); code != http.StatusOK {

@@ -174,7 +174,8 @@ func RenderFresh(in FreshInputs) (FreshPlan, error) {
 	sts := &appsv1.StatefulSet{ObjectMeta: metadata(g.Name), Spec: appsv1.StatefulSetSpec{
 		Replicas: ptr.To(int32(1)), ServiceName: headless.Name,
 		Selector: &metav1.LabelSelector{MatchLabels: selector()},
-		// Never turn a fresh-template recomputation into an automatic identity restart.
+		// Never turn a fresh-template recomputation into an automatic identity restart. The Pod
+		// restarts only when somebody deletes it, by hand or through the console's named request.
 		UpdateStrategy: appsv1.StatefulSetUpdateStrategy{Type: appsv1.OnDeleteStatefulSetStrategyType},
 		Template:       corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: maps.Clone(metadata(g.Name).Labels)}, Spec: pod},
 	}}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -202,13 +203,13 @@ func spokesReady(statuses []tnv1.SpokeStatus) (metav1.ConditionStatus, string, s
 	return metav1.ConditionTrue, "AllMerged", fmt.Sprintf("%d spoke fragments merged", len(statuses))
 }
 
-// fetchSpokeFragment reads the spoke's fragment ConfigMap with the kubeconfig from the operator
-// namespace. Messages never carry the kubeconfig or server error bodies — only our own words, the
-// HTTP status and the dial target.
-func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tnv1.SpokeRef) (frag []byte, reachable bool, reason, msg string) {
+// spokeAPIConfig builds a client config for the spoke's API server from the hub-side kubeconfig
+// Secret. A nil config comes with a reason and message ready for a status condition; neither ever
+// carries the kubeconfig. purpose only names the caller in the user agent.
+func spokeAPIConfig(ctx context.Context, c client.Reader, namespace, purpose string, sp *tnv1.SpokeRef) (*rest.Config, string, string) {
 	var sec corev1.Secret
-	if err := r.Get(ctx, types.NamespacedName{Namespace: r.OperatorNamespace, Name: sp.KubeconfigSecretRef.Name}, &sec); err != nil {
-		return nil, false, "KubeconfigMissing", fmt.Sprintf("Secret %s/%s: %s", r.OperatorNamespace, sp.KubeconfigSecretRef.Name, statusOnly(err))
+	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: sp.KubeconfigSecretRef.Name}, &sec); err != nil {
+		return nil, "KubeconfigMissing", fmt.Sprintf("Secret %s/%s: %s", namespace, sp.KubeconfigSecretRef.Name, statusOnly(err))
 	}
 	key := sp.KubeconfigSecretRef.Key
 	if key == "" {
@@ -216,30 +217,46 @@ func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tn
 	}
 	raw := sec.Data[key]
 	if len(raw) == 0 {
-		return nil, false, "KubeconfigMissing", fmt.Sprintf("Secret %s/%s has no key %q", r.OperatorNamespace, sp.KubeconfigSecretRef.Name, key)
+		return nil, "KubeconfigMissing", fmt.Sprintf("Secret %s/%s has no key %q", namespace, sp.KubeconfigSecretRef.Name, key)
 	}
 	cfg, err := clientcmd.RESTConfigFromKubeConfig(raw)
 	if err != nil {
-		return nil, false, "KubeconfigInvalid", "kubeconfig does not parse"
+		return nil, "KubeconfigInvalid", "kubeconfig does not parse"
 	}
 	if !rest.IsConfigTransportTLS(*cfg) {
 		// client-go would silently drop the bearer token over plain http.
-		return nil, false, "KubeconfigInvalid", "kubeconfig server must be https: the token is sent over TLS only"
+		return nil, "KubeconfigInvalid", "kubeconfig server must be https: the token is sent over TLS only"
 	}
 	cfg.Timeout = spokeFetchTimeout
-	cfg.UserAgent = fieldOwner + "/spoke-fragment"
+	cfg.UserAgent = fieldOwner + "/" + purpose
+	return cfg, "", ""
+}
+
+// spokeFragmentLocation is where the spoke keeps its fragment ConfigMap.
+func spokeFragmentLocation(sp *tnv1.SpokeRef, operatorNamespace string) (namespace, name string) {
+	namespace, name = sp.Namespace, sp.ConfigMap
+	if namespace == "" {
+		namespace = operatorNamespace
+	}
+	if name == "" {
+		name = sp.Name + "-policy-fragment"
+	}
+	return namespace, name
+}
+
+// fetchSpokeFragment reads the spoke's fragment ConfigMap with the kubeconfig from the operator
+// namespace. Messages never carry the kubeconfig or server error bodies — only our own words, the
+// HTTP status and the dial target.
+func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tnv1.SpokeRef) (frag []byte, reachable bool, reason, msg string) {
+	cfg, reason, msg := spokeAPIConfig(ctx, r.Client, r.OperatorNamespace, "spoke-fragment", sp)
+	if cfg == nil {
+		return nil, false, reason, msg
+	}
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, false, "KubeconfigInvalid", "kubeconfig yields no client"
 	}
-	ns := sp.Namespace
-	if ns == "" {
-		ns = r.OperatorNamespace
-	}
-	name := sp.ConfigMap
-	if name == "" {
-		name = sp.Name + "-policy-fragment"
-	}
+	ns, name := spokeFragmentLocation(sp, r.OperatorNamespace)
 	ctx, cancel := context.WithTimeout(ctx, spokeFetchTimeout)
 	defer cancel()
 	cm, err := cs.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{})
@@ -313,14 +330,14 @@ func short(hash string) string {
 	return hash
 }
 
-// readSpokeCopy returns the hub-side copy (approved/pending) if this Tailnet owns it; a foreign
+// readSpokeFragmentCopy returns the hub-side copy (approved/pending) if owner owns it; a foreign
 // ConfigMap of that name counts as absent and is never read or overwritten.
-func (r *TailnetPolicyReconciler) readSpokeCopy(ctx context.Context, tn *tnv1.Tailnet, name string) ([]byte, error) {
+func readSpokeFragmentCopy(ctx context.Context, c client.Reader, namespace, name string, owner types.UID) ([]byte, error) {
 	var cm corev1.ConfigMap
-	if err := r.Get(ctx, types.NamespacedName{Namespace: r.OperatorNamespace, Name: name}, &cm); err != nil {
+	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &cm); err != nil {
 		return nil, client.IgnoreNotFound(err)
 	}
-	if !ownedBy(&cm, tn.UID) {
+	if !ownedBy(&cm, owner) {
 		log.FromContext(ctx).Error(nil, "spoke ConfigMap exists and is not owned by this Tailnet; ignoring it", "configmap", name)
 		return nil, nil
 	}
@@ -329,6 +346,10 @@ func (r *TailnetPolicyReconciler) readSpokeCopy(ctx context.Context, tn *tnv1.Ta
 		return nil, nil
 	}
 	return []byte(data), nil
+}
+
+func (r *TailnetPolicyReconciler) readSpokeCopy(ctx context.Context, tn *tnv1.Tailnet, name string) ([]byte, error) {
+	return readSpokeFragmentCopy(ctx, r.Client, r.OperatorNamespace, name, tn.UID)
 }
 
 func (r *TailnetPolicyReconciler) writeSpokeCopy(ctx context.Context, tn *tnv1.Tailnet, spoke, kind string, data []byte) error {
@@ -423,21 +444,33 @@ func entriesOf(frag []byte) fragmentEntries {
 	return e
 }
 
-// spokeDelta counts what fetched adds to and removes from approved.
-func spokeDelta(approved, fetched []byte) *tnv1.SpokeDelta {
+// spokeDiff lists, per block and sorted, the entries fetched adds to and removes from approved.
+func spokeDiff(approved, fetched []byte) ConsoleFragmentDiff {
 	a, f := entriesOf(approved), entriesOf(fetched)
-	diff := func(x, y map[string]bool) (added int) {
+	diff := func(x, y map[string]bool) []string {
+		var out []string
 		for k := range y {
 			if !x[k] {
-				added++
+				out = append(out, k)
 			}
 		}
-		return
+		slices.Sort(out)
+		return out
 	}
-	return &tnv1.SpokeDelta{
+	return ConsoleFragmentDiff{
 		TagsAdded: diff(a.tags, f.tags), TagsRemoved: diff(f.tags, a.tags),
 		GrantsAdded: diff(a.grants, f.grants), GrantsRemoved: diff(f.grants, a.grants),
 		RoutesAdded: diff(a.routes, f.routes), RoutesRemoved: diff(f.routes, a.routes),
+	}
+}
+
+// spokeDelta counts what fetched adds to and removes from approved.
+func spokeDelta(approved, fetched []byte) *tnv1.SpokeDelta {
+	d := spokeDiff(approved, fetched)
+	return &tnv1.SpokeDelta{
+		TagsAdded: len(d.TagsAdded), TagsRemoved: len(d.TagsRemoved),
+		GrantsAdded: len(d.GrantsAdded), GrantsRemoved: len(d.GrantsRemoved),
+		RoutesAdded: len(d.RoutesAdded), RoutesRemoved: len(d.RoutesRemoved),
 	}
 }
 

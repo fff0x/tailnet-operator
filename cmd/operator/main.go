@@ -55,6 +55,7 @@ func main() {
 		LeaderElection:     *leaderElection,
 		MetricsBindAddress: ":8080", HealthProbeBindAddress: ":8081",
 		ConsoleAPISubject: consoleSubject, ConsoleAPIBindAddress: ":8082",
+		ConsoleAPIActions: os.Getenv("CONSOLE_API_ACTIONS") == "true",
 	})
 	if err != nil {
 		l.Error(err, "create manager")

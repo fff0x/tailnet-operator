@@ -62,8 +62,9 @@ func (r *TailnetGatewayReconciler) reconcileFresh(ctx context.Context, req ctrl.
 		}
 	}
 	meta.SetStatusCondition(&g.Status.Conditions, metav1.Condition{Type: "DNSReady", Status: dnsStatus, Reason: dnsReason, Message: dnsMessage, ObservedGeneration: g.Generation})
-	// Images, routes (TS_ROUTES) and LB pool labels follow the spec. The running Pod is never
-	// restarted by the operator (StatefulSet OnDelete): staleness is reported.
+	// Images, routes (TS_ROUTES) and LB pool labels follow the spec. The reconcile never restarts
+	// the running Pod (StatefulSet OnDelete): it reports staleness, and only a named request of a
+	// console admin (or a kubectl delete) applies the template.
 	if observation.Completed {
 		status, wReason, wMessage := r.reconcileWorkload(ctx, g, tn, observation)
 		meta.SetStatusCondition(&g.Status.Conditions, metav1.Condition{Type: "WorkloadCurrent", Status: status, Reason: wReason, Message: wMessage, ObservedGeneration: g.Generation})

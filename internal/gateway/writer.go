@@ -697,7 +697,7 @@ func observeFresh(ctx context.Context, c client.Client, ns string, g *tnv1.Tailn
 	result.PodPresent = true
 	// The StatefulSet controller stamps the current template hash on every pod it
 	// creates. A pod created before our last template write will not carry the
-	// current UpdateRevision; we never restart it ourselves.
+	// current UpdateRevision; no reconcile restarts it.
 	result.PodCurrent = sts.Status.UpdateRevision != "" && pod.Labels["controller-revision-hash"] == sts.Status.UpdateRevision
 	// The Pod's own TS_ROUTES, not the receipt, is what it advertises; no routes, no Ready.
 	running, ok := podRoutes(pod.Spec)
