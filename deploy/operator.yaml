@@ -163,8 +163,10 @@ rules:
   # Fresh Gateways use direct uncached get/create requests in this namespace.
   # delete serves deletionPolicy=Delete teardown only and is always sent with a
   # UID precondition against the UID recorded at Create. Only the StatefulSet
-  # also gets update, to follow image/dns.image in spec.template (OnDelete never
-  # restarts the Pod). No child informer, adoption or RBAC escalation (escalate/bind).
+  # also gets update, to follow image/dns.image in spec.template (OnDelete means
+  # no reconcile restarts the Pod; with console.accessManagement a console admin
+  # can ask for that restart, see the pods rule below).
+  # No child informer, adoption or RBAC escalation (escalate/bind).
   - apiGroups: [""]
     resources: [serviceaccounts]
     verbs: [get, create, delete]

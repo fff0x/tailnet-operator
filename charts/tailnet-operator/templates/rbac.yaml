@@ -9,7 +9,13 @@ metadata:
 rules:
   - apiGroups: ["tsunaro.io"]
     resources: [tailnets]
+    {{- if and .Values.console.enabled .Values.console.accessManagement.enabled }}
+    # patch writes the annotation "tsunaro.io/approve-spoke.<spoke>" when a console admin releases
+    # a pending spoke fragment; the code never patches spec.
+    verbs: [get, list, watch, patch]
+    {{- else }}
     verbs: [get, list, watch]
+    {{- end }}
   - apiGroups: ["tsunaro.io"]
     resources: [tailnets/status]
     verbs: [get, update, patch]
@@ -147,8 +153,10 @@ rules:
   # Fresh Gateways use direct uncached get/create requests in this namespace.
   # delete serves deletionPolicy=Delete teardown only and is always sent with a
   # UID precondition against the UID recorded at Create. Only the StatefulSet
-  # also gets update, to follow image/dns.image in spec.template (OnDelete never
-  # restarts the Pod). No child informer, adoption or RBAC escalation (escalate/bind).
+  # also gets update, to follow image/dns.image in spec.template (OnDelete means
+  # no reconcile restarts the Pod; with console.accessManagement a console admin
+  # can ask for that restart, see the pods rule below).
+  # No child informer, adoption or RBAC escalation (escalate/bind).
   - apiGroups: [""]
     resources: [serviceaccounts]
     verbs: [get, create, delete]
@@ -164,7 +172,14 @@ rules:
   # Scraped for /status and /targets to classify missing routes.
   - apiGroups: [""]
     resources: [pods]
+    {{- if and .Values.console.enabled .Values.console.accessManagement.enabled }}
+    # delete carries out a console admin's gateway restart. It is always sent with the UID the
+    # console saw and only for a Pod the gateway reports stale; RBAC cannot narrow it further,
+    # because the gateway names are not known when the chart renders.
+    verbs: [get, list, watch, delete]
+    {{- else }}
     verbs: [get, list, watch]
+    {{- end }}
   - apiGroups: ["apps"]
     resources: [deployments]
     verbs: [get, list, watch, create, update, patch, delete]

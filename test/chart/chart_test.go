@@ -1473,6 +1473,82 @@ func TestConsoleAccessManagement(t *testing.T) {
 	}
 }
 
+// The two write paths of the console API cost the operator two permissions and an env flag; all
+// three appear only with access management. A spoke hands out the gateway rights separately.
+func TestConsoleSpokesAndGateways(t *testing.T) {
+	verbs := func(m manifests) (tailnets, pods []string) {
+		t.Helper()
+		for _, rule := range decode[rbacv1.ClusterRole](t, m.named(t, "ClusterRole", "tailnet-operator-crds")).Rules {
+			if slices.Equal(rule.Resources, []string{"tailnets"}) {
+				tailnets = rule.Verbs
+			}
+		}
+		for _, rule := range decode[rbacv1.Role](t, m.named(t, "Role", "tailnet-operator")).Rules {
+			if slices.Equal(rule.Resources, []string{"pods"}) {
+				pods = rule.Verbs
+			}
+		}
+		return tailnets, pods
+	}
+	read := []string{"get", "list", "watch"}
+	for _, tc := range []struct{ what, values, actions string }{
+		{"default", "", ""},
+		{"read-only console", consoleValues, "false"},
+	} {
+		m := render(t, tc.values)
+		tailnets, pods := verbs(m)
+		equal(t, tc.what+" tailnets verbs", tailnets, read)
+		equal(t, tc.what+" pods verbs", pods, read)
+		dep, _ := operator(t, m)
+		c := dep.Spec.Template.Spec.Containers[0]
+		if tc.actions == "" {
+			for _, e := range c.Env {
+				if e.Name == "CONSOLE_API_ACTIONS" {
+					t.Error("the operator announces console actions without a console")
+				}
+			}
+			continue
+		}
+		equal(t, tc.what+" actions", envVar(t, c, "CONSOLE_API_ACTIONS").Value, tc.actions)
+	}
+	m := render(t, consoleValues+"  accessManagement: {enabled: true}\n")
+	tailnets, pods := verbs(m)
+	equal(t, "tailnets verbs with access management", tailnets, append(slices.Clone(read), "patch"))
+	equal(t, "pods verbs with access management", pods, append(slices.Clone(read), "delete"))
+	dep, _ := operator(t, m)
+	equal(t, "actions", envVar(t, dep.Spec.Template.Spec.Containers[0], "CONSOLE_API_ACTIONS").Value, "true")
+
+	// On a spoke, the fragment reader sees gateways only where the chart names them, and may
+	// delete exactly those gateways' Pods.
+	const reader = "policy:\n  fragmentReader:\n    enabled: true\n    configMaps: [prod-2-policy-fragment]\n"
+	plain := render(t, reader)
+	for _, obj := range plain {
+		if strings.HasSuffix(obj.Metadata.Name, "-fragment-reader-gateways") {
+			t.Errorf("a reader without restartGateways renders %s/%s", obj.Kind, obj.Metadata.Name)
+		}
+	}
+	equal(t, "reader rules", decode[rbacv1.Role](t, plain.named(t, "Role", "tailnet-operator-fragment-reader")).Rules,
+		[]rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"configmaps"},
+			ResourceNames: []string{"prod-2-policy-fragment"}, Verbs: []string{"get", "list", "watch"}}})
+
+	withGateways := render(t, reader+"    restartGateways: [site-gw, edge-gw]\n")
+	equal(t, "reader rules with restartGateways",
+		decode[rbacv1.Role](t, withGateways.named(t, "Role", "tailnet-operator-fragment-reader")).Rules[1],
+		rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"},
+			ResourceNames: []string{"edge-gw-0", "site-gw-0"}, Verbs: []string{"get", "delete"}})
+	const gateways = "tailnet-operator-fragment-reader-gateways"
+	equal(t, "reader gateway rules", decode[rbacv1.ClusterRole](t, withGateways.named(t, "ClusterRole", gateways)).Rules,
+		[]rbacv1.PolicyRule{{APIGroups: []string{"tsunaro.io"}, Resources: []string{"tailnetgateways"}, Verbs: []string{"get", "list", "watch"}}})
+	binding := decode[rbacv1.ClusterRoleBinding](t, withGateways.named(t, "ClusterRoleBinding", gateways))
+	equal(t, "reader gateway binding", binding.Subjects,
+		[]rbacv1.Subject{{Kind: "ServiceAccount", Name: "tailnet-operator-fragment-reader", Namespace: releaseNamespace}})
+	for _, bad := range []string{"[Site-GW]", "[site_gw]", `[""]`} {
+		if _, err := helmTemplate(t, reader+"    restartGateways: "+bad+"\n"); err == nil {
+			t.Errorf("restartGateways %s accepted", bad)
+		}
+	}
+}
+
 func TestConsoleNetworkPolicy(t *testing.T) {
 	const isolation = "networkPolicy:\n  enabled: true\n  kubeAPICIDRs: [10.96.0.1/32]\n  headscaleCIDRs: [192.0.2.1/32]\n"
 	values := consoleValues + "  networkPolicy: {idpCIDRs: [203.0.113.10/32]}\n" + isolation

@@ -23,6 +23,17 @@ rules:
     resources: [configmaps]
     resourceNames: {{ toJson .Values.policy.fragmentReader.configMaps }}
     verbs: [get, list, watch]
+  {{- with .Values.policy.fragmentReader.restartGateways }}
+  {{- $pods := list }}
+  {{- range . }}{{ $pods = append $pods (printf "%s-0" .) }}{{ end }}
+  # This cluster lets the hub's console restart these gateways: the reader may delete the listed
+  # gateways' Pods here and nothing else, and the hub sends every delete with the UID the console
+  # saw.
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: {{ toJson ($pods | sortAlpha | uniq) }}
+    verbs: [get, delete]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -37,6 +48,33 @@ subjects:
   - kind: ServiceAccount
     name: {{ $name | quote }}
     namespace: {{ $ns | quote }}
+{{- if .Values.policy.fragmentReader.restartGateways }}
+---
+# TailnetGateways are cluster-scoped, so the hub's console reads them through a ClusterRole. It
+# therefore sees every gateway of this cluster, including ones it may not restart; the Role above
+# decides which Pods it may delete.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "%s-gateways" $name | quote }}
+rules:
+  - apiGroups: [tsunaro.io]
+    resources: [tailnetgateways]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-gateways" $name | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ printf "%s-gateways" $name | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name | quote }}
+    namespace: {{ $ns | quote }}
+{{- end }}
 ---
 # The API server fills in `token` and `ca.crt`; copy both into the hub's spoke kubeconfig Secret.
 apiVersion: v1

@@ -76,6 +76,10 @@ spec:
             {{- if .Values.console.enabled }}
             - name: CONSOLE_API_SUBJECT
               value: {{ include "tailnet-operator.consoleSubject" . | quote }}
+            # The console API's write paths exist only with access management: they are audited
+            # admin actions, and the audit log is part of it.
+            - name: CONSOLE_API_ACTIONS
+              value: {{ .Values.console.accessManagement.enabled | toString | quote }}
             {{- end }}
             {{- with .Values.env.extra }}
             {{- toYaml . | nindent 12 }}
