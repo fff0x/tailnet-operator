@@ -30,8 +30,9 @@ Every change is first written to `/var/lib/tsunaro-console/audit.jsonl`, one JSO
 7. The log is never rotated.
 
 Actions are `grant.create`, `grant.extend`, `grant.revoke`, `grant.failed`, `request.create`,
-`request.approve`, `request.reject`, `request.withdraw`, `request.close` and `chain.broken`; the
-next section adds `grant.observed`, `grant.expired`, `grant.delete`, `request.expire` and
+`request.approve`, `request.reject`, `request.withdraw`, `request.close`, `spoke.approve`,
+`gateway.restart` and `chain.broken`; the next section adds `grant.observed`, `grant.expired`,
+`spoke.observed`, `grant.delete`, `request.expire` and
 `request.delete`. The
 last approval of a request is recorded as `grant.create` or `grant.extend`, with the request, the
 requester and every approver in `details`; its actor is the last approver. Entries of a request
@@ -64,6 +65,10 @@ too, with the state its log gives:
    observed change; the API server's audit log does.
 5. When the console cannot read its log or the grants, the run records nothing and the next one
    catches up.
+6. The same run compares every spoke's hashes with the log and records a state it does not know as
+   `spoke.observed` with `details.change` `seen`, `fetched`, `approved` or `removed`. A fragment
+   released with `kubectl` therefore appears as `approved` without a person, see
+   [Release spoke fragments and restart gateways](spokes-gateways.md#history).
 
 With `retentionDays` N above 0 the console cleans up at start and then every hour:
 
@@ -99,6 +104,15 @@ working key:
 | `GET /v1/tailnets/<name>/users` | `id`, `name`, `displayName`, `email`, `providerId` of every Headscale user |
 | `GET /v1/tailnets/<name>/nodes` | `name`, `online`, `lastSeen`, `tags` of tagged nodes only; personal devices are left out |
 | `GET /v1/tailnets/<name>/policy` | The live policy as Headscale returns it |
+| `GET /v1/tailnets/<name>/gateways` | Every `TailnetGateway` of this cluster and of the spokes that allow it: cluster, name, hostname, `Ready`, `WorkloadCurrent` with its message, the Pod's UID and whether it may be restarted |
+| `GET /v1/tailnets/<name>/spokes/<spoke>/fragment` | The spoke's fetched, approved and waiting hash and what the waiting fragment adds and removes |
+| `POST /v1/tailnets/<name>/spokes/<spoke>/approve` | `{"hash":…}` writes the approve annotation while that hash is the pending one, else 409 |
+| `POST /v1/tailnets/<name>/gateways/<gateway>/restart` | `{"cluster":…,"podUID":…}` deletes `<gateway>-0` with that UID as a precondition while the gateway reports `PodTemplateStale`, else 409 |
+
+The two `POST` paths exist only with `CONSOLE_API_ACTIONS=true`, which the chart sets with
+`console.accessManagement.enabled`; without it they answer 404 like any unknown path, and no
+gateway is reported restartable. See
+[Release spoke fragments and restart gateways](spokes-gateways.md).
 
 Every request carries a ServiceAccount token with the audience `tailnet-operator`, which the kubelet
 projects into the console pod and rotates (lifetime 10 minutes). The operator checks it with a

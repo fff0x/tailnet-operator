@@ -174,7 +174,9 @@ the hub deliberately.
 `TailnetSpokeApprovalPending` (info): a `Manual` spoke's fetched fragment has differed from the
 approved one for 4 h. Review `<spoke>-policy-fragment-pending` in the operator namespace and
 `status.spokes[].pendingDelta`, then
-`kubectl annotate tailnet <hub> tsunaro.io/approve-spoke.<spoke>=<pendingHash>`. Until then the hub
+`kubectl annotate tailnet <hub> tsunaro.io/approve-spoke.<spoke>=<pendingHash>`. With the console,
+an admin sees the pending entries and releases them there
+([console](console/spokes-gateways.md)). Until then the hub
 merges the approved fragment minus anything the spoke removed, so removals land without approval and
 additions wait — a long-pending fetch means a spoke change nobody has looked at.
 

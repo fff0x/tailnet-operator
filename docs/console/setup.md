@@ -95,7 +95,13 @@ The chart then adds, in the release namespace:
 - the ConfigMap `<name>-console-audit`, rendered without data, and a Role with `get`, `update` and
   `patch` on exactly that ConfigMap;
 - the console's metrics on port 8081 (`metrics`) of the Service `<name>-console`, and with
-  `monitoring.serviceMonitor.enabled` a ServiceMonitor `<name>-console` (see [Metrics](reference.md#metrics)).
+  `monitoring.serviceMonitor.enabled` a ServiceMonitor `<name>-console` (see [Metrics](reference.md#metrics));
+- `CONSOLE_API_ACTIONS=true` for the operator and, for the two changes it then carries out on an
+  admin's behalf, `patch` on `tailnets` (the approve annotation) and `delete` on `pods` in its
+  namespace. The console itself gains no right for them, see
+  [Release spoke fragments and restart gateways](spokes-gateways.md#rights). A spoke decides
+  separately whether the hub may restart its gateways
+  (`policy.fragmentReader.restartGateways`).
 
 Access requests are objects of the cluster-scoped kind `TailnetAccessRequest` (`tnar`). Helm does
 not upgrade CRDs: apply the new CRD before the upgrade that enables access management, see

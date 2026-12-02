@@ -244,7 +244,8 @@ The hub takes the fragment one of two ways, both validated identically:
 - **Pull** (`policy.spokes[]`): the hub reads the spoke's ConfigMap through a kubeconfig Secret
   scoped to that one ConfigMap, every reconcile. `approval: Auto` merges each valid fetch; `Manual`
   holds a changed fetch as `<spoke>-policy-fragment-pending` with a `pendingDelta` until the Tailnet
-  carries `tsunaro.io/approve-spoke.<spoke>: <pendingHash>`. Per-spoke `tagPatterns` (default
+  carries `tsunaro.io/approve-spoke.<spoke>: <pendingHash>`, written by `kubectl` or by an admin in
+  the [console](../console/spokes-gateways.md). Per-spoke `tagPatterns` (default
   `tag:*-<spoke>-*`) and `routeAllowlist` narrow what that spoke may claim: a network route must lie
   inside a hub `TailnetSite` or a `routeAllowlist` prefix (the spoke gateway's tailnet-LB range
   belongs in the list). The hub reaches the spoke API through a network it declares itself — the

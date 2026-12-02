@@ -43,9 +43,11 @@ Done when `Ready=True`, `RoutesInSync=True/Approved`, `ServiceReady=True/LoadBal
 
 ## Afterwards
 
-The operator never restarts the gateway Pod. Image and route changes are written into the
-StatefulSet template and applied when *you* delete `prod-1-gw-0` (`WorkloadCurrent=False/PodTemplateStale`
-until then). Rollback of the operator keeps the gateway running — see the
+The operator never restarts the gateway Pod on its own. Image and route changes are written into
+the StatefulSet template and applied when *you* delete `prod-1-gw-0`
+(`WorkloadCurrent=False/PodTemplateStale` until then) — with `kubectl`, or from the console, which
+names every stale gateway and restarts it on an admin's request
+([console](../console/spokes-gateways.md)). Rollback of the operator keeps the gateway running — see the
 [rollback table](../reference/gateway.md#rollback); a downgrade below 0.11.0 is not supported for an
 existing gateway. Deleting the CR with the default `deletionPolicy: Retain` keeps node, Secret and
 resources; `Delete` is the explicit teardown ([deletion](../reference/gateway.md#deletion)).
@@ -259,7 +261,7 @@ kubectl get tailnetsite prod-1-lan                                              
 | `Ready=False/FreshBlocked` | bootstrap blocked: key expired before registration, receipt or template drift, a pool key colliding with an operator label, or children of an earlier bootstrap that stopped halfway | alert `TailnetGatewayFreshBlocked`; runbook [OPERATIONS](../OPERATIONS.md#monitoring-gateway-fresh-blocked). Leftovers: set `deletionPolicy: Delete`, delete the CR, recreate it — the teardown removes everything carrying the Gateway's label |
 | `RoutesInSync=False/NotApproved` | advertised but not approved | `policy.mode: Apply` with the tag in `routeApprovers`, or approve in Headscale |
 | `ServiceReady=False/LBPending` | no LoadBalancer address | pool CIDR contains `loadBalancerIP`, selector matches `poolLabels`, LB controller healthy; `Ready` does not wait for this |
-| `WorkloadCurrent=False/PodTemplateStale` | image or route change written to the template | delete Pod `prod-1-gw-0` when convenient; the running Pod keeps serving |
+| `WorkloadCurrent=False/PodTemplateStale` | image or route change written to the template | delete Pod `prod-1-gw-0` when convenient, with `kubectl` or from the [console](../console/spokes-gateways.md); the running Pod keeps serving |
 | `WorkloadCurrent=False/WorkloadUpdateBlocked` | an IPv6 route, a `tailnetLBCIDR` that no longer contains the LB IP, or an unverified StatefulSet | revert the spec; IPv6 routes are not supported yet |
 | `ClusterDNSForward`, `StaleNodes` `Unknown/ExternallyManaged` | by design | the CoreDNS forward and old Headscale nodes are yours |
 | peers resolve nothing | split-DNS or route | `nameservers.split` points at `198.51.100.17`; `198.51.100.0/24` approved; `dig @198.51.100.17` from a peer |
@@ -268,7 +270,7 @@ kubectl get tailnetsite prod-1-lan                                              
 
 | Change | Effect |
 | --- | --- |
-| `image`, `dns.image`, `routes.*`, `service.tailnetLBCIDR`, egress targets | written into the StatefulSet template; apply by deleting the Pod (`PodTemplateStale`), no restart by the operator |
+| `image`, `dns.image`, `routes.*`, `service.tailnetLBCIDR`, egress targets | written into the StatefulSet template; apply by deleting the Pod (`PodTemplateStale`), with `kubectl` or from the [console](../console/spokes-gateways.md); the operator restarts nothing by itself |
 | `dns.staticRecords`, `dns.wildcardAddress`, `dns.aliasZones`, the hosts file | re-rendered live into the zone (the extra-zone `hosts` key, the alias-zone blocks of the `Corefile`); no Pod change |
 | `service.poolLabels` | set/removed on the Service in place |
 | `deletionPolicy`, `suspend` | lifecycle only; a suspend/resume cycle keeps the identity |

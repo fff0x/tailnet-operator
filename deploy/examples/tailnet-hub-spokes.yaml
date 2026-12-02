@@ -46,8 +46,8 @@ spec:
         # unless reserved.
         routeAllowlist: [10.20.0.0/16]
         # Manual: a changed fetch is held as <name>-policy-fragment-pending
-        # until `kubectl annotate tailnet corp
-        # tsunaro.io/approve-spoke.prod-2=<status.spokes[].pendingHash>`.
+        # until an admin releases it in the console or runs `kubectl annotate
+        # tailnet corp tsunaro.io/approve-spoke.prod-2=<pendingHash>`.
         approval: Manual
       # Auto (default) merges every valid fetch at once; the spoke's
       # tagPatterns and routeAllowlist still bound what it may claim.

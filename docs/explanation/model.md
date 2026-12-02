@@ -66,7 +66,8 @@ restart to add or remove a target:
   proxy, named.
 - **Gateway** — creates the subnet-router StatefulSet, its Services and CoreDNS zone exactly once
   (immutable receipts pin the identity), then only follows image/route changes into the template and
-  the hosts file into the zone; it never restarts, adopts or deletes the Pod without `deletionPolicy: Delete`.
+  the hosts file into the zone; on its own it never restarts, adopts or deletes the Pod. Only
+  `deletionPolicy: Delete` and a console admin's restart request delete it.
 - **DNS** — folds egress aliases and ingress names into one CoreDNS `hosts` ConfigMap per Tailnet.
   The resolver is the cluster's, not the operator's; if the operator dies the last file stays valid.
 - **Policy** — parses the base HuJSON generically, appends tagOwners / `/32` approvals / grants

@@ -567,12 +567,14 @@ re-renders it (images, `TS_ROUTES`, env, ports) and, when the rendered template 
 `tsunaro.io/template-sha256` annotation stamped on the StatefulSet at creation, rewrites the
 template after re-verifying the receipt UID and the template-less digest, with the observed
 `resourceVersion` as CAS. Admission mutations of the template (sysctls, pull policy, sidecars)
-are therefore tolerated and survive each rewrite. The StatefulSet uses `OnDelete`: the operator
-never restarts the Pod. The `WorkloadCurrent` condition reports the result:
+are therefore tolerated and survive each rewrite. The StatefulSet uses `OnDelete`: no reconcile
+restarts the Pod. The `WorkloadCurrent` condition reports the result:
 
 - `True / PodCurrent` — the running Pod already uses the wanted images.
 - `False / PodTemplateStale` — the template follows the spec; delete Pod `<gateway>-0`
-  to apply it. The running Pod keeps serving and `Ready` is unaffected.
+  to apply it, with `kubectl` or on a console admin's request
+  ([console](../console/spokes-gateways.md)). The running Pod keeps serving and `Ready` is
+  unaffected.
 - `False / WorkloadUpdateConflict` — concurrent change; the next reconcile retries.
 - `False / WorkloadUpdateBlocked` — StatefulSet or receipt is not verified; nothing is written.
 
@@ -765,7 +767,7 @@ re-minted or rotated afterwards, and nothing has to be:
 
 ## Rollback
 
-The operator never restarts the Pod and never de-approves routes, so every rollback is a spec revert
+No reconcile restarts the Pod, and the operator never de-approves routes, so every rollback is a spec revert
 plus, at most, one Pod deletion. The receipt is not touched by any of these.
 
 | Situation | Action | What stays |

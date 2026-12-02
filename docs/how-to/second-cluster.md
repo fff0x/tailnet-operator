@@ -81,6 +81,10 @@ policy:
     configMaps: [corp-policy-fragment]
 ```
 
+The same identity may also let the hub's console show this cluster's gateways and restart a stale
+gateway Pod; that is a separate opt-in, `policy.fragmentReader.restartGateways`
+([console](../console/spokes-gateways.md#gateways-of-a-spoke)).
+
 ## 2a. Reach the spoke API through the tailnet
 
 The hub's operator reads the spoke's ConfigMap from the spoke's API server, and that server is never
@@ -209,6 +213,8 @@ kubectl annotate tailnet corp tsunaro.io/approve-spoke.prod-2=9f2c…      # pen
 
 The annotation is read once, to adopt the pending fragment. The approval lives in the
 `-approved` copy, so a GitOps tool that removes the annotation at its next apply changes nothing.
+With the console, an admin sees the same pending fragment entry by entry and releases it there;
+it writes that annotation ([console](../console/spokes-gateways.md)).
 
 While a fetch is pending the hub merges the approved fragment **minus** anything the spoke removed:
 a spoke can withdraw its own grants without approval, additions wait. An unreachable spoke, a
@@ -385,7 +391,7 @@ dig +short shop-shop-dev.prod-2.tailnet.example.internal
 | spoke CR `TagKnown=False/Unknown` | hub has not merged the fragment yet: fetch pending approval, spoke unreachable, or (Git path) not listed | `kubectl get tailnet -o jsonpath='{.status.spokes}'`, approve or fix the spoke; Git path: commit/refresh the fragment, check `fragmentConfigMaps` |
 | hub `SpokesReady=False/SpokeUnreachable` | kubeconfig Secret missing or invalid, token revoked (`HTTP 403`), API server unreachable — the `TailnetEgress` to the spoke API not `Ready` (route not advertised or approved, [2a](#2a-reach-the-spoke-api-through-the-tailnet)), or with `networkPolicy.enabled` a missing `spokePeers`/`spokeCIDRs` entry | the `SpokeReachable` message names which; check the egress conditions; last approved fragment stays merged |
 | hub `status.spokes[].fetchedAt` unchanged for days | nothing to report: the spoke's fragment has not changed since | normal while `SpokeReachable=True`; the timestamp moves only with a new fetched hash |
-| hub `SpokesReady=False/ApprovalPending` | `approval: Manual` and the fetched fragment differs from the approved one | review `<spoke>-policy-fragment-pending` and `pendingDelta`, annotate with the pending hash |
+| hub `SpokesReady=False/ApprovalPending` | `approval: Manual` and the fetched fragment differs from the approved one | review `<spoke>-policy-fragment-pending` and `pendingDelta`, annotate with the pending hash, or release it in the [console](../console/spokes-gateways.md) |
 | hub `SpokesReady=False/NothingApproved` | `Manual` spoke whose first fetch was never approved | annotate once; until then the spoke contributes nothing |
 | hub `PolicyRendered=False/FragmentMissing` | listed `fragmentConfigMaps` entry absent in the operator namespace | ship the ConfigMap, or remove it from the list first |
 | hub `SpokesReady=False/SpokeFragmentInvalid` or `PolicyRendered=False/FragmentInvalid` | fragment carries `groups`/`acls`/`ssh`/…, or a grant/owner/route outside the hub's limits (the message names the path); for a pulled fragment also a tag outside `tagPatterns` or a route outside `routeAllowlist` | export again; never hand-edit the fragment beyond review; widen the hub's `tagOwners`/`routeApprovers`/`ingressSourceAllowlist` only deliberately |

@@ -6,6 +6,23 @@ description: "What the overview map shows, how the pages update themselves, and 
 
 Both roles see the overview and **My access**.
 
+## Needs attention
+
+Above the panels the overview repeats what somebody has to act on: every gateway whose Pod no
+longer matches its spec, with the message naming the routes it does not advertise yet, and every
+spoke whose fetched fragment waits for a release, with how many entries it would add and remove.
+The block stays away when there is nothing. Both roles see it; an admin with access management
+also gets the links that lead to the change, see
+[Release spoke fragments and restart gateways](spokes-gateways.md).
+
+## Tables
+
+Below the map the overview lists Tailnets, spokes, gateways, TailnetIngresses and TailnetSites.
+The **Spokes** table counts what a waiting fragment would change (`+2 / −1`) instead of saying
+yes or no. The **Gateways** table has one row per `TailnetGateway` of this cluster and of every
+spoke that lets the hub look (see the page above); it shows `Ready` and `WorkloadCurrent`. The
+message of a stale gateway stands in the block above, next to the link that restarts it.
+
 ## Map
 
 The overview draws one SVG map per Tailnet, rendered by the server. The hub is on the left, one

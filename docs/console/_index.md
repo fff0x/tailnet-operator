@@ -9,12 +9,15 @@ without `kubectl` access to the hub.*
 
 The console is a third program in the operator image (`/tailnet-console`). It signs people in with
 OIDC, takes their role from the `groups` claim and has two pages. **Overview** shows one map per
-Tailnet and four tables: Tailnets, spokes, TailnetIngresses and TailnetSites; it updates itself
-every 10 seconds. **My access** shows what the live policy lets the signed-in person reach. The
-console reads the kinds through a watch cache and gets Headscale users, tagged nodes and the live
-policy from the operator. It writes nothing unless `console.accessManagement.enabled` is set; then
-admins also create, extend and revoke TailnetGrants, people request access that admins approve,
-and every change goes to an audit log first (see [Manage grants and requests](access-management.md)).
+Tailnet, what needs attention and five tables: Tailnets, spokes, gateways, TailnetIngresses and
+TailnetSites; it updates itself every 10 seconds. **My access** shows what the live policy lets the
+signed-in person reach. The console reads the kinds through a watch cache and gets Headscale users,
+tagged nodes, the live policy, the gateways and the spoke fragments from the operator. It writes
+nothing unless `console.accessManagement.enabled` is set; then admins also create, extend and
+revoke TailnetGrants, people request access that admins approve, release a waiting spoke fragment
+and restart a stale gateway Pod, and every change goes to an audit log first (see
+[Manage grants and requests](access-management.md) and
+[Release spoke fragments and restart gateways](spokes-gateways.md)).
 The chart renders the console only with `console.enabled: true`.
 
 | Page | Task |
@@ -22,6 +25,7 @@ The chart renders the console only with `console.enabled: true`.
 | [Set up the console](setup.md) | Register the OIDC client, enable the console and access management, publish it with a TailnetIngress, network policy |
 | [Read the overview and My access](use.md) | The map, live updates, and how "My access" evaluates the live policy |
 | [Manage grants and requests](access-management.md) | Create, extend and revoke TailnetGrants; request, approve, reject and withdraw access |
+| [Release spoke fragments and restart gateways](spokes-gateways.md) | What needs attention, the fragment diff and its release, the gateway Pod restart, and the spoke's opt-in |
 | [Audit log, cleanup, metrics and API](reference.md) | Audit log format and chain, observed changes and cleanup, metrics, the console API, sessions |
 | [Troubleshoot the console](troubleshooting.md) | Symptom, cause and fix |
 
@@ -29,7 +33,7 @@ The chart renders the console only with `console.enabled: true`.
 
 | Role | Who | Sees |
 | --- | --- | --- |
-| admin | Member of `adminGroup` | Overview, My access; with access management also Requests (all of them), Grants and Audit log |
+| admin | Member of `adminGroup` | Overview, My access; with access management also Requests (all of them), Grants, Audit log, the spoke and gateway pages |
 | user | Member of `userGroup`, or every signed-in person when `userGroup` is empty | Overview, My access; with access management also Requests (their own) |
 | none | Everybody else | "No access" (HTTP 403), no session |
 

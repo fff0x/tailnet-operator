@@ -4,6 +4,29 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Added
+
+- Console: the overview names what needs attention — every gateway whose Pod no longer matches its
+  spec, with the routes it does not advertise yet, and every spoke fragment waiting for a release,
+  with how many entries it adds and removes. A **Gateways** panel lists the gateways of this
+  cluster and of the spokes that allow it. Both roles see all of this.
+- Console: with `console.accessManagement.enabled` an admin restarts a stale gateway Pod and
+  releases a waiting spoke fragment, each behind a page that shows the consequences or the diff
+  and asks again, and each in the audit log first (`gateway.restart`, `spoke.approve`). The
+  operator carries the change out: it deletes `<gateway>-0` with the UID the console saw, and it
+  writes the annotation `tsunaro.io/approve-spoke.<spoke>`, the same one `kubectl annotate`
+  writes. See [Release spoke fragments and restart gateways](docs/console/spokes-gateways.md).
+- Console: a spoke page shows the waiting fragment entry by entry, says that removals already took
+  effect, and lists the spoke's history. Once a minute the console records every fragment state it
+  does not know yet as `spoke.observed`, so a release made with `kubectl` is in the log too.
+- Operator: the console API answers `GET /v1/tailnets/{name}/gateways` and
+  `GET /v1/tailnets/{name}/spokes/{spoke}/fragment`, and with `CONSOLE_API_ACTIONS=true` (set by
+  the chart with `console.accessManagement.enabled`) the two matching `POST` paths. The operator
+  then gains `patch` on `tailnets` and `delete` on Pods in its namespace.
+- Chart: `policy.fragmentReader.restartGateways` lets a spoke name the gateways whose Pod the
+  hub's console may restart. The fragment reader then also reads that cluster's `TailnetGateway`
+  objects. Without the value a spoke contributes no gateway row at all.
+
 ## [0.28.5] - 2026-11-30
 
 ### Fixed
