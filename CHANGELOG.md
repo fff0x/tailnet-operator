@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-02
+
 ### Changed
 
 - Console: the audit log highlights a whole lifecycle at once. Pointing at a row marks every entry
