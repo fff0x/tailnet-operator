@@ -31,7 +31,7 @@ func sampleObjects() []client.Object {
 				Spokes: []tnv1.SpokeStatus{
 					{Name: "zeta", Conditions: []metav1.Condition{cond("SpokeReachable", "True", "Fetched"),
 						cond("SpokeFragmentValid", "True", "Valid"), cond("SpokeFragmentApproved", "True", "Approved")}},
-					{Name: "alpha", PendingHash: "sha256:1", Conditions: []metav1.Condition{cond("SpokeReachable", "False", "Unreachable")}},
+					{Name: "alpha", PendingHash: "sha256:1", PendingDelta: &tnv1.SpokeDelta{TagsAdded: 1, RoutesAdded: 1, GrantsRemoved: 1}, Conditions: []metav1.Condition{cond("SpokeReachable", "False", "Unreachable")}},
 				}}},
 		&tnv1.TailnetIngress{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "wiki"},
 			Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"},
@@ -48,7 +48,7 @@ func sampleObjects() []client.Object {
 
 func TestOverviewModel(t *testing.T) {
 	c := newTestConsole(t, nil, sampleObjects()...)
-	o, err := c.loadOverview(context.Background())
+	o, err := c.loadOverview(context.Background(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,10 +123,10 @@ func TestOverviewPageMasksAndEscapes(t *testing.T) {
 			t.Errorf("page contains %q", leak)
 		}
 	}
-	// The map: one per Tailnet inside the first of five live parts, under the poll interval; its
-	// text names no person, node, source or owner.
+	// The map: one per Tailnet inside the live parts, under the poll interval; its text names no
+	// person, node, source or owner.
 	start, end := strings.Index(html, `<figure class="map">`), strings.Index(html, "</figure>")
-	if start < 0 || end < start || !strings.Contains(html, `<div data-poll="10000">`) || strings.Count(html, "<div data-live>") != 5 ||
+	if start < 0 || end < start || !strings.Contains(html, `<div data-poll="10000">`) || strings.Count(html, "<div data-live>") != 7 ||
 		strings.Index(html, "<div data-live>") > start {
 		t.Fatalf("no map or live part:\n%s", html)
 	}

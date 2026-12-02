@@ -1,0 +1,47 @@
+{{define "content"}}
+<h1>Spoke <code>{{.Body.Spoke}}</code></h1>
+<p class="lede">What the spoke exports to Tailnet {{.Body.Tailnet}}, and what the hub has taken over. Approval is <strong>{{.Body.Approval}}</strong>.</p>
+
+<section class="panel">
+  <dl class="facts">
+    <dt>Fetched</dt><dd><code title="{{.Body.Fetched}}">{{.Body.Fetched}}</code></dd>
+    <dt>Approved</dt><dd><code title="{{.Body.Approved}}">{{or .Body.Approved "—"}}</code></dd>
+    <dt>Waiting</dt><dd>{{if .Body.Pending}}<code title="{{.Body.Pending}}">{{.Body.Pending}}</code>{{else}}nothing{{end}}</dd>
+  </dl>
+{{if .Body.Pending}}
+  <p>The fragment waiting for a release adds {{.Body.Added}} and removes {{.Body.Removed}} entries.</p>
+  <p class="notice">Removals are already in effect: the hub keeps only what the spoke still exports, so a rule the spoke dropped is gone from the policy before the release. The release decides about the additions.</p>
+  {{range .Body.Diff}}
+  <h3>{{.Kind}}</h3>
+  <ul class="diff">
+    {{range .Added}}<li class="diff__add"><code>{{.}}</code></li>{{end}}
+    {{range .Removed}}<li class="diff__remove"><code>{{.}}</code></li>{{end}}
+  </ul>
+  {{end}}
+  <form method="post" action="/spokes/{{.Body.Tailnet}}/{{.Body.Spoke}}/approve">
+    <input type="hidden" name="hash" value="{{.Body.Pending}}">
+    <button type="submit" class="button button--brand">Approve this fragment</button>
+    <a class="button" href="/">Back</a>
+  </form>
+{{else}}
+  <p class="muted">The hub holds what the spoke exports; there is nothing to release.</p>
+{{end}}
+</section>
+
+<section class="panel">
+  <h2>History</h2>
+  <p class="lede">From the <a href="/audit">audit log</a>: what the console released and what it observed, a release made with kubectl among it.</p>
+{{with .Body.History}}
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Time</th><th>Action</th><th>Who</th><th>Details</th></tr></thead>
+    <tbody>{{range .}}<tr>
+      <td>{{.Seq}}</td><td>{{.Time}}</td><td><code>{{.Action}}</code></td>
+      <td>{{if .Actor}}<span title="{{.Subject}}">{{.Actor}}</span>{{else}}<span class="muted">{{.Origin}}</span>{{end}}</td>
+      <td class="wrap">{{template "list" .Details}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+{{else}}
+  <p class="muted">The log holds nothing about this spoke yet.</p>
+{{end}}
+</section>
+{{end}}

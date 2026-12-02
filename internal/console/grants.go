@@ -313,11 +313,12 @@ func expiresText(t *metav1.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+// statusCode is the status the API server, or the operator's console API, answered with.
 func statusCode(err error) int32 {
 	if st, ok := err.(apierrors.APIStatus); ok || errors.As(err, &st) {
 		return st.Status().Code
 	}
-	return 0
+	return int32(apiStatus(err))
 }
 
 // commit records the change, then makes it; a failed change is followed by grant.failed. written
@@ -356,7 +357,7 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, e auditEntry, ap
 		return true
 	}
 	code := statusCode(err)
-	if apierrors.IsConflict(err) {
+	if apierrors.IsConflict(err) || apiStatus(err) == http.StatusConflict {
 		s.message(w, r, http.StatusConflict, "Changed meanwhile",
 			"Somebody changed it at the same time. Reload the page and try again. The audit log records the attempt.")
 		return false
@@ -626,6 +627,32 @@ type auditBody struct {
 
 const auditPage = 200
 
+// auditRowOf shows one entry. An entry without a person was written by the console itself, except
+// the observations: they record a change somebody made elsewhere, with kubectl or in Git.
+func auditRowOf(e auditEntry) auditRow {
+	row := auditRow{Seq: e.Seq, Time: e.Time.UTC().Format("2006-01-02 15:04:05 UTC"), Action: e.Action,
+		Tailnet: e.Tailnet, Grant: e.Grant, Broken: e.Action == actionBroken}
+	switch {
+	case e.Actor != nil:
+		row.Actor, row.Subject = or(e.Actor.Name, e.Actor.Subject), e.Actor.Issuer+" "+e.Actor.Subject
+	case e.Action == actionObserved, e.Action == actionSpokeObserved:
+		row.Origin = "unknown"
+	case e.Action == actionExpired:
+		row.Origin = "operator"
+	default:
+		row.Origin = "console"
+	}
+	var keys []string
+	for k := range e.Details {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		row.Details = append(row.Details, fmt.Sprintf("%s: %v", k, e.Details[k]))
+	}
+	return row
+}
+
 func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sess *session) {
 	st := s.audit.state(r.Context())
 	if st.Err != nil {
@@ -647,27 +674,7 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sess *session
 			body.Older = body.Rows[len(body.Rows)-1].Seq
 			break
 		}
-		row := auditRow{Seq: e.Seq, Time: e.Time.UTC().Format("2006-01-02 15:04:05 UTC"), Action: e.Action,
-			Tailnet: e.Tailnet, Grant: e.Grant, Broken: e.Action == actionBroken}
-		switch {
-		case e.Actor != nil:
-			row.Actor, row.Subject = or(e.Actor.Name, e.Actor.Subject), e.Actor.Issuer+" "+e.Actor.Subject
-		case e.Action == actionObserved:
-			row.Origin = "unknown"
-		case e.Action == actionExpired:
-			row.Origin = "operator"
-		default:
-			row.Origin = "console"
-		}
-		var keys []string
-		for k := range e.Details {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
-			row.Details = append(row.Details, fmt.Sprintf("%s: %v", k, e.Details[k]))
-		}
-		body.Rows = append(body.Rows, row)
+		body.Rows = append(body.Rows, auditRowOf(e))
 	}
 	s.render(w, http.StatusOK, "audit", page{Title: "Audit log", Session: sess, Body: body})
 }

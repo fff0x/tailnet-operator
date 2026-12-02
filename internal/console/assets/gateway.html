@@ -1,0 +1,21 @@
+{{define "content"}}
+<h1>Restart gateway <code>{{.Body.Name}}</code></h1>
+<p class="lede">On {{.Body.Where}}. The gateway's Pod still runs an older template; a restart lets the StatefulSet create it again from what the spec asks for.</p>
+
+<section class="panel">
+  <dl class="facts">
+    <dt>Hostname</dt><dd><code>{{or .Body.Hostname "—"}}</code></dd>
+    <dt>Ready</dt><dd>{{template "state" .Body.Ready}}</dd>
+    <dt>Workload</dt><dd>{{template "state" .Body.Workload}}</dd>
+    <dt>Reported</dt><dd class="wrap">{{or .Body.Message "—"}}</dd>
+  </dl>
+  <p class="notice">While the Pod is gone, this gateway carries no traffic: its subnet routes and its
+  split DNS are away for a few seconds. If this console is reached through this gateway, the page
+  after the click may not load at once; the restart happens all the same.</p>
+  <form method="post" action="/gateways/{{.Body.Tailnet}}/{{.Body.Name}}/restart{{with .Body.Cluster}}?cluster={{.}}{{end}}">
+    <input type="hidden" name="podUID" value="{{.Body.PodUID}}">
+    <button type="submit" class="button button--danger">Restart the Pod</button>
+    <a class="button" href="/">Cancel</a>
+  </form>
+</section>
+{{end}}

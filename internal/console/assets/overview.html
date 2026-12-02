@@ -3,6 +3,28 @@
 <p class="lede">What the operator on this hub reports. <span class="live" data-live-status>The page shows the state when it loaded; reload for the current one.</span></p>
 
 <div data-poll="{{.PollMS}}">
+<div data-live>
+{{with .Body.Needs}}{{if .Any}}
+<section class="panel attention">
+  <h2>Needs attention <span class="count">{{add (len .Gateways) (len .Spokes)}}</span></h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Kind</th><th>Name</th><th>Detail</th><th><span class="visually-hidden">Action</span></th></tr></thead>
+    <tbody>{{range .Gateways}}<tr>
+      <td>Gateway</td>
+      <td><code>{{.Name}}</code><span class="target__name">{{.Where}}</span></td>
+      <td class="wrap">{{or .Message "The Pod does not run what the spec asks for."}}</td>
+      <td>{{with .Restart}}<a class="button" href="{{.}}">Restart…</a>{{end}}</td>
+    </tr>{{end}}{{range .Spokes}}<tr>
+      <td>Spoke fragment</td>
+      <td><code>{{.Name}}</code><span class="target__name">Tailnet {{.Tailnet}}</span></td>
+      <td class="wrap">A changed fragment waits for a release: +{{.Added}} / −{{.Removed}} entries.</td>
+      <td>{{with .Link}}<a class="button" href="{{.}}">Review…</a>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+</section>
+{{end}}{{end}}
+</div>
+
 <details class="panel" open>
   <summary><h2>Map</h2></summary>
   <div data-live>
@@ -41,11 +63,28 @@
   <div class="scroll"><table>
     <thead><tr><th>Tailnet</th><th>Spoke</th><th>Reachable</th><th>Fragment</th><th>Approved</th><th>Pending change</th></tr></thead>
     <tbody>{{range .}}<tr>
-      <td><code>{{.Tailnet}}</code></td><td><code>{{.Name}}</code></td><td>{{template "state" .Reachable}}</td>
-      <td>{{template "state" .Valid}}</td><td>{{template "state" .Approved}}</td><td>{{if .Pending}}yes{{else}}no{{end}}</td>
+      <td><code>{{.Tailnet}}</code></td><td>{{if .Link}}<a href="{{.Link}}"><code>{{.Name}}</code></a>{{else}}<code>{{.Name}}</code>{{end}}</td>
+      <td>{{template "state" .Reachable}}</td>
+      <td>{{template "state" .Valid}}</td><td>{{template "state" .Approved}}</td>
+      <td>{{if .Pending}}+{{.Added}} / −{{.Removed}}{{else}}—{{end}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No spoke.</p>{{end}}
+  </div>
+</details>
+
+<details class="panel" open>
+  <summary><h2>Gateways</h2></summary>
+  <div data-live>
+  {{with .Body.Gateways}}
+  <div class="scroll"><table>
+    <thead><tr><th>Cluster</th><th>Gateway</th><th>Hostname</th><th>Ready</th><th>Workload</th></tr></thead>
+    <tbody>{{range .}}<tr>
+      <td>{{.Where}}</td><td><code>{{.Name}}</code></td><td><code>{{or .Hostname "—"}}</code></td>
+      <td>{{template "state" .Ready}}</td><td>{{template "state" .Workload}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}<p class="muted">No TailnetGateway this hub can see.</p>{{end}}
   </div>
 </details>
 

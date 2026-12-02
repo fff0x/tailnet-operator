@@ -1,8 +1,10 @@
 package console
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,7 +66,7 @@ type directory struct {
 
 type cachedData struct {
 	at   time.Time
-	data tailnetData
+	data any
 	err  error
 }
 
@@ -73,32 +75,64 @@ func newDirectory(base, tokenFile string) *directory {
 		now: time.Now, timeout: loadTimeout, cache: map[string]cachedData{}}
 }
 
-func (d *directory) cached(tailnet string) (cachedData, bool) {
+func (d *directory) cached(key string) (cachedData, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	c, ok := d.cache[tailnet]
+	c, ok := d.cache[key]
 	return c, ok && d.now().Sub(c.at) < directoryTTL
 }
 
-func (d *directory) get(ctx context.Context, tailnet string) (tailnetData, error) {
-	if c, ok := d.cached(tailnet); ok {
-		return c.data, c.err
+// cachedRead serves one kind of answer about one Tailnet, loading it at most once per
+// directoryTTL. The key separates the kinds; the kinds share the fetch lock, so a slow one delays
+// the others by at most loadTimeout.
+func cachedRead[T any](ctx context.Context, d *directory, key string, load func(context.Context) (T, error)) (T, error) {
+	if c, ok := d.cached(key); ok {
+		data, _ := c.data.(T)
+		return data, c.err
 	}
 	d.fetch.Lock()
 	defer d.fetch.Unlock()
-	if c, ok := d.cached(tailnet); ok {
-		return c.data, c.err
+	if c, ok := d.cached(key); ok {
+		data, _ := c.data.(T)
+		return data, c.err
 	}
 	bounded, cancel := context.WithTimeout(ctx, d.timeout)
-	data, err := d.load(bounded, tailnet)
+	data, err := load(bounded)
 	cancel()
 	if ctx.Err() != nil {
 		return data, err // the caller left; the operator's answer is unknown
 	}
 	d.mu.Lock()
-	d.cache[tailnet] = cachedData{at: d.now(), data: data, err: err}
+	d.cache[key] = cachedData{at: d.now(), data: data, err: err}
 	d.mu.Unlock()
 	return data, err
+}
+
+func (d *directory) get(ctx context.Context, tailnet string) (tailnetData, error) {
+	return cachedRead(ctx, d, "data/"+tailnet, func(ctx context.Context) (tailnetData, error) {
+		return d.load(ctx, tailnet)
+	})
+}
+
+// gateways lists the Tailnet's gateways here and in every spoke the hub may look into.
+func (d *directory) gateways(ctx context.Context, tailnet string) ([]gatewayRow, error) {
+	return cachedRead(ctx, d, "gateways/"+tailnet, func(ctx context.Context) ([]gatewayRow, error) {
+		var body struct {
+			Gateways []gatewayRow `json:"gateways"`
+		}
+		err := d.read(ctx, tailnet, "gateways", &body)
+		return body.Gateways, err
+	})
+}
+
+// fragment reads one spoke's fragment state. It is never cached: an admin looks at it to decide,
+// and after a release the page must show what the hub now holds.
+func (d *directory) fragment(ctx context.Context, tailnet, spoke string) (fragmentState, error) {
+	bounded, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+	var out fragmentState
+	err := d.read(bounded, tailnet, "spokes/"+url.PathEscape(spoke)+"/fragment", &out)
+	return out, err
 }
 
 func (d *directory) load(ctx context.Context, tailnet string) (tailnetData, error) {
@@ -131,27 +165,74 @@ func (d *directory) load(ctx context.Context, tailnet string) (tailnetData, erro
 	return data, nil
 }
 
-// read never returns response text: the error names the path and the status only.
+// apiError is an answer the operator refused or could not give. Code is the operator's status,
+// zero when the request never got that far, so a page can tell a refused change from a failure.
+type apiError struct {
+	msg  string
+	code int
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+// apiStatus reports the operator's status code behind err, or zero.
+func apiStatus(err error) int {
+	var e *apiError
+	if errors.As(err, &e) {
+		return e.code
+	}
+	return 0
+}
+
 func (d *directory) read(ctx context.Context, tailnet, kind string, out any) error {
+	return d.call(ctx, http.MethodGet, tailnet, kind, nil, out)
+}
+
+// post asks the operator for a change. It carries no free text, only the hashes and identifiers
+// the console read before.
+func (d *directory) post(ctx context.Context, tailnet, kind string, body any) error {
+	bounded, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+	return d.call(bounded, http.MethodPost, tailnet, kind, body, nil)
+}
+
+// call never returns response text: the error names the path and the status only.
+func (d *directory) call(ctx context.Context, method, tailnet, kind string, body, out any) error {
 	token, err := os.ReadFile(d.tokenFile)
 	if err != nil {
-		return fmt.Errorf("console API token unreadable")
+		return &apiError{msg: "console API token unreadable"}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base+"/v1/tailnets/"+url.PathEscape(tailnet)+"/"+kind, nil)
+	var payload io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return &apiError{msg: "console API request invalid"}
+		}
+		payload = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, d.base+"/v1/tailnets/"+url.PathEscape(tailnet)+"/"+kind, payload)
 	if err != nil {
-		return fmt.Errorf("console API request invalid")
+		return &apiError{msg: "console API request invalid"}
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("console API %s unreachable", kind)
+		return &apiError{msg: fmt.Sprintf("console API %s unreachable", kind)}
 	}
 	defer resp.Body.Close()
+	if out == nil {
+		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+			return &apiError{msg: fmt.Sprintf("console API %s: HTTP %d", kind, resp.StatusCode), code: resp.StatusCode}
+		}
+		return nil
+	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("console API %s: HTTP %d", kind, resp.StatusCode)
+		return &apiError{msg: fmt.Sprintf("console API %s: HTTP %d", kind, resp.StatusCode), code: resp.StatusCode}
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out) != nil {
-		return fmt.Errorf("console API %s: invalid answer", kind)
+		return &apiError{msg: fmt.Sprintf("console API %s: invalid answer", kind)}
 	}
 	return nil
 }

@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	actionObserved = "grant.observed"
-	actionExpired  = "grant.expired"
+	actionObserved      = "grant.observed"
+	actionExpired       = "grant.expired"
+	actionSpokeObserved = "spoke.observed"
 )
 
 // grantState is what the audit log knows of a grant.
@@ -197,7 +198,7 @@ func (s *Server) observe(ctx context.Context) bool {
 	}
 	defer func() {
 		if n > 0 {
-			s.log.Info("grant changes observed", "entries", n)
+			s.log.Info("changes observed", "entries", n)
 		}
 	}()
 	seen := map[string]bool{}
@@ -230,6 +231,48 @@ func (s *Server) observe(ctx context.Context) bool {
 		d := old.details()
 		d["change"] = "deleted"
 		if !write(auditEntry{Action: actionObserved, Grant: name, Tailnet: old.Tailnet, Details: d}) {
+			return false
+		}
+	}
+	return s.observeSpokes(ctx, st.Entries, write)
+}
+
+// observeSpokes records every spoke fragment the log does not know in this state. A release made
+// with kubectl, or by the hub itself under Auto, therefore appears as an observation; the log has
+// no gap, even though the console is the usual way. Call with s.changes held.
+func (s *Server) observeSpokes(ctx context.Context, entries []auditEntry, write func(auditEntry) bool) bool {
+	var list tnv1.TailnetList
+	if err := s.writer.List(ctx, &list); err != nil {
+		s.log.Info("tailnet list failed; no spoke observed")
+		return false
+	}
+	known := knownSpokes(entries)
+	seen := map[string]bool{}
+	slices.SortFunc(list.Items, func(a, b tnv1.Tailnet) int { return strings.Compare(a.Name, b.Name) })
+	for i := range list.Items {
+		tn := &list.Items[i]
+		spokes := slices.Clone(tn.Status.Spokes)
+		slices.SortFunc(spokes, func(a, b tnv1.SpokeStatus) int { return strings.Compare(a.Name, b.Name) })
+		for _, sp := range spokes {
+			key := tn.Name + "/" + sp.Name
+			seen[key] = true
+			cur := spokeObservation{Fetched: sp.FetchedHash, Approved: sp.ApprovedHash, Pending: sp.PendingHash}
+			old, had := known[key]
+			change := spokeChange(old, had, cur)
+			if change == "" {
+				continue
+			}
+			if !write(auditEntry{Action: actionSpokeObserved, Tailnet: tn.Name, Details: spokeDetails(sp.Name, change, cur)}) {
+				return false
+			}
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(known)) {
+		tailnet, spoke, _ := strings.Cut(key, "/")
+		if seen[key] {
+			continue
+		}
+		if !write(auditEntry{Action: actionSpokeObserved, Tailnet: tailnet, Details: spokeDetails(spoke, "removed", known[key])}) {
 			return false
 		}
 	}

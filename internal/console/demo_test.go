@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/signal"
@@ -20,6 +21,40 @@ import (
 	"tsunaro.io/tailnet-operator/internal/headscale"
 )
 
+// demoGateways lets the fake operator answer the gateway and fragment paths too: one gateway of
+// this cluster whose Pod is stale, one current gateway on the spoke, and a fragment of spoke
+// "alpha" waiting for a release. It takes every change and does nothing, so the pages and the
+// audit entries can be looked at without a cluster.
+func demoGateways(op *httptest.Server) {
+	inner := op.Config.Handler
+	gateways := map[string]any{"gateways": []gatewayRow{
+		{Name: "lab-gw", Hostname: "gw-lab", Ready: apiCondition{Status: "True", Reason: "FreshRuntimeReady"},
+			Workload: apiCondition{Status: "False", Reason: "PodTemplateStale",
+				Message: "StatefulSet follows the spec; delete Pod lab-gw-0 to apply it (OnDelete). The running Pod keeps serving. Routes not yet advertised: 10.44.0.0/16, 10.45.0.0/16."},
+			PodUID: "4f1d6c62-demo-4a1e-9b55-0a2c7f9d1234", Restartable: true},
+		{Cluster: "alpha", Name: "alpha-gw", Hostname: "gw-alpha", Ready: apiCondition{Status: "True", Reason: "FreshRuntimeReady"},
+			Workload: apiCondition{Status: "True", Reason: "PodCurrent"}},
+	}}
+	fragment := fragmentState{Spoke: "alpha", Approval: "Manual", FetchedHash: "sha256:1", ApprovedHash: "sha256:0", PendingHash: "sha256:1",
+		Diff: fragmentDiff{
+			TagsAdded:     []string{`"tag:egress-alpha-db": ["group:admins"]`},
+			RoutesAdded:   []string{`"10.9.0.5/32": ["tag:fabric"]`},
+			GrantsRemoved: []string{`{"src":["tag:egress-alpha-db"],"dst":["10.9.0.4/32"],"ip":["tcp:5432"]}`},
+		}}
+	op.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/v1/tailnets/lab/gateways":
+			_ = json.NewEncoder(w).Encode(gateways)
+		case r.URL.Path == "/v1/tailnets/lab/spokes/alpha/fragment":
+			_ = json.NewEncoder(w).Encode(fragment)
+		default:
+			inner.ServeHTTP(w, r)
+		}
+	})
+}
+
 // TestDemo serves the console with sample data on a local address, for a look at the pages in a
 // browser:
 //
@@ -28,7 +63,8 @@ import (
 // It is not a way to run the console. The data is made up, and this test server puts one session
 // into every request, because a browser does not keep the __Host- cookie over plain HTTP. The
 // session ends after its hour, which shows the notice of the live update. The site "office"
-// changes its state every 15 seconds. Grant management is on with four-eyes approval, observation
+// changes its state every 15 seconds; the overview also shows a stale gateway and a spoke
+// fragment waiting for a release. Grant management is on with four-eyes approval, observation
 // every minute and a retention of 30 days; its audit
 // log lives in a temporary directory that the test removes when it stops. "?as=admin2" and
 // "?as=user" switch to the second admin Bob and the user Carol, "?as=admin" back. Stop with Ctrl-C.
@@ -91,6 +127,7 @@ func TestDemo(t *testing.T) {
 		`{"src":["group:staff"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetGrant","name":"staff-wiki"},` +
 		`{"src":["` + alice + `"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetGrant","name":"console-alice00001"}]`
 	op, _, _ := fakeOperator(t, string(users), string(policy)+origins)
+	demoGateways(op)
 	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
 	sessions := map[string]*http.Cookie{
 		"admin":  cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"admins"}, "name": "Demo"}), sessionCookie),

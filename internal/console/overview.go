@@ -51,6 +51,8 @@ type spokeRow struct {
 	Tailnet, Name              string
 	Reachable, Valid, Approved state
 	Pending                    bool
+	Added, Removed             int    // what the waiting fragment would change
+	Link                       string // the spoke's page; only admins with access management get one
 }
 
 type ingressRow struct {
@@ -69,9 +71,20 @@ type overview struct {
 	Maps      []tailnetMap
 	Tailnets  []tailnetRow
 	Spokes    []spokeRow
+	Gateways  []gatewayView
 	Ingresses []ingressRow
 	Sites     []siteRow
+	Needs     needsAttention
 }
+
+// needsAttention is what the overview repeats at the top: a gateway whose Pod does not run what
+// its spec asks for, and a spoke fragment waiting for a release.
+type needsAttention struct {
+	Gateways []gatewayView
+	Spokes   []spokeRow
+}
+
+func (n needsAttention) Any() bool { return len(n.Gateways)+len(n.Spokes) > 0 }
 
 func policyMode(tn *tnv1.Tailnet) string {
 	switch {
@@ -103,7 +116,9 @@ func maskUsers(sources []string) []string {
 	return out
 }
 
-func (s *Server) loadOverview(ctx context.Context) (overview, error) {
+// loadOverview reads what the page shows. manage is true for an admin with access management:
+// only they get the links that lead to a change.
+func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error) {
 	var tns tnv1.TailnetList
 	var ins tnv1.TailnetIngressList
 	var sites tnv1.TailnetSiteList
@@ -126,10 +141,23 @@ func (s *Server) loadOverview(ctx context.Context) (overview, error) {
 		}
 		o.Tailnets = append(o.Tailnets, row)
 		for _, sp := range tn.Status.Spokes {
-			o.Spokes = append(o.Spokes, spokeRow{Tailnet: tn.Name, Name: sp.Name,
+			spoke := spokeRow{Tailnet: tn.Name, Name: sp.Name,
 				Reachable: condState(sp.Conditions, "SpokeReachable"), Valid: condState(sp.Conditions, "SpokeFragmentValid"),
-				Approved: condState(sp.Conditions, "SpokeFragmentApproved"), Pending: sp.PendingHash != ""})
+				Approved: condState(sp.Conditions, "SpokeFragmentApproved"), Pending: sp.PendingHash != ""}
+			if d := sp.PendingDelta; d != nil {
+				spoke.Added = d.TagsAdded + d.GrantsAdded + d.RoutesAdded
+				spoke.Removed = d.TagsRemoved + d.GrantsRemoved + d.RoutesRemoved
+			}
+			if manage {
+				spoke.Link = spokeLink(tn.Name, sp.Name)
+			}
+			o.Spokes = append(o.Spokes, spoke)
 		}
+		gws, err := s.gatewayViews(ctx, tn.Name, manage)
+		if err != nil {
+			s.log.Info("gateway read failed", "tailnet", tn.Name)
+		}
+		o.Gateways = append(o.Gateways, gws...)
 	}
 	for i := range ins.Items {
 		in := &ins.Items[i]
@@ -170,11 +198,21 @@ func (s *Server) loadOverview(ctx context.Context) (overview, error) {
 		return strings.Compare(a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name)
 	})
 	slices.SortFunc(o.Sites, func(a, b siteRow) int { return strings.Compare(a.Tailnet+"/"+a.Name, b.Tailnet+"/"+b.Name) })
+	for _, g := range o.Gateways {
+		if g.Stale {
+			o.Needs.Gateways = append(o.Needs.Gateways, g)
+		}
+	}
+	for _, sp := range o.Spokes {
+		if sp.Pending {
+			o.Needs.Spokes = append(o.Needs.Spokes, sp)
+		}
+	}
 	return o, nil
 }
 
 func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request, sess *session) {
-	o, err := s.loadOverview(r.Context())
+	o, err := s.loadOverview(r.Context(), s.audit != nil && sess.Role == roleAdmin)
 	if err != nil {
 		s.log.Info("overview read failed")
 		s.message(w, r, http.StatusServiceUnavailable, "Overview unavailable", "The console cannot read the cluster state right now.")

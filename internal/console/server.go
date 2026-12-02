@@ -84,7 +84,7 @@ func New(cfg Config, reader client.Reader, writer client.Client, log logr.Logger
 		return nil, err
 	}
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"overview", "access", "message", "grants", "grant_new", "audit", "requests"} {
+	for _, name := range []string{"overview", "access", "message", "grants", "grant_new", "audit", "requests", "spoke", "gateway"} {
 		files := []string{"assets/layout.html", "assets/" + name + ".html"}
 		if name == "overview" {
 			files = append(files, "assets/map.html")
@@ -132,6 +132,10 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /requests/{name}/approve", s.adminOnly(s.decide("approve")))
 		mux.HandleFunc("POST /requests/{name}/reject", s.adminOnly(s.decide("reject")))
 		mux.HandleFunc("POST /requests/{name}/withdraw", s.signedIn(s.decide("withdraw")))
+		mux.HandleFunc("GET /spokes/{tailnet}/{spoke}", s.adminOnly(s.spokePage))
+		mux.HandleFunc("POST /spokes/{tailnet}/{spoke}/approve", s.adminOnly(s.spokeApprove))
+		mux.HandleFunc("GET /gateways/{tailnet}/{name}", s.adminOnly(s.gatewayPage))
+		mux.HandleFunc("POST /gateways/{tailnet}/{name}/restart", s.adminOnly(s.gatewayRestart))
 	}
 	return headers(http.NewCrossOriginProtection().Handler(mux))
 }

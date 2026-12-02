@@ -1,6 +1,6 @@
 {{define "content"}}
 <h1>Audit log</h1>
-<p class="lede">Every change the console made or tried, and every grant change and expiry it observed in the cluster (by <code>unknown</code> or <code>operator</code>), oldest first on disk, newest first here. Each entry carries the hash of the one before; the head is also kept in a ConfigMap and in the pod log.</p>
+<p class="lede">Every change the console made or tried, and every change it observed in the cluster: a grant changed or expired, a spoke fragment fetched or released (by <code>unknown</code> or <code>operator</code>), oldest first on disk, newest first here. Each entry carries the hash of the one before; the head is also kept in a ConfigMap and in the pod log.</p>
 <section class="panel">
   <h2>Chain</h2>
   {{if .Body.Problem}}<p class="notice notice--bad">The console cannot read the audit log or its anchor. It refuses every change until it can.</p>

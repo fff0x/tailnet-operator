@@ -41,7 +41,7 @@ a { color: var(--site-link); }
 code { font-family: var(--mono); font-size: .875rem; overflow-wrap: anywhere; }
 h1 { font-size: 1.75rem; margin: 0 0 .5rem; letter-spacing: -.01em; }
 h2 { font-size: 1.25rem; margin: 0 0 .75rem; }
-h2 code { font-size: inherit; }
+:is(h1, h2) code { font-size: inherit; }
 .muted, .lede { color: var(--site-muted); }
 .lede { margin: 0 0 1.5rem; }
 
@@ -165,6 +165,19 @@ h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
 h3:first-of-type { margin-top: 0; }
 
 .heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+/* What waits for somebody, above the panels: a table like the others, one row per item. The link
+   at the end of a row leads to a page that asks again. */
+.attention h2 { display: flex; align-items: center; gap: .5rem; }
+.attention td.wrap { width: 100%; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .375rem 1rem; margin: 0 0 1.25rem; }
+.facts dt { color: var(--site-muted); font-size: .875rem; }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts ~ .notice { margin-bottom: 1rem; }
+/* A fragment's entries, additions above removals; the sign carries the meaning, not the colour. */
+.diff { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .125rem; }
+.diff li::before { font-weight: 600; margin-right: .5rem; }
+.diff__add::before { content: "+"; color: var(--state-ok); }
+.diff__remove::before { content: "−"; color: var(--state-bad); }
 .button--danger { border-color: var(--state-bad); color: var(--state-bad); }
 .inline { display: inline-flex; gap: .375rem; margin: 0 0 .375rem; }
 /* The audit log marks every row of the grant under the pointer; a broken row stays red. */
