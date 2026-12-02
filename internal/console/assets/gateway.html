@@ -1,6 +1,6 @@
 {{define "content"}}
-<h1>Restart gateway <code>{{.Body.Name}}</code></h1>
-<p class="lede">On {{.Body.Where}}. The gateway's Pod still runs an older template; a restart lets the StatefulSet create it again from what the spec asks for.</p>
+<h1>Gateway <code>{{.Body.Name}}</code></h1>
+<p class="lede">On {{.Body.Where}}, Tailnet {{.Body.Tailnet}}. {{if .Body.Restart}}The gateway's Pod still runs an older template; a restart lets the StatefulSet create it again from what the spec asks for.{{else}}What the operator reports about the gateway, and what the audit log holds about it.{{end}}</p>
 
 <section class="panel">
   <dl class="facts">
@@ -9,6 +9,7 @@
     <dt>Workload</dt><dd>{{template "state" .Body.Workload}}</dd>
     <dt>Reported</dt><dd class="wrap">{{or .Body.Message "—"}}</dd>
   </dl>
+{{if .Body.Restart}}
   <p class="notice">While the Pod is gone, this gateway carries no traffic: its subnet routes and its
   split DNS are away for a few seconds. If this console is reached through this gateway, the page
   after the click may not load at once; the restart happens all the same.</p>
@@ -17,5 +18,26 @@
     <button type="submit" class="button button--danger">Restart the Pod</button>
     <a class="button" href="/">Cancel</a>
   </form>
+{{else}}
+  <p class="muted">There is nothing to restart: the Pod runs what the spec asks for, or this cluster does not let the hub restart it.</p>
+  <p><a class="button" href="/">Back</a></p>
+{{end}}
+</section>
+
+<section class="panel">
+  <h2>History</h2>
+  <p class="lede">From the <a href="{{.Body.Audit}}">audit log</a>: the restarts made in the console. A Pod deleted with kubectl is not in it.</p>
+{{with .Body.History}}
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Time</th><th>Action</th><th>Who</th><th>Details</th></tr></thead>
+    <tbody>{{range .}}<tr>
+      <td>{{.Seq}}</td><td>{{.Time}}</td><td><code>{{.Action}}</code></td>
+      <td>{{if .Actor}}<span title="{{.Subject}}">{{.Actor}}</span>{{else}}<span class="muted">{{.Origin}}</span>{{end}}</td>
+      <td class="wrap">{{template "list" .Details}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+{{else}}
+  <p class="muted">The log holds nothing about this gateway yet.</p>
+{{end}}
 </section>
 {{end}}

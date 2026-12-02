@@ -36,12 +36,26 @@ Actions are `grant.create`, `grant.extend`, `grant.revoke`, `grant.failed`, `req
 `request.delete`. The
 last approval of a request is recorded as `grant.create` or `grant.extend`, with the request, the
 requester and every approver in `details`; its actor is the last approver. Entries of a request
-carry its name in `details.request`; a following `grant.failed` names only the grant and the
-failed action. The console also checks the chain every
-10 minutes in the background for the metric below.
+carry its name in `details.request`; a following `grant.failed` names the failed action and what
+it was about: the grant, the spoke, or the gateway and its cluster. The console also checks the
+chain every 10 minutes in the background for the metric below.
 **Audit log** shows the newest 200 entries, newest first, with a link to older ones. An entry
 without a person shows `unknown` (an observed change), `operator` (a confirmed expiry) or
 `console`.
+
+The page narrows to one grant, one spoke fragment or one gateway, and the link to older entries
+keeps the filter:
+
+| Address | Shows |
+| --- | --- |
+| `/audit?grant=<name>` | the entries of that TailnetGrant |
+| `/audit?spoke=<tailnet>/<spoke>` | the releases and observations of that spoke's fragment |
+| `/audit?gateway=<tailnet>/<gateway>` | the restarts of a gateway of the hub's cluster |
+| `/audit?gateway=<tailnet>/<gateway>@<spoke>` | the restarts of a gateway of that spoke |
+
+Pointing at a row marks the same entries on the page. In the column **About**, a grant's name
+leads to its entries; a spoke's or a gateway's name leads to its page, which lists the same
+history. The chain is checked over the whole log whatever the filter.
 
 The chain shows changes made on the volume alone. Whoever can write both the volume and the
 ConfigMap, such as a cluster admin, can rewrite the log unnoticed by the console; the head in the

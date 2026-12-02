@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -334,8 +335,9 @@ func (s *Server) commit(ctx context.Context, e auditEntry, apply func() error) (
 		s.log.Info("write failed", "action", e.Action, "status", code)
 		failed := auditEntry{Action: actionFailed, Actor: e.Actor, Grant: e.Grant, Tailnet: e.Tailnet,
 			Details: map[string]any{"action": e.Action, "status": code}}
-		// Carry the spoke or gateway the attempt names, so the failure shares its lifecycle row group.
-		for _, k := range []string{"spoke", "gateway"} {
+		// Carry the spoke or the gateway and its cluster the attempt names, so the failure shares
+		// its lifecycle row group.
+		for _, k := range []string{"spoke", "gateway", "cluster"} {
 			if v, ok := e.Details[k]; ok {
 				failed.Details[k] = v
 			}
@@ -619,7 +621,8 @@ type auditRow struct {
 	Subject             string
 	Origin              string // who acted when the entry names nobody
 	Tailnet, Grant      string
-	Spoke, Gateway      string // the fragment or gateway this entry belongs to: tailnet/name
+	Spoke, Gateway      string // the fragment or gateway this entry belongs to: spokeKey, gatewayKey
+	About, Link         string // the grant, spoke or gateway by name, and where its name leads
 	Details             []string
 	Broken              bool
 }
@@ -629,7 +632,8 @@ type auditBody struct {
 	Breaks  []string
 	Problem bool
 	Total   int
-	Older   uint64 // the "before" of the next page; 0 when there is none
+	Filter  string // what the page is narrowed to; empty for the whole log
+	Older   string // the next page, with the same filter; empty when there is none
 }
 
 const auditPage = 200
@@ -639,12 +643,22 @@ const auditPage = 200
 func auditRowOf(e auditEntry) auditRow {
 	row := auditRow{Seq: e.Seq, Time: e.Time.UTC().Format("2006-01-02 15:04:05 UTC"), Action: e.Action,
 		Tailnet: e.Tailnet, Grant: e.Grant, Broken: e.Action == actionBroken}
-	// A spoke fragment and a gateway each form a lifecycle the audit page highlights as one group.
+	// A grant, a spoke fragment and a gateway each form a lifecycle: the audit page highlights it
+	// as one group and filters by it. A grant has no page of its own, so its name leads to its
+	// entries; a spoke and a gateway lead to their page.
+	if e.Grant != "" {
+		row.About, row.Link = e.Grant, auditLink("grant", e.Grant)
+	}
 	if sp, ok := e.Details["spoke"].(string); ok && sp != "" {
-		row.Spoke = e.Tailnet + "/" + sp
+		row.Spoke, row.About, row.Link = spokeKey(e.Tailnet, sp), sp, spokeLink(e.Tailnet, sp)
 	}
 	if gw, ok := e.Details["gateway"].(string); ok && gw != "" {
-		row.Gateway = e.Tailnet + "/" + gw
+		cluster, _ := e.Details["cluster"].(string)
+		if cluster == hubCluster {
+			cluster = ""
+		}
+		row.Gateway = gatewayKey(e.Tailnet, cluster, gw)
+		row.About, row.Link = strings.TrimPrefix(row.Gateway, e.Tailnet+"/"), gatewayLink(e.Tailnet, cluster, gw)
 	}
 	switch {
 	case e.Actor != nil:
@@ -679,13 +693,33 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sess *session
 		before, _ = strconv.ParseUint(v, 10, 64)
 	}
 	body := auditBody{Breaks: st.Breaks, Problem: st.Err != nil, Total: len(st.Entries)}
+	// The page narrows to one grant, spoke or gateway by the keys the rows carry. The chain is
+	// checked over the whole log all the same.
+	want := map[string]string{}
+	for _, kind := range []string{"grant", "spoke", "gateway"} {
+		if v := r.URL.Query().Get(kind); v != "" {
+			want[kind] = v
+			body.Filter = strings.TrimSpace(body.Filter + " " + kind + " " + v)
+		}
+	}
+	match := func(row auditRow) bool {
+		return (want["grant"] == "" || row.Grant == want["grant"]) && (want["spoke"] == "" || row.Spoke == want["spoke"]) &&
+			(want["gateway"] == "" || row.Gateway == want["gateway"])
+	}
 	for i := len(st.Entries) - 1; i >= 0; i-- {
 		e := st.Entries[i]
 		if before > 0 && e.Seq >= before {
 			continue
 		}
+		if len(want) > 0 && !about(st.Entries, i, match) {
+			continue
+		}
 		if len(body.Rows) == auditPage {
-			body.Older = body.Rows[len(body.Rows)-1].Seq
+			next := url.Values{"before": {strconv.FormatUint(body.Rows[len(body.Rows)-1].Seq, 10)}}
+			for kind, v := range want {
+				next.Set(kind, v)
+			}
+			body.Older = "/audit?" + next.Encode()
 			break
 		}
 		body.Rows = append(body.Rows, auditRowOf(e))

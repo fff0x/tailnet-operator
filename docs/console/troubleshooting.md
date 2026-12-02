@@ -26,7 +26,7 @@ description: "Symptom, cause and fix for sign-in, My access, the map, live updat
 | **New request** offers no tailnet | Headscale knows no user with your provider identifier in a tailnet that writes its policy | Sign in to the tailnet once with the same identity provider |
 | The Gateways table misses a spoke's gateways | The spoke's chart names none under `policy.fragmentReader.restartGateways`, the spoke's `SpokeReachable` is `False`, or it did not answer within 2 seconds | Set the value on the spoke ([Release spoke fragments and restart gateways](spokes-gateways.md#gateways-of-a-spoke)); check the spoke's condition |
 | A stale gateway offers no "Restart…" | The console runs without access management, the session is a user, or the hub may not read the Pod `<gateway>-0` of that spoke | Enable `console.accessManagement.enabled`; add the gateway to the spoke's `restartGateways` |
-| "Nothing to restart" (409) | The gateway's Pod already runs what the spec asks for, or the page is older than the change | Reload the overview |
+| "Nothing to restart" (409) | The restart was sent from a page older than the change: the gateway's Pod already runs what the spec asks for, or the spoke no longer lets the hub restart it | Reload the gateway's page; it then shows no restart |
 | "Changed meanwhile" (409) on a restart or a release | The Pod is no longer the one the page showed, or the spoke exports another fragment meanwhile | Reload the page; the audit log keeps the attempt |
 | A released fragment stays pending, the spoke says `ApprovalStale` | The hub fetched a newer fragment between the page and the release | Open the spoke page again and release the hash it now shows |
 | "Not your grant" (403) | The grant names more than you, or not you | Ask an admin |

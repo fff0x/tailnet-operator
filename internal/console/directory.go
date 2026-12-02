@@ -192,7 +192,20 @@ func (d *directory) read(ctx context.Context, tailnet, kind string, out any) err
 func (d *directory) post(ctx context.Context, tailnet, kind string, body any) error {
 	bounded, cancel := context.WithTimeout(ctx, d.timeout)
 	defer cancel()
+	// A refused change counts too: what it met is no longer what the cache holds.
+	defer d.forget(tailnet)
 	return d.call(bounded, http.MethodPost, tailnet, kind, body, nil)
+}
+
+// forget drops what the directory holds about one Tailnet, so the page after a change shows the
+// operator's answer and not the one from before it.
+// ponytail: a read that was under way during the change may still store the older answer; it then
+// lasts for directoryTTL as before. Each replica forgets only its own cache.
+func (d *directory) forget(tailnet string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.cache, "data/"+tailnet)
+	delete(d.cache, "gateways/"+tailnet)
 }
 
 // call never returns response text: the error names the path and the status only.

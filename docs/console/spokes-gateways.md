@@ -27,10 +27,16 @@ only when the Pod is deleted. The gateway reports this as
 `WorkloadCurrent=False/PodTemplateStale`, and its message names what is missing, for example
 `routes not yet advertised: 10.44.0.0/16`.
 
-The console offers **Restart…** for exactly that state. The page names the gateway, its conditions
-and the message, and says what the restart interrupts. The restart deletes `<gateway>-0` with the
-UID the page showed as a precondition, so a second click, or a page left open while somebody else
-restarted the Pod, deletes nothing and reports a conflict.
+Every gateway has a page, reached from the **Gateways** table, the attention block or the audit
+log. It names the gateway, its conditions and the message, and lists the gateway's restarts from
+the audit log. The console offers **Restart…** for exactly the stale state: only then the page
+says what the restart interrupts and carries the button. The restart deletes `<gateway>-0` with
+the UID the page showed as a precondition, so a second click, or a page left open while somebody
+else restarted the Pod, deletes nothing and reports a conflict.
+
+After a restart, as after a release, the console reads the Tailnet again for the next page instead
+of showing what it read up to 15 seconds before. The gateway's conditions still change only when
+the operator has seen the new Pod.
 
 > While the Pod is away, the gateway carries no traffic: its subnet routes and its split DNS are
 > gone for a few seconds. If the console is reached through this gateway, the page after the click
@@ -105,6 +111,13 @@ A release made with `kubectl` therefore appears in the log as `approved` without
 before it, and the audit page names "unknown" as its origin. The history starts when this console
 version runs for the first time; releases made before that are not in it.
 
+A gateway's page lists its restarts the same way. A gateway is one of a cluster: a gateway of the
+hub and a gateway of a spoke that share a name have separate histories. A Pod deleted with
+`kubectl` is not in the log.
+
+Both pages link to the [audit log](reference.md#audit-log) narrowed to that spoke or gateway. On
+the audit page, pointing at a row marks every entry of the same grant, spoke fragment or gateway.
+
 ## Audit entries
 
 | Action | Written when | Details |
@@ -112,7 +125,7 @@ version runs for the first time; releases made before that are not in it.
 | `spoke.approve` | an admin releases a fragment | `spoke`, `hash`, `from`, `added`, `removed`, `diff` (the entries; past 32 KiB the counts only) |
 | `gateway.restart` | an admin restarts a gateway Pod | `gateway`, `cluster`, `podUID`, `reason` |
 | `spoke.observed` | the observation finds a state the log does not know | `spoke`, `change`, `fetchedHash`, `approvedHash`, `pendingHash` |
-| `grant.failed` | the operator refused the change | `action` (`spoke.approve` or `gateway.restart`) and `status` |
+| `grant.failed` | the operator refused the change | `action` (`spoke.approve` or `gateway.restart`), `status`, and the `spoke`, or the `gateway` and its `cluster`, of the attempt (from v0.29.1 on) |
 
 ## Rights
 

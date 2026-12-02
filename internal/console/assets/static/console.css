@@ -45,7 +45,7 @@ a { color: var(--site-link); }
 code { font-family: var(--mono); font-size: .875rem; overflow-wrap: anywhere; }
 h1 { font-size: 1.75rem; margin: 0 0 .5rem; letter-spacing: -.01em; }
 h2 { font-size: 1.25rem; margin: 0 0 .75rem; }
-:is(h1, h2) code { font-size: inherit; }
+:is(h1, h2, p) code { font-size: inherit; }
 .muted, .lede { color: var(--site-muted); }
 .lede { margin: 0 0 1.5rem; }
 

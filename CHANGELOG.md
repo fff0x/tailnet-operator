@@ -4,14 +4,26 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
-### Added
+### Changed
 
 - Console: the audit log highlights a whole lifecycle at once. Pointing at a row marks every entry
   of the same spoke fragment or gateway, each in its own colour, next to the grant highlighting
-  that was already there. A failed release or restart joins its group.
+  that was already there. A failed release or restart joins its group; its entry now carries the
+  `spoke`, or the `gateway` and its `cluster`.
+- Console: the audit log narrows to one grant, spoke fragment or gateway
+  (`/audit?grant=…`, `?spoke=…`, `?gateway=…`). A grant's name in the log leads to its entries; a
+  spoke's or a gateway's name leads to its page, and both pages link to their entries.
+- Console: every gateway has a page with its conditions and its restarts from the audit log,
+  reached from the **Gateways** table. The restart is offered there only while the Pod is stale;
+  before, the page existed only for such a gateway and answered 409 otherwise.
 
 ### Fixed
 
+- Console: after a restart or a release, refused or not, the next page reads the Tailnet again.
+  Before, the overview could show the gateways as they were up to 15 seconds earlier.
+- Console: the audit log tells a gateway of the hub from a gateway of a spoke with the same name.
+- Console: a code word inside a paragraph has the size of the text around it. In the introduction
+  of the audit log, `unknown` and `operator` were smaller than the sentence they stand in.
 - Console: releasing a spoke fragment now returns to the overview, like the gateway restart.
   Before, it landed back on the spoke page, which still showed the waiting diff until the hub
   adopted the fragment and so looked as if the release had done nothing.

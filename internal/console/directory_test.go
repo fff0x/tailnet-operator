@@ -51,6 +51,30 @@ func tokenFile(t *testing.T, value string) string {
 	return path
 }
 
+// A change, refused or not, makes the next page read that Tailnet again; another Tailnet's answer
+// stays.
+func TestDirectoryForgetsAfterChange(t *testing.T) {
+	srv, calls, _ := fakeOperator(t, `[]`, `"{}"`)
+	d := newDirectory(srv.URL, tokenFile(t, "tok"))
+	ctx := context.Background()
+	if _, err := d.get(ctx, "lab"); err != nil || calls.Load() != 3 {
+		t.Fatalf("first read: calls %d, err %v", calls.Load(), err)
+	}
+	if err := d.post(ctx, "other", "gateways/gw/restart", nil); err == nil || calls.Load() != 4 {
+		t.Fatalf("change elsewhere: calls %d, err %v", calls.Load(), err)
+	}
+	if _, err := d.get(ctx, "lab"); err != nil || calls.Load() != 4 {
+		t.Fatalf("a change to another Tailnet dropped this one: calls %d", calls.Load())
+	}
+	// The fake operator refuses the change with 404; the answer is dropped all the same.
+	if err := d.post(ctx, "lab", "gateways/gw/restart", nil); err == nil || calls.Load() != 5 {
+		t.Fatalf("change: calls %d, err %v", calls.Load(), err)
+	}
+	if _, err := d.get(ctx, "lab"); err != nil || calls.Load() != 8 {
+		t.Fatalf("answer kept after a change: calls %d", calls.Load())
+	}
+}
+
 func TestDirectoryTokenCacheAndErrors(t *testing.T) {
 	srv, calls, token := fakeOperator(t, `[{"id":"1","name":"alice","providerId":"https://id/1"}]`, `"{\"grants\":[]}"`)
 	file := tokenFile(t, "first\n")

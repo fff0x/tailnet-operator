@@ -97,7 +97,8 @@ type gatewayView struct {
 	Message  string
 	Stale    bool
 	PodUID   string
-	Restart  string // the confirmation page; empty when this admin cannot restart it
+	Link     string // the gateway's page; empty without access management
+	Restart  string // the same page where it offers the restart; empty when this admin cannot restart it
 }
 
 func gatewayLink(tailnet, cluster, name string) string {
@@ -108,8 +109,55 @@ func gatewayLink(tailnet, cluster, name string) string {
 	return link
 }
 
-// gatewayViews lists the Tailnet's gateways here and in its spokes. manage adds the restart link
-// for the gateways the operator reports restartable.
+// hubCluster is how an audit entry names the cluster of the hub's own gateways.
+const hubCluster = "this cluster"
+
+// spokeKey and gatewayKey name what an audit entry is about; the audit page groups, filters and
+// links by them. A gateway belongs to one cluster: the hub's is tailnet/name, a spoke's
+// tailnet/name@cluster, so two clusters may use the same gateway name.
+func spokeKey(tailnet, spoke string) string { return tailnet + "/" + spoke }
+
+func gatewayKey(tailnet, cluster, name string) string {
+	if cluster == "" || cluster == hubCluster {
+		return tailnet + "/" + name
+	}
+	return tailnet + "/" + name + "@" + cluster
+}
+
+// auditLink is the audit log narrowed to one grant, spoke or gateway.
+func auditLink(kind, key string) string {
+	return "/audit?" + url.Values{kind: {key}}.Encode()
+}
+
+// about reports whether entry i belongs to what match selects. A failed release or restart
+// written before v0.29.1 names nothing; it follows its attempt directly, because both are written
+// with s.changes held.
+func about(entries []auditEntry, i int, match func(auditRow) bool) bool {
+	e := entries[i]
+	if match(auditRowOf(e)) {
+		return true
+	}
+	return e.Action == actionFailed && i > 0 && e.Details["action"] == entries[i-1].Action && match(auditRowOf(entries[i-1]))
+}
+
+// history is what the audit log holds about one spoke or gateway, newest first.
+func (s *Server) history(ctx context.Context, match func(auditRow) bool) []auditRow {
+	st := s.audit.state(ctx)
+	if st.Err != nil {
+		s.log.Error(st.Err, "audit check failed")
+		return nil
+	}
+	var rows []auditRow
+	for i := len(st.Entries) - 1; i >= 0 && len(rows) < auditPage; i-- {
+		if about(st.Entries, i, match) {
+			rows = append(rows, auditRowOf(st.Entries[i]))
+		}
+	}
+	return rows
+}
+
+// gatewayViews lists the Tailnet's gateways here and in its spokes. manage adds the link to each
+// gateway's page, and the restart for the gateways the operator reports restartable.
 func (s *Server) gatewayViews(ctx context.Context, tailnet string, manage bool) ([]gatewayView, error) {
 	rows, err := s.dir.gateways(ctx, tailnet)
 	if err != nil {
@@ -123,8 +171,11 @@ func (s *Server) gatewayViews(ctx context.Context, tailnet string, manage bool) 
 		if g.Cluster != "" {
 			v.Where = "spoke " + g.Cluster
 		}
+		if manage {
+			v.Link = gatewayLink(tailnet, g.Cluster, g.Name)
+		}
 		if manage && g.Restartable {
-			v.Restart = gatewayLink(tailnet, g.Cluster, g.Name)
+			v.Restart = v.Link
 		}
 		out = append(out, v)
 	}
@@ -132,7 +183,8 @@ func (s *Server) gatewayViews(ctx context.Context, tailnet string, manage bool) 
 }
 
 // gatewayOf finds the gateway a page names. The list may be up to directoryTTL old, so a Pod that
-// was restarted a moment ago can still be offered; the operator then refuses the UID.
+// somebody restarted with kubectl a moment ago can still be offered; the operator then refuses
+// the UID.
 func (s *Server) gatewayOf(w http.ResponseWriter, r *http.Request) *gatewayView {
 	tailnet, name := r.PathValue("tailnet"), r.PathValue("name")
 	views, err := s.gatewayViews(r.Context(), tailnet, true)
@@ -146,21 +198,27 @@ func (s *Server) gatewayOf(w http.ResponseWriter, r *http.Request) *gatewayView 
 		s.message(w, r, http.StatusNotFound, "No such gateway", "The gateway is not one of this Tailnet's.")
 		return nil
 	}
-	if views[i].Restart == "" {
-		s.message(w, r, http.StatusConflict, "Nothing to restart",
-			"The gateway's Pod already runs what the spec asks for, or this cluster does not let the hub restart it.")
-		return nil
-	}
 	return &views[i]
 }
 
-// gatewayPage asks for the restart once more and names what it interrupts.
+// gatewayBody is one gateway with what the log knows about it.
+type gatewayBody struct {
+	*gatewayView
+	History []auditRow
+	Audit   string // the audit log narrowed to this gateway
+}
+
+// gatewayPage shows the gateway and its history. While its Pod is stale, it also asks for the
+// restart once more and names what that interrupts.
 func (s *Server) gatewayPage(w http.ResponseWriter, r *http.Request, sess *session) {
 	g := s.gatewayOf(w, r)
 	if g == nil {
 		return
 	}
-	s.render(w, http.StatusOK, "gateway", page{Title: "Restart gateway", Session: sess, Body: g})
+	key := gatewayKey(g.Tailnet, g.Cluster, g.Name)
+	body := gatewayBody{gatewayView: g, Audit: auditLink("gateway", key),
+		History: s.history(r.Context(), func(row auditRow) bool { return row.Gateway == key })}
+	s.render(w, http.StatusOK, "gateway", page{Title: "Gateway " + g.Name, Session: sess, Body: body})
 }
 
 // gatewayRestart has the operator delete the gateway's Pod. The StatefulSet (OnDelete) creates it
@@ -175,13 +233,18 @@ func (s *Server) gatewayRestart(w http.ResponseWriter, r *http.Request, sess *se
 	if g == nil {
 		return
 	}
+	if g.Restart == "" {
+		s.message(w, r, http.StatusConflict, "Nothing to restart",
+			"The gateway's Pod already runs what the spec asks for, or this cluster does not let the hub restart it.")
+		return
+	}
 	if uid := r.PostForm.Get("podUID"); uid != g.PodUID {
 		s.message(w, r, http.StatusConflict, "Changed meanwhile",
 			"The gateway's Pod is no longer the one the page showed. Reload the page and try again.")
 		return
 	}
 	e := auditEntry{Action: "gateway.restart", Actor: actorOf(sess), Tailnet: g.Tailnet,
-		Details: map[string]any{"gateway": g.Name, "cluster": or(g.Cluster, "this cluster"), "podUID": g.PodUID, "reason": g.Message}}
+		Details: map[string]any{"gateway": g.Name, "cluster": or(g.Cluster, hubCluster), "podUID": g.PodUID, "reason": g.Message}}
 	path := "gateways/" + url.PathEscape(g.Name) + "/restart"
 	body := map[string]string{"cluster": g.Cluster, "podUID": g.PodUID}
 	if s.change(w, r, e, func() error { return s.dir.post(r.Context(), g.Tailnet, path, body) }) {
@@ -199,6 +262,7 @@ type spokeBody struct {
 	Added, Removed int
 	Diff           []diffGroup
 	History        []auditRow
+	Audit          string // the audit log narrowed to this spoke
 }
 
 func (s *Server) spokePage(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -213,32 +277,14 @@ func (s *Server) spokePage(w http.ResponseWriter, r *http.Request, sess *session
 		s.message(w, r, http.StatusServiceUnavailable, "Spoke unavailable", "The console cannot read the spoke's fragment right now.")
 		return
 	}
+	// The history holds the releases made in the console and every change the console observed, a
+	// release with kubectl among them.
+	key := spokeKey(tailnet, spoke)
 	body := spokeBody{Tailnet: tailnet, Spoke: spoke, Approval: st.Approval, Fetched: st.FetchedHash,
 		Approved: st.ApprovedHash, Pending: st.PendingHash, Added: st.Diff.added(), Removed: st.Diff.removed(),
-		Diff: st.Diff.groups(), History: s.spokeHistory(r.Context(), tailnet, spoke)}
+		Diff: st.Diff.groups(), Audit: auditLink("spoke", key),
+		History: s.history(r.Context(), func(row auditRow) bool { return row.Spoke == key })}
 	s.render(w, http.StatusOK, "spoke", page{Title: "Spoke " + spoke, Session: sess, Body: body})
-}
-
-// spokeHistory is what the audit log holds about this spoke, newest first: the releases in the
-// console and every change the console observed, a release with kubectl among them.
-func (s *Server) spokeHistory(ctx context.Context, tailnet, spoke string) []auditRow {
-	st := s.audit.state(ctx)
-	if st.Err != nil {
-		s.log.Error(st.Err, "audit check failed")
-		return nil
-	}
-	about := func(e auditEntry) bool { return e.Tailnet == tailnet && e.Details["spoke"] == spoke }
-	var rows []auditRow
-	for i := len(st.Entries) - 1; i >= 0 && len(rows) < auditPage; i-- {
-		e := st.Entries[i]
-		// A failed release names no spoke. It follows its attempt directly, because both are
-		// written with s.changes held.
-		failed := e.Action == actionFailed && i > 0 && about(st.Entries[i-1]) && e.Details["action"] == st.Entries[i-1].Action
-		if about(e) || failed {
-			rows = append(rows, auditRowOf(e))
-		}
-	}
-	return rows
 }
 
 // spokeApprove releases the fragment the hub holds. The operator adopts it only while the hash is

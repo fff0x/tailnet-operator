@@ -30,7 +30,7 @@
 
 <section class="panel">
   <h2>History</h2>
-  <p class="lede">From the <a href="/audit">audit log</a>: what the console released and what it observed, a release made with kubectl among it.</p>
+  <p class="lede">From the <a href="{{.Body.Audit}}">audit log</a>: what the console released and what it observed, a release made with kubectl among it.</p>
 {{with .Body.History}}
   <div class="scroll"><table>
     <thead><tr><th>#</th><th>Time</th><th>Action</th><th>Who</th><th>Details</th></tr></thead>

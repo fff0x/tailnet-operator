@@ -3,10 +3,12 @@ package console
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -105,12 +107,6 @@ func newSpokeConsole(t *testing.T, manage bool) (*testConsole, *spokeOperator) {
 	return c, o
 }
 
-// fresh forgets what the directory cached, so a page sees the operator's current answer.
-func (c *testConsole) fresh(o *spokeOperator, t *testing.T) {
-	t.Helper()
-	c.dir = newDirectory(o.srv.URL, tokenFile(t, "tok"))
-}
-
 func (c *testConsole) page(t *testing.T, target string, cookies []*http.Cookie) string {
 	t.Helper()
 	resp := c.do(t, http.MethodGet, target, cookies)
@@ -141,8 +137,12 @@ func TestOverviewGatewaysAndSpokes(t *testing.T) {
 			t.Errorf("%s page links to the changes: %v", tc.what, links)
 		}
 	}
-	// A current gateway is listed, but nothing offers to restart it.
-	if html := c.page(t, "/", c.admin(t)); strings.Contains(html, `href="/gateways/lab/edge-gw`) {
+	// A current gateway is listed and leads to its page, but nothing offers to restart it.
+	html := c.page(t, "/", c.admin(t))
+	if !strings.Contains(html, `href="/gateways/lab/edge-gw?cluster=alpha"><code>edge-gw</code>`) {
+		t.Error("the Gateways panel does not lead to the current gateway's page")
+	}
+	if strings.Contains(html, `href="/gateways/lab/edge-gw?cluster=alpha">Restart`) {
 		t.Error("a current gateway may be restarted")
 	}
 
@@ -234,7 +234,12 @@ func TestGatewayRestart(t *testing.T) {
 		}
 	}
 	c.expect(t, "wrong pod", c.post(t, "/gateways/lab/hub-gw/restart", admin, url.Values{"podUID": {"pod-0"}}), http.StatusConflict)
-	c.expect(t, "current gateway", c.do(t, http.MethodGet, "/gateways/lab/edge-gw?cluster=alpha", admin), http.StatusConflict)
+	// A current gateway has its page too, without the form; a restart of it is refused.
+	if current := c.page(t, "/gateways/lab/edge-gw?cluster=alpha", admin); !strings.Contains(current, "nothing to restart") ||
+		strings.Contains(current, "Restart the Pod") {
+		t.Error("the page of a current gateway offers a restart, or does not say why not")
+	}
+	c.expect(t, "current gateway", c.post(t, "/gateways/lab/edge-gw/restart?cluster=alpha", admin, url.Values{"podUID": {""}}), http.StatusConflict)
 	c.expect(t, "unknown gateway", c.do(t, http.MethodGet, "/gateways/lab/nowhere", admin), http.StatusNotFound)
 	if n := len(o.changes()); n != 0 {
 		t.Fatalf("a refused restart asked the operator: %v", o.changes())
@@ -252,19 +257,98 @@ func TestGatewayRestart(t *testing.T) {
 		t.Fatalf("audit entry %+v", e)
 	}
 
-	// A gateway of a spoke carries its cluster through both the page and the change.
+	// A gateway of a spoke carries its cluster through both the page and the change. It has the
+	// hub gateway's name here: a gateway is one of a cluster. The change above made the console
+	// forget what it had read, so the next page sees the operator's new answer at once.
+	o.mu.Lock()
+	o.gws[1].Name = "hub-gw"
 	o.gws[1].Workload = apiCondition{Status: "False", Reason: "PodTemplateStale", Message: "Routes not yet advertised: 172.16.12.0/24."}
 	o.gws[1].PodUID, o.gws[1].Restartable = "pod-2", true
-	c.fresh(o, t)
-	c.expect(t, "spoke restart", c.post(t, "/gateways/lab/edge-gw/restart?cluster=alpha", admin, url.Values{"podUID": {"pod-2"}}), http.StatusSeeOther)
-	if got := o.changes(); len(got) != 2 || got[1] != `/v1/tailnets/lab/gateways/edge-gw/restart {"cluster":"alpha","podUID":"pod-2"}` {
+	o.mu.Unlock()
+	c.expect(t, "spoke restart", c.post(t, "/gateways/lab/hub-gw/restart?cluster=alpha", admin, url.Values{"podUID": {"pod-2"}}), http.StatusSeeOther)
+	if got := o.changes(); len(got) != 2 || got[1] != `/v1/tailnets/lab/gateways/hub-gw/restart {"cluster":"alpha","podUID":"pod-2"}` {
 		t.Fatalf("operator saw %v", got)
 	}
+	// A refused restart is in the log twice, as the attempt and as its failure. The failure keeps
+	// the gateway and its cluster, so it stays with that gateway.
+	o.code = http.StatusConflict
+	c.expect(t, "operator refuses", c.post(t, "/gateways/lab/hub-gw/restart?cluster=alpha", admin, url.Values{"podUID": {"pod-2"}}), http.StatusConflict)
+	if f := c.lastEntry(t, actionFailed); f.Details["gateway"] != "hub-gw" || f.Details["cluster"] != "alpha" {
+		t.Fatalf("failure entry %+v", f)
+	}
 
-	// The audit log gives each gateway its own lifecycle group.
-	audit, _ := io.ReadAll(c.do(t, http.MethodGet, "/audit", admin).Body)
-	if !strings.Contains(string(audit), `data-gateway="lab/hub-gw"`) {
-		t.Error("the audit log does not group the gateway's restarts")
+	// The audit log keeps the two gateways apart: in its groups, in its links and on their pages.
+	audit := c.page(t, "/audit", admin)
+	for want, n := range map[string]int{`data-gateway="lab/hub-gw"`: 1, `data-gateway="lab/hub-gw@alpha"`: 3,
+		`href="/gateways/lab/hub-gw"><code>hub-gw</code>`: 1, `href="/gateways/lab/hub-gw?cluster=alpha"><code>hub-gw@alpha</code>`: 3} {
+		if got := strings.Count(audit, want); got != n {
+			t.Errorf("audit log has %d of %s, want %d", got, want, n)
+		}
+	}
+	hub, spoke := c.page(t, "/gateways/lab/hub-gw", admin), c.page(t, "/gateways/lab/hub-gw?cluster=alpha", admin)
+	if !strings.Contains(hub, "podUID: pod-1") || strings.Contains(hub, "podUID: pod-2") {
+		t.Error("the hub gateway's history is not its own")
+	}
+	if !strings.Contains(spoke, "podUID: pod-2") || strings.Contains(spoke, "podUID: pod-1") || !strings.Contains(spoke, actionFailed) {
+		t.Error("the spoke gateway's history is not its own, or hides the refused restart")
+	}
+	if !strings.Contains(spoke, `href="/audit?gateway=lab%2Fhub-gw%40alpha"`) {
+		t.Error("the gateway page does not lead to its entries in the audit log")
+	}
+}
+
+// The audit page narrows to what the highlighting groups: one grant, one spoke or one gateway. A
+// failure written before v0.29.1 names nothing and joins the attempt it follows.
+func TestAuditFilter(t *testing.T) {
+	c, _ := newSpokeConsole(t, true)
+	admin := c.admin(t)
+	entries := []auditEntry{
+		{Action: "grant.create", Grant: "console-a", Tailnet: "lab"},
+		{Action: "spoke.approve", Tailnet: "lab", Details: map[string]any{"spoke": "alpha", "hash": "sha256:1"}},
+		{Action: actionFailed, Tailnet: "lab", Details: map[string]any{"action": "spoke.approve", "status": 409}},
+		{Action: actionSpokeObserved, Tailnet: "lab", Details: map[string]any{"spoke": "beta", "change": "seen"}},
+		{Action: "gateway.restart", Tailnet: "lab", Details: map[string]any{"gateway": "gw", "cluster": hubCluster}},
+		{Action: "gateway.restart", Tailnet: "lab", Details: map[string]any{"gateway": "gw", "cluster": "alpha"}},
+	}
+	for range auditPage + 1 { // more than one page about one spoke
+		entries = append(entries, auditEntry{Action: actionSpokeObserved, Tailnet: "lab", Details: map[string]any{"spoke": "gamma", "change": "fetched"}})
+	}
+	for _, e := range entries {
+		if err := c.audit.append(context.Background(), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seqs := func(body string) string {
+		var out []string
+		for _, m := range regexp.MustCompile(`<td>(\d+)</td><td>[^<]*UTC</td>`).FindAllStringSubmatch(body, -1) {
+			out = append(out, m[1])
+		}
+		return strings.Join(out, ",")
+	}
+	for target, want := range map[string]string{
+		auditLink("grant", "console-a"):                        "1",
+		auditLink("spoke", spokeKey("lab", "alpha")):           "3,2",
+		auditLink("spoke", spokeKey("lab", "beta")):            "4",
+		auditLink("gateway", gatewayKey("lab", "", "gw")):      "5",
+		auditLink("gateway", gatewayKey("lab", "alpha", "gw")): "6",
+	} {
+		page := c.page(t, target, admin)
+		if got := seqs(page); got != want {
+			t.Errorf("%s shows entries %s, want %s", target, got, want)
+		}
+		// The chain is checked over the whole log, and the way back is on the page.
+		if !strings.Contains(page, fmt.Sprintf("%d entries", len(entries))) || !strings.Contains(page, `<a href="/audit">Show all</a>`) {
+			t.Errorf("%s hides the chain state or the way back", target)
+		}
+	}
+	// The next page keeps the filter.
+	first := c.page(t, auditLink("spoke", spokeKey("lab", "gamma")), admin)
+	older := regexp.MustCompile(`href="(/audit\?before=[^"]+)"`).FindStringSubmatch(first)
+	if n := strings.Count(seqs(first), ",") + 1; n != auditPage || older == nil {
+		t.Fatalf("first page has %d entries, older link %v", n, older)
+	}
+	if got := seqs(c.page(t, strings.ReplaceAll(older[1], "&amp;", "&"), admin)); got != "7" {
+		t.Errorf("the next page shows entries %s, want the one left about the spoke", got)
 	}
 }
 

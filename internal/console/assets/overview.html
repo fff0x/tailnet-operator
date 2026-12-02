@@ -80,7 +80,7 @@
   <div class="scroll"><table>
     <thead><tr><th>Cluster</th><th>Gateway</th><th>Hostname</th><th>Ready</th><th>Workload</th></tr></thead>
     <tbody>{{range .}}<tr>
-      <td>{{.Where}}</td><td><code>{{.Name}}</code></td><td><code>{{or .Hostname "—"}}</code></td>
+      <td>{{.Where}}</td><td>{{if .Link}}<a href="{{.Link}}"><code>{{.Name}}</code></a>{{else}}<code>{{.Name}}</code>{{end}}</td><td><code>{{or .Hostname "—"}}</code></td>
       <td>{{template "state" .Ready}}</td><td>{{template "state" .Workload}}</td>
     </tr>{{end}}</tbody>
   </table></div>
