@@ -82,6 +82,10 @@ only while the annotation names the hash it fetched; a release of a hash that is
 stays without effect and the spoke reports `ApprovalStale`. The console refuses such a release with
 "Changed meanwhile" before it asks the operator.
 
+After a release the console returns to the overview. The hub adopts the fragment on its next
+reconcile, so the spoke page would keep showing the waiting diff for a moment and look as if the
+release did nothing; the overview's **Needs attention** block drops the spoke once the hub has it.
+
 One admin is enough. A spoke is a cluster whose operator the hub already trusts with its policy;
 four-eyes approval covers grants, not fragments.
 

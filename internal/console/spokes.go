@@ -263,7 +263,10 @@ func (s *Server) spokeApprove(w http.ResponseWriter, r *http.Request, sess *sess
 	e := auditEntry{Action: "spoke.approve", Actor: actorOf(sess), Tailnet: tailnet, Details: diffDetails(st)}
 	path := "spokes/" + url.PathEscape(spoke) + "/approve"
 	if s.change(w, r, e, func() error { return s.dir.post(r.Context(), tailnet, path, map[string]string{"hash": st.PendingHash}) }) {
-		http.Redirect(w, r, "/spokes/"+url.PathEscape(tailnet)+"/"+url.PathEscape(spoke), http.StatusSeeOther)
+		// Return to the overview, as the gateway restart does. The hub adopts the fragment on its
+		// next reconcile, so the spoke page would still render the pending diff for a moment and
+		// look as if the release did nothing.
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 	}
 }
 

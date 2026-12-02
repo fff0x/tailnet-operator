@@ -4,6 +4,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Fixed
+
+- Console: releasing a spoke fragment now returns to the overview, like the gateway restart.
+  Before, it landed back on the spoke page, which still showed the waiting diff until the hub
+  adopted the fragment and so looked as if the release had done nothing.
+
 ## [0.29.0] - 2026-12-02
 
 ### Added

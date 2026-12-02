@@ -175,7 +175,11 @@ func TestSpokeApprove(t *testing.T) {
 	if n := len(o.changes()); n != 0 {
 		t.Fatalf("a refused release asked the operator: %v", o.changes())
 	}
-	c.expect(t, "approve", c.post(t, "/spokes/lab/alpha/approve", admin, url.Values{"hash": {"sha256:1"}}), http.StatusSeeOther)
+	approved := c.post(t, "/spokes/lab/alpha/approve", admin, url.Values{"hash": {"sha256:1"}})
+	c.expect(t, "approve", approved, http.StatusSeeOther)
+	if loc := approved.Header.Get("Location"); loc != "/" {
+		t.Errorf("approve did not return to the overview: %q", loc)
+	}
 	if got := o.changes(); len(got) != 1 || got[0] != `/v1/tailnets/lab/spokes/alpha/approve {"hash":"sha256:1"}` {
 		t.Fatalf("operator saw %v", got)
 	}
@@ -228,7 +232,11 @@ func TestGatewayRestart(t *testing.T) {
 	if n := len(o.changes()); n != 0 {
 		t.Fatalf("a refused restart asked the operator: %v", o.changes())
 	}
-	c.expect(t, "restart", c.post(t, "/gateways/lab/hub-gw/restart", admin, url.Values{"podUID": {"pod-1"}}), http.StatusSeeOther)
+	restarted := c.post(t, "/gateways/lab/hub-gw/restart", admin, url.Values{"podUID": {"pod-1"}})
+	c.expect(t, "restart", restarted, http.StatusSeeOther)
+	if loc := restarted.Header.Get("Location"); loc != "/" {
+		t.Errorf("restart did not return to the overview: %q", loc)
+	}
 	if got := o.changes(); len(got) != 1 || got[0] != `/v1/tailnets/lab/gateways/hub-gw/restart {"cluster":"","podUID":"pod-1"}` {
 		t.Fatalf("operator saw %v", got)
 	}
