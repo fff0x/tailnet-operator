@@ -1,6 +1,6 @@
 {{define "content"}}
 <h1>Audit log</h1>
-<p class="lede">Every change the console made or tried, and every change it observed in the cluster: a grant changed or expired, a spoke fragment fetched or released (by <code>unknown</code> or <code>operator</code>), oldest first on disk, newest first here. Each entry carries the hash of the one before; the head is also kept in a ConfigMap and in the pod log.</p>
+<p class="lede">Every change the console made or tried, and every change it observed in the cluster: a grant changed or expired, a spoke fragment fetched or released (by <code>unknown</code> or <code>operator</code>), oldest first on disk, newest first here. Each entry carries the hash of the one before; the head is also kept in a ConfigMap and in the pod log. Point at a row to highlight every entry of the same grant, spoke fragment or gateway, each in its own colour.</p>
 <section class="panel">
   <h2>Chain</h2>
   {{if .Body.Problem}}<p class="notice notice--bad">The console cannot read the audit log or its anchor. It refuses every change until it can.</p>
@@ -12,7 +12,7 @@
 {{with .Body.Rows}}
   <div class="scroll"><table>
     <thead><tr><th>#</th><th>Time</th><th>Action</th><th>By</th><th>Tailnet</th><th>Grant</th><th>Details</th></tr></thead>
-    <tbody>{{range .}}<tr{{if .Broken}} class="row--bad"{{end}}{{with .Grant}} data-grant="{{.}}"{{end}}>
+    <tbody>{{range .}}<tr{{if .Broken}} class="row--bad"{{end}}{{with .Grant}} data-grant="{{.}}"{{end}}{{with .Spoke}} data-spoke="{{.}}"{{end}}{{with .Gateway}} data-gateway="{{.}}"{{end}}>
       <td>{{.Seq}}</td><td>{{.Time}}</td><td><code>{{.Action}}</code></td>
       <td>{{if .Actor}}<span title="{{.Subject}}">{{.Actor}}</span>{{else}}<span class="muted">{{.Origin}}</span>{{end}}</td>
       <td>{{with .Tailnet}}<code>{{.}}</code>{{end}}</td><td>{{with .Grant}}<code>{{.}}</code>{{end}}</td>

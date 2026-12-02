@@ -201,6 +201,13 @@ func TestSpokeApprove(t *testing.T) {
 		t.Error("the spoke's history hides the failed release")
 	}
 
+	// The audit log groups the fragment's lifecycle: the release and its later failure both carry
+	// the spoke, so hovering one highlights the whole history.
+	audit, _ := io.ReadAll(c.do(t, http.MethodGet, "/audit", admin).Body)
+	if n := strings.Count(string(audit), `data-spoke="lab/alpha"`); n < 2 {
+		t.Errorf("audit log groups %d spoke rows, want the release and its failure", n)
+	}
+
 	// Without the anchor the console refuses before it asks.
 	if err := c.writer.Delete(context.Background(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testAnchorCM}}); err != nil {
 		t.Fatal(err)
@@ -252,6 +259,12 @@ func TestGatewayRestart(t *testing.T) {
 	c.expect(t, "spoke restart", c.post(t, "/gateways/lab/edge-gw/restart?cluster=alpha", admin, url.Values{"podUID": {"pod-2"}}), http.StatusSeeOther)
 	if got := o.changes(); len(got) != 2 || got[1] != `/v1/tailnets/lab/gateways/edge-gw/restart {"cluster":"alpha","podUID":"pod-2"}` {
 		t.Fatalf("operator saw %v", got)
+	}
+
+	// The audit log gives each gateway its own lifecycle group.
+	audit, _ := io.ReadAll(c.do(t, http.MethodGet, "/audit", admin).Body)
+	if !strings.Contains(string(audit), `data-gateway="lab/hub-gw"`) {
+		t.Error("the audit log does not group the gateway's restarts")
 	}
 }
 

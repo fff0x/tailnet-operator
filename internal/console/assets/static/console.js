@@ -134,17 +134,28 @@ document.addEventListener("pointerdown", (e) => { if (!nodeOf(e)) hide(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
 window.addEventListener("blur", hide);
 
-// In the audit log every row of the grant under the pointer is marked, so its history stands out.
-let same = "";
-function mark(grant) {
-  if (grant === same) return;
-  same = grant;
-  document.querySelectorAll("tr[data-grant]").forEach((row) => {
-    row.classList.toggle("row--same", grant !== "" && row.dataset.grant === grant);
-  });
+// In the audit log every row of the same grant, spoke fragment, or gateway under the pointer is
+// marked, so its lifecycle stands out. Each kind has its own data attribute, class and colour.
+const rowGroups = [
+  { key: "grant", cls: "row--same" },
+  { key: "spoke", cls: "row--spoke" },
+  { key: "gateway", cls: "row--gateway" },
+];
+const rowSelector = rowGroups.map((g) => `tr[data-${g.key}]`).join(",");
+let marked = "";
+function mark(row) {
+  const tag = rowGroups.map((g) => row?.dataset[g.key] ?? "").join("\u0000");
+  if (tag === marked) return;
+  marked = tag;
+  for (const g of rowGroups) {
+    const want = row?.dataset[g.key] ?? "";
+    document.querySelectorAll(`tr[data-${g.key}]`).forEach((r) => {
+      r.classList.toggle(g.cls, want !== "" && r.dataset[g.key] === want);
+    });
+  }
 }
-document.addEventListener("pointerover", (e) => mark(e.target.closest?.("tr[data-grant]")?.dataset.grant ?? ""));
-document.documentElement.addEventListener("pointerleave", () => mark(""));
+document.addEventListener("pointerover", (e) => mark(e.target.closest?.(rowSelector) ?? null));
+document.documentElement.addEventListener("pointerleave", () => mark(null));
 
 function say(text) {
   if (status) status.textContent = text;

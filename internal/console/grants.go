@@ -334,6 +334,12 @@ func (s *Server) commit(ctx context.Context, e auditEntry, apply func() error) (
 		s.log.Info("write failed", "action", e.Action, "status", code)
 		failed := auditEntry{Action: actionFailed, Actor: e.Actor, Grant: e.Grant, Tailnet: e.Tailnet,
 			Details: map[string]any{"action": e.Action, "status": code}}
+		// Carry the spoke or gateway the attempt names, so the failure shares its lifecycle row group.
+		for _, k := range []string{"spoke", "gateway"} {
+			if v, ok := e.Details[k]; ok {
+				failed.Details[k] = v
+			}
+		}
 		if aerr := s.audit.append(ctx, failed); aerr != nil {
 			s.log.Error(aerr, "audit write failed", "action", actionFailed)
 		}
@@ -613,6 +619,7 @@ type auditRow struct {
 	Subject             string
 	Origin              string // who acted when the entry names nobody
 	Tailnet, Grant      string
+	Spoke, Gateway      string // the fragment or gateway this entry belongs to: tailnet/name
 	Details             []string
 	Broken              bool
 }
@@ -632,6 +639,13 @@ const auditPage = 200
 func auditRowOf(e auditEntry) auditRow {
 	row := auditRow{Seq: e.Seq, Time: e.Time.UTC().Format("2006-01-02 15:04:05 UTC"), Action: e.Action,
 		Tailnet: e.Tailnet, Grant: e.Grant, Broken: e.Action == actionBroken}
+	// A spoke fragment and a gateway each form a lifecycle the audit page highlights as one group.
+	if sp, ok := e.Details["spoke"].(string); ok && sp != "" {
+		row.Spoke = e.Tailnet + "/" + sp
+	}
+	if gw, ok := e.Details["gateway"].(string); ok && gw != "" {
+		row.Gateway = e.Tailnet + "/" + gw
+	}
 	switch {
 	case e.Actor != nil:
 		row.Actor, row.Subject = or(e.Actor.Name, e.Actor.Subject), e.Actor.Issuer+" "+e.Actor.Subject

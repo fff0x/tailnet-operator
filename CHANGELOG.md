@@ -4,6 +4,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Added
+
+- Console: the audit log highlights a whole lifecycle at once. Pointing at a row marks every entry
+  of the same spoke fragment or gateway, each in its own colour, next to the grant highlighting
+  that was already there. A failed release or restart joins its group.
+
 ### Fixed
 
 - Console: releasing a spoke fragment now returns to the overview, like the gateway restart.
