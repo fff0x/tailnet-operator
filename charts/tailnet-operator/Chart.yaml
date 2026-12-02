@@ -2,6 +2,6 @@ apiVersion: v2
 name: tailnet-operator
 description: Tsunaro — TailnetEgress, TailnetIngress and experimental kernel TailnetGateway for Headscale.
 type: application
-version: 0.28.5
-appVersion: v0.28.5
+version: 0.29.0
+appVersion: v0.29.0
 kubeVersion: '>=1.31.0-0'

@@ -20,6 +20,25 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## Console gateway restart and spoke fragment release (v0.29.0)
+
+No CRD, field or validation changes; an upgrade from v0.28.x needs no CRD step. The agent image is
+unchanged, so no agent rolls.
+
+The console gains read-only gateway and spoke-fragment views that both roles see. With
+`console.accessManagement.enabled` an admin may restart a stale gateway Pod and release a waiting
+spoke fragment; the operator carries both out, so it gains `patch` on `tailnets` (the
+approve annotation only) and `delete` on Pods in its own namespace, and the chart sets
+`CONSOLE_API_ACTIONS=true`. A cluster that leaves access management off keeps the operator's
+former permissions.
+
+A spoke opts in with the new value `policy.fragmentReader.restartGateways` (default `[]`), which
+names the gateways whose Pod the hub's console may restart. The fragment reader then also gets
+`get`/`delete` on each `<gateway>-0` Pod and a ClusterRole to read `tailnetgateways`. Without the
+value a spoke contributes no gateway row and grants no extra permission. The chart's value schema
+is strict: **remove this value before rolling an operator chart back to v0.28.x**, which does not
+know it.
+
 ## Web console, grants and access requests (v0.28.1)
 
 v0.28.0 was not accepted by the release audit; v0.28.1 is the first release with these changes.

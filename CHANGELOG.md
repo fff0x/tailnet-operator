@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-02
+
 ### Added
 
 - Console: the overview names what needs attention — every gateway whose Pod no longer matches its
