@@ -75,16 +75,42 @@ change. The grant reports `TargetUnknown` or `TargetOutsideSites`, and the other
 | --- | --- | --- |
 | Group | `group:<name>` | The base policy must declare the group in `groups`. An undeclared group is dropped and reported as `SourceGroupUnknown`; the other sources stay granted. |
 | Person | a Headscale user reference with exactly one `@` | Provider identifier, e-mail address or user name. |
+| Everyone | `autogroup:member` | Every person signed in to the tailnet. The `Tailnet` must permit it, see [A grant for everyone](#a-grant-for-everyone). |
 
 Use the **provider identifier** for a person. It has the form `<issuer>/<subject>@` and comes from
 the field `providerId` of `GET /api/v1/user`. An e-mail address or a user name can change or be
 reassigned; the provider identifier cannot.
 
-Tags and `autogroup:` values are not accepted as a source. Workloads get access through
+Tags and every other `autogroup:` value are not accepted as a source. Workloads get access through
 `TailnetIngress.spec.allowFrom`.
 
 Headscale accepts a reference to a user it does not know. A typing error in a user reference
 grants nothing and is not reported.
+
+### A grant for everyone
+
+`autogroup:member` stands for every person who is signed in to the tailnet, now and later. A
+person keeps the access while their devices stay registered in Headscale. The operator renders
+such a grant only when the `Tailnet` that writes the policy permits the source:
+
+```yaml
+kind: Tailnet
+spec:
+  policy:
+    grantSourceAllowlist: ["autogroup:member"]   # the only accepted entry
+```
+
+- Groups and user references need no entry; they are always accepted.
+- Without the entry the operator renders nothing for the grant, also when the grant names other
+  sources, and the grant reports `SourceNotAllowed`.
+- When an administrator removes the entry, the next reconcile removes the rule from the live
+  policy.
+- Only the `Tailnet` that writes the policy reads the field. On a spoke the grant reports
+  `NotPolicyWriter`.
+- A spoke cannot veto the grant. Its `ingressSourceAllowlist` decides which ingress tags it
+  exports; it does not check the sources of a hub grant to an exported tag.
+- The web console offers this source only to admins, behind a confirmation page
+  ([Console](../console/access-management.md#grants-for-everyone)).
 
 ## Expiry
 
@@ -136,7 +162,8 @@ The agent does not close these connections:
   in it. The Tailscale packet filter checks the packet that opens a TCP connection and accepts the
   later packets of that connection (source of `tailscale.com` v1.94.1). Not measured; assume that
   the connection continues while another rule keeps the client and the gateway peers. If such a
-  session must end at `expiresAt`, end it at the service.
+  session must end at `expiresAt`, end it at the service. The web console shows a note about this
+  on the grant form, the request form and the confirmation page when the target is a site.
 - **An agent without contact to Headscale.** The agent checks against the last policy it received.
   A revocation that did not reach the agent has no effect there, neither on new nor on open
   connections.
@@ -165,6 +192,7 @@ equals the render. Otherwise it is `False` with the first reason that applies, i
 | `ExpiryPending` | `expiresAt` has passed, but the operator has not confirmed that the live policy dropped the grant: mode `DryRun`, a failed write or a render that stopped. | Read `PolicyRendered` and `PolicyApplied` on the `Tailnet`. |
 | `TargetUnknown` | The target tag is neither the tag of a bound `TailnetIngress` nor an ingress tag of a merged fragment. | Correct the tag, or wait for the hub to merge the spoke fragment. |
 | `TargetOutsideSites` | A target prefix lies in no unblocked `TailnetSite`; the message names the prefixes. | Declare the network as a site, or resolve the `RouteConflict` of the site. |
+| `SourceNotAllowed` | A source is `autogroup:member`, and `policy.grantSourceAllowlist` of the `Tailnet` does not contain it. Nothing is rendered for the grant. | Add the entry to the `Tailnet`, or name groups or persons. |
 | `SourceGroupUnknown` | A source group is not declared in the base `groups`; the other sources are granted. | Declare the group in the base policy. |
 | `PolicyPending` | Rendered, but the live policy does not equal the render: mode `DryRun`, a rejected or failed write. | Read `PolicyApplied` on the `Tailnet`. |
 

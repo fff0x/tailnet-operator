@@ -219,7 +219,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	for _, s := range in.Sites {
 		sitePrefixes = append(sitePrefixes, s.Prefixes...)
 	}
-	in.Grants, run.verdicts, _ = resolveGrants(run.now, run.grants, ingressTags, policy.GrantDstTags(frags...), sitePrefixes)
+	in.Grants, run.verdicts, _ = resolveGrants(run.now, run.grants, ingressTags, policy.GrantDstTags(frags...), sitePrefixes, tn.Spec.Policy.GrantSourceAllowlist)
 	spokesCond := func(t *tnv1.Tailnet) {
 		t.Status.Spokes = spokeStatuses
 		if len(spec.Spokes) == 0 {

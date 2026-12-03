@@ -199,6 +199,49 @@ func TestGrantSiteTarget(t *testing.T) {
 	}
 }
 
+// TestGrantEveryone: a grant to autogroup:member reaches the live policy only while the Tailnet's
+// policy.grantSourceAllowlist permits that source. Without the permission the grant reports
+// SourceNotAllowed and the policy still applies.
+func TestGrantEveryone(t *testing.T) {
+	for _, version := range versions {
+		t.Run(version, func(t *testing.T) {
+			onlyGrantVersion(t, version)
+			ctx := testContext(t)
+			hs := startHeadscale(t, ctx, version, "database", false)
+			name := grantTailnet(t, ctx, hs)
+			site := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: name + "-everyone"}}
+			site.Spec.TailnetRef.Name = name
+			site.Spec.Owner = "e2e"
+			site.Spec.Prefixes = []tnv1.GatewayPrefix{"198.51.100.0/24"}
+			if err := kube.Create(ctx, site); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				cl, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				_ = client.IgnoreNotFound(kube.Delete(cl, site))
+			})
+
+			// The host address marks the grant in the live policy; nothing else names it.
+			const host = `"198.51.100.9/32"`
+			g := createGrant(t, ctx, name+"-everyone", name, "autogroup:member", tnv1.GrantTarget{Prefixes: []tnv1.GatewayPrefix{"198.51.100.9/32"}}, nil, 8443)
+			blocked := func() bool {
+				return grantIs(t, ctx, g.Name, "SourceNotAllowed") && !strings.Contains(livePolicy(t, ctx, hs), host) && policyInSync(t, ctx, name)
+			}
+			eventually(t, ctx, "grant not rendered without the permission", blocked)
+
+			updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) { tn.Spec.Policy.GrantSourceAllowlist = []string{"autogroup:member"} })
+			eventually(t, ctx, "permitted grant in the live policy and Granted", func() bool {
+				live := livePolicy(t, ctx, hs)
+				return strings.Contains(live, host) && strings.Contains(live, "autogroup:member") && grantIs(t, ctx, g.Name, "Granted")
+			})
+
+			updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) { tn.Spec.Policy.GrantSourceAllowlist = nil })
+			eventually(t, ctx, "grant removed when the permission is withdrawn", blocked)
+		})
+	}
+}
+
 // TestGrantSpokeTag: an ingress tag that a merged fragment grants to is a valid target. When the
 // fragment stops declaring it the grant reports TargetUnknown and the policy still applies. The
 // counter-check proves the guard is load-bearing: real Headscale rejects a policy whose grant names

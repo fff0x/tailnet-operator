@@ -130,6 +130,14 @@ type PolicySpec struct {
 	// +kubebuilder:validation:items:MaxLength=253
 	// +kubebuilder:validation:items:Pattern=`^((group:|tag:|autogroup:)[^[:space:]]+|[^@[:space:]]+@[^@[:space:]]+)$`
 	IngressSourceAllowlist []string `json:"ingressSourceAllowlist,omitempty"`
+	// Sources a TailnetGrant may name besides groups and user references, which are always
+	// allowed. The only accepted entry is "autogroup:member": every person signed in to the
+	// tailnet. Empty → a grant with that source is not rendered (SourceNotAllowed). Only the
+	// Tailnet that writes the policy reads this field.
+	// +optional
+	// +kubebuilder:validation:items:Enum=autogroup:member
+	// +listType=set
+	GrantSourceAllowlist []string `json:"grantSourceAllowlist,omitempty"`
 }
 
 // SpokeRef is one spoke cluster the hub pulls a policy fragment from.

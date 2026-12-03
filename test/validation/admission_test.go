@@ -133,16 +133,17 @@ func TestAdmission(t *testing.T) {
 	})
 
 	t.Run("grant-sources", func(t *testing.T) {
-		// A source is group:<name> or a user reference with exactly one @; a site target is a prefix list.
+		// A source is group:<name>, exactly autogroup:member or a user reference with exactly one @;
+		// a site target is a prefix list.
 		with := func(source string) *unstructured.Unstructured {
 			obj := templates["tailnetgrant"].DeepCopy()
 			obj.Object["spec"].(map[string]any)["sources"] = []any{source}
 			return obj
 		}
-		for _, source := range []string{"group:ops", "alice@", "alice@example.com", "https://id.example.com/59ac9125@"} {
+		for _, source := range []string{"group:ops", "alice@", "alice@example.com", "https://id.example.com/59ac9125@", "autogroup:member"} {
 			accept(t, with(source))
 		}
-		for _, source := range []string{"alice", "a@b@c", "@", "group:", "group:two words", "tag:x@", "autogroup:member", "autogroup:member@", "two words@"} {
+		for _, source := range []string{"alice", "a@b@c", "@", "group:", "group:two words", "tag:x@", "autogroup:member@", "autogroup:tagged", "autogroup:danger-all", "two words@"} {
 			if err := c.Create(ctx, with(source), client.DryRunAll); !apierrors.IsInvalid(err) {
 				t.Fatalf("source %q accepted: %v", source, err)
 			}
@@ -207,6 +208,8 @@ func TestAdmission(t *testing.T) {
 		extend := map[string]any{"action": "Extend", "grantName": "console-abc123defg", "duration": "permanent", "requestedAs": "Admin"}
 		accept(t, request("request-create", create))
 		accept(t, request("request-extend", extend))
+		accept(t, request("request-everyone", map[string]any{"action": "Create", "requestedAs": "Admin", "sources": []any{"autogroup:member"},
+			"target": map[string]any{"tag": "tag:shop"}, "ports": []any{int64(443)}}))
 		with := func(base map[string]any, k string, v any) map[string]any {
 			out := maps.Clone(base)
 			out[k] = v
@@ -223,6 +226,8 @@ func TestAdmission(t *testing.T) {
 			"unknown role":             with(create, "requestedAs", "Owner"),
 			"no requester":             with(create, "requester", nil),
 			"tag source":               with(create, "sources", []any{"tag:ci"}),
+			"other autogroup":          with(create, "sources", []any{"autogroup:tagged"}),
+			"autogroup as user":        with(create, "sources", []any{"autogroup:member@"}),
 			"both targets":             with(create, "target", map[string]any{"tag": "tag:shop", "prefixes": []any{"10.0.0.1/32"}}),
 		} {
 			if err := c.Create(ctx, request("request-bad", spec), client.DryRunAll); !apierrors.IsInvalid(err) {
@@ -299,6 +304,18 @@ func TestAdmission(t *testing.T) {
 			spec["dns"] = map[string]any{"ingressNameTemplate": template}
 			spec["policy"].(map[string]any)["ingressSourceAllowlist"] = []any{"group:*", "tag:apps-*", "autogroup:member", "alice@example.com", "*@example.com"}
 			accept(t, obj)
+		}
+		// grantSourceAllowlist names what a grant may carry besides groups and users: today only
+		// autogroup:member, no pattern and no other autogroup.
+		for _, tc := range []struct {
+			list []any
+			ok   bool
+		}{{[]any{"autogroup:member"}, true}, {[]any{}, true}, {[]any{"group:*"}, false}, {[]any{"autogroup:tagged"}, false}, {[]any{"autogroup:*"}, false}} {
+			obj := templates["tailnet"].DeepCopy()
+			obj.Object["spec"].(map[string]any)["policy"].(map[string]any)["grantSourceAllowlist"] = tc.list
+			if err := c.Create(ctx, obj, client.DryRunAll); (err == nil) != tc.ok || (err != nil && !apierrors.IsInvalid(err)) {
+				t.Fatalf("grantSourceAllowlist=%v: accepted=%v, want %v: %v", tc.list, err == nil, tc.ok, err)
+			}
 		}
 
 		// A spoke in Export mode has no base; a hub may list fragment ConfigMaps alongside its base.

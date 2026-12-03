@@ -35,7 +35,7 @@ type TailnetAccessRequestSpec struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MinLength=2
 	// +kubebuilder:validation:items:MaxLength=512
-	// +kubebuilder:validation:XValidation:rule="self.all(s, s.startsWith('group:') ? s.matches('^group:[^[:space:]]+$') : (!s.startsWith('tag:') && !s.startsWith('autogroup:') && s.matches('^[^@[:space:]]+@[^@[:space:]]*$')))",message="a source must be group:<name> or a user reference with exactly one @; tags and autogroups are not allowed"
+	// +kubebuilder:validation:XValidation:rule="self.all(s, s.startsWith('group:') ? s.matches('^group:[^[:space:]]+$') : (s == 'autogroup:member' || (!s.startsWith('tag:') && !s.startsWith('autogroup:') && s.matches('^[^@[:space:]]+@[^@[:space:]]*$'))))",message="a source must be group:<name>, autogroup:member or a user reference with exactly one @; tags and other autogroups are not allowed"
 	// +listType=set
 	Sources []string `json:"sources,omitempty"`
 	// +optional

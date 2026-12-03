@@ -87,9 +87,11 @@ spec:
                 description: |-
                   Who gets access: `group:<name>` (a group the base policy declares) or a Headscale user
                   reference with exactly one `@` — the provider identifier (`<issuer>/<subject>@`, stable), a
-                  user name (`alice@`) or an e-mail address. Tags and autogroups are not accepted. An
-                  undeclared group is dropped (SourceGroupUnknown); an unknown user grants nothing and is not
-                  reported, because Headscale accepts it.
+                  user name (`alice@`) or an e-mail address. `autogroup:member` (every person signed in to
+                  the tailnet) is accepted too, but rendered only when the Tailnet's
+                  policy.grantSourceAllowlist permits it (SourceNotAllowed otherwise). Tags and other
+                  autogroups are not accepted. An undeclared group is dropped (SourceGroupUnknown); an
+                  unknown user grants nothing and is not reported, because Headscale accepts it.
                 items:
                   maxLength: 512
                   minLength: 2
@@ -99,11 +101,12 @@ spec:
                 type: array
                 x-kubernetes-list-type: set
                 x-kubernetes-validations:
-                - message: a source must be group:<name> or a user reference with
-                    exactly one @; tags and autogroups are not allowed
+                - message: a source must be group:<name>, autogroup:member or a user
+                    reference with exactly one @; tags and other autogroups are not
+                    allowed
                   rule: 'self.all(s, s.startsWith(''group:'') ? s.matches(''^group:[^[:space:]]+$'')
-                    : (!s.startsWith(''tag:'') && !s.startsWith(''autogroup:'') &&
-                    s.matches(''^[^@[:space:]]+@[^@[:space:]]*$'')))'
+                    : (s == ''autogroup:member'' || (!s.startsWith(''tag:'') && !s.startsWith(''autogroup:'')
+                    && s.matches(''^[^@[:space:]]+@[^@[:space:]]*$''))))'
               tailnetRef:
                 description: TailnetRef selects a cluster-scoped Tailnet by name.
                 properties:
@@ -165,7 +168,7 @@ spec:
                 description: |-
                   Conditions: Ready. True/Granted when the grant is rendered and the live policy equals the
                   render; otherwise False with NotPolicyWriter, Expired, ExpiryPending, TargetUnknown,
-                  TargetOutsideSites, SourceGroupUnknown or PolicyPending.
+                  TargetOutsideSites, SourceNotAllowed, SourceGroupUnknown or PolicyPending.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

@@ -268,6 +268,18 @@ spec:
                     maxItems: 32
                     type: array
                     x-kubernetes-list-type: set
+                  grantSourceAllowlist:
+                    description: |-
+                      Sources a TailnetGrant may name besides groups and user references, which are always
+                      allowed. The only accepted entry is "autogroup:member": every person signed in to the
+                      tailnet. Empty → a grant with that source is not rendered (SourceNotAllowed). Only the
+                      Tailnet that writes the policy reads this field.
+                    items:
+                      enum:
+                      - autogroup:member
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
                   ingressSourceAllowlist:
                     description: |-
                       Glob patterns a TailnetIngress.spec.allowFrom entry must match, e.g. ["group:*"]. Ingress CRs

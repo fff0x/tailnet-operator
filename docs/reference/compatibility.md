@@ -20,6 +20,20 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## Grants for everyone (v0.30.0)
+
+Three CRDs change: `tailnets` gains the optional field `policy.grantSourceAllowlist`, and
+`tailnetgrants` and `tailnetaccessrequests` accept `autogroup:member` in `sources`. Existing
+objects stay valid and behave as before. The agent image is unchanged, so no agent rolls.
+
+**Apply the CRDs before the first grant for everyone** (`task crd-upgrade`, or Helm's
+`crds: CreateReplace`). With the CRDs of v0.29.x the API server refuses such a grant, and the
+field on the `Tailnet` does not arrive; the operator then renders nothing for the grant.
+
+**Before a rollback to v0.29.x, revoke every grant with the source `autogroup:member`.** The
+older operator does not read `policy.grantSourceAllowlist` and renders such a grant without the
+check.
+
 ## Console gateway restart and spoke fragment release (v0.29.0)
 
 No CRD, field or validation changes; an upgrade from v0.28.x needs no CRD step. The agent image is

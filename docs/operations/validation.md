@@ -29,6 +29,7 @@ Kubernetes **1.31 or later** is required. The API server validates these rules b
 | Tailnet `policy.fragmentConfigMaps` | At most 32 DNS-subdomain names; only valid alongside `baseConfigMap` |
 | Tailnet `dns.ingressNameTemplate` | Empty disables ingress DNS names; otherwise contains `{name}`, uses only `{name}`/`{namespace}`, and ends in a literal lowercase zone with at least two labels; at most 253 characters |
 | Tailnet `policy.ingressSourceAllowlist` | Each entry begins with `group:`, `tag:` or `autogroup:` plus a non-empty suffix, or is an email-shaped pattern; at most 253 characters; bare `*` is rejected |
+| Tailnet `policy.grantSourceAllowlist` | Each entry is `autogroup:member`; no entry twice |
 | Tailnet `headscale.ref` | Reserved; only empty is accepted |
 
 Admission checks shape, not existence: a backend Service, Headscale group or DNS delegation may

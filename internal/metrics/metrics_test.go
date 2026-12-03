@@ -365,7 +365,7 @@ func TestGrantConditions(t *testing.T) {
 	grant.Spec.TailnetRef.Name = "hub"
 	ready := map[string]string{"kind": "TailnetGrant", "name": "alice-db", "tailnet": "hub"}
 	// Every not-ready reason of a grant survives the allowlist and feeds TailnetResourceNotReady.
-	for _, reason := range []string{"NotPolicyWriter", "ExpiryPending", "TargetUnknown", "TargetOutsideSites", "SourceGroupUnknown", "PolicyPending"} {
+	for _, reason := range []string{"NotPolicyWriter", "ExpiryPending", "TargetUnknown", "TargetOutsideSites", "SourceNotAllowed", "SourceGroupUnknown", "PolicyPending"} {
 		grant.Status.Conditions = []metav1.Condition{cond("Ready", reason, metav1.ConditionFalse, 2)}
 		m.Observe(grant)
 		value(t, reg, "tailnet_resource_ready", ready, 0)

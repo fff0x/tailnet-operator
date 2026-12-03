@@ -209,7 +209,7 @@ func reason(s string) string {
 		"AddressAssigned", "PendingAddress", "BackendProbePending",
 		"BackendCAUnavailable", "BackendCAMissing", "BackendCAInvalid", "BackendCAForbidden", "BackendTLSConfigurationInvalid",
 		"WorkloadUpdateConflict", "WorkloadUpdateBlocked", "ServiceUpdateConflict", "ServiceUpdateBlocked", "PodCurrent", "PodTemplateStale", "HubMerged",
-		"Expired", "ExpiryPending", "TargetUnknown", "TargetOutsideSites", "NotPolicyWriter":
+		"Expired", "ExpiryPending", "TargetUnknown", "TargetOutsideSites", "NotPolicyWriter", "SourceNotAllowed":
 		return s
 	default:
 		return "Other"

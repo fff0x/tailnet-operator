@@ -30,14 +30,16 @@ type TailnetGrantSpec struct {
 	TailnetRef TailnetRef `json:"tailnetRef"`
 	// Who gets access: `group:<name>` (a group the base policy declares) or a Headscale user
 	// reference with exactly one `@` — the provider identifier (`<issuer>/<subject>@`, stable), a
-	// user name (`alice@`) or an e-mail address. Tags and autogroups are not accepted. An
-	// undeclared group is dropped (SourceGroupUnknown); an unknown user grants nothing and is not
-	// reported, because Headscale accepts it.
+	// user name (`alice@`) or an e-mail address. `autogroup:member` (every person signed in to
+	// the tailnet) is accepted too, but rendered only when the Tailnet's
+	// policy.grantSourceAllowlist permits it (SourceNotAllowed otherwise). Tags and other
+	// autogroups are not accepted. An undeclared group is dropped (SourceGroupUnknown); an
+	// unknown user grants nothing and is not reported, because Headscale accepts it.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MinLength=2
 	// +kubebuilder:validation:items:MaxLength=512
-	// +kubebuilder:validation:XValidation:rule="self.all(s, s.startsWith('group:') ? s.matches('^group:[^[:space:]]+$') : (!s.startsWith('tag:') && !s.startsWith('autogroup:') && s.matches('^[^@[:space:]]+@[^@[:space:]]*$')))",message="a source must be group:<name> or a user reference with exactly one @; tags and autogroups are not allowed"
+	// +kubebuilder:validation:XValidation:rule="self.all(s, s.startsWith('group:') ? s.matches('^group:[^[:space:]]+$') : (s == 'autogroup:member' || (!s.startsWith('tag:') && !s.startsWith('autogroup:') && s.matches('^[^@[:space:]]+@[^@[:space:]]*$'))))",message="a source must be group:<name>, autogroup:member or a user reference with exactly one @; tags and other autogroups are not allowed"
 	// +listType=set
 	Sources []string    `json:"sources"`
 	Target  GrantTarget `json:"target"`
@@ -64,7 +66,7 @@ type TailnetGrantStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// Conditions: Ready. True/Granted when the grant is rendered and the live policy equals the
 	// render; otherwise False with NotPolicyWriter, Expired, ExpiryPending, TargetUnknown,
-	// TargetOutsideSites, SourceGroupUnknown or PolicyPending.
+	// TargetOutsideSites, SourceNotAllowed, SourceGroupUnknown or PolicyPending.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

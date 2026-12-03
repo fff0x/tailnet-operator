@@ -1,4 +1,4 @@
-# ExpectedError: tags and autogroups are not allowed
+# ExpectedError: tags and other autogroups are not allowed
 ---
 apiVersion: tsunaro.io/v1alpha1
 kind: TailnetGrant

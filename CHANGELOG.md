@@ -4,6 +4,14 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Added
+
+- `TailnetGrant` and `TailnetAccessRequest` accept the source `autogroup:member`: every person
+  signed in to the tailnet. The operator renders such a grant only when the `Tailnet` that writes
+  the policy lists the source in the new field `policy.grantSourceAllowlist`. Otherwise it renders
+  nothing for the grant and reports `Ready=False/SourceNotAllowed`. Apply the CRDs before use;
+  revoke such grants before a rollback ([Compatibility](docs/reference/compatibility.md)).
+
 ## [0.29.1] - 2026-12-02
 
 ### Changed

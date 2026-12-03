@@ -29,12 +29,18 @@ import (
 //  2. A target tag is valid when it is the tag of a TailnetIngress bound to the Tailnet or a grant
 //     dst of a merged fragment. Target prefixes are valid when each lies inside a prefix of an
 //     unblocked TailnetSite.
-//  3. Ready is True/Granted when the grant is rendered and the live policy equals the render.
+//  3. Groups and user references are always valid sources. autogroup:member is valid only when the
+//     Tailnet's policy.grantSourceAllowlist names it; otherwise the whole grant is not rendered,
+//     also when it names other sources.
+//  4. Ready is True/Granted when the grant is rendered and the live policy equals the render.
 //     Otherwise False with the first reason that applies: NotPolicyWriter, Expired (the live policy
 //     has dropped the grant) or ExpiryPending (not confirmed yet), TargetUnknown,
-//     TargetOutsideSites, SourceGroupUnknown, PolicyPending.
+//     TargetOutsideSites, SourceNotAllowed, SourceGroupUnknown, PolicyPending.
 //
 // Status messages, logs and metric labels never name a user reference; group names are allowed.
+
+// everyoneSource is the one grant source that needs the Tailnet's permission.
+const everyoneSource = "autogroup:member"
 
 // grantStage is how far a policy reconcile got. It decides what a grant may report.
 type grantStage int
@@ -89,8 +95,8 @@ func nextExpiry(now time.Time, grants []tnv1.TailnetGrant) time.Time {
 // resolveGrants decides, without I/O, which grants are rendered: the policy inputs, a verdict per
 // grant and the next future expiry. ingressTags are the tags of the Tailnet's own ingresses,
 // fragmentTags the grant dst tags of the merged fragments, sitePrefixes the prefixes of the
-// unblocked sites.
-func resolveGrants(now time.Time, grants []tnv1.TailnetGrant, ingressTags, fragmentTags, sitePrefixes []string) ([]policy.Grant, map[string]grantVerdict, time.Time) {
+// unblocked sites, sourceAllowlist the Tailnet's policy.grantSourceAllowlist.
+func resolveGrants(now time.Time, grants []tnv1.TailnetGrant, ingressTags, fragmentTags, sitePrefixes, sourceAllowlist []string) ([]policy.Grant, map[string]grantVerdict, time.Time) {
 	tags := map[string]bool{}
 	for _, t := range ingressTags {
 		tags[t] = true
@@ -110,6 +116,9 @@ func resolveGrants(now time.Time, grants []tnv1.TailnetGrant, ingressTags, fragm
 		g := &grants[i]
 		v := grantVerdict{expired: grantExpired(now, g)}
 		v.reason, v.message = grantTarget(g, tags, sites)
+		if v.reason == "" && slices.Contains(g.Spec.Sources, everyoneSource) && !slices.Contains(sourceAllowlist, everyoneSource) {
+			v.reason, v.message = "SourceNotAllowed", fmt.Sprintf("source %s is not permitted by Tailnet %s policy.grantSourceAllowlist; nothing is rendered for this grant", everyoneSource, g.Spec.TailnetRef.Name)
+		}
 		verdicts[g.Name] = v
 		if v.expired || v.reason != "" {
 			continue
