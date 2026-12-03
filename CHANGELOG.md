@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-03
+
 ### Added
 
 - `TailnetGrant` and `TailnetAccessRequest` accept the source `autogroup:member`: every person
