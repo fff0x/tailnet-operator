@@ -59,6 +59,14 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   `gateway.ciliumEgressPolicy` (default off). Needs Cilium with the egress gateway enabled; not
   tested with Cilium's WireGuard encryption or with native routing
   ([how-to](docs/how-to/gateway.md#a-dedicated-egress-address)).
+- `TailnetGateway` has the optional field `spec.flowEnforcement.image`. It adds the container
+  `flow-enforcer` to the gateway Pod. The container copies the TCP rules of the node's packet
+  filter into the forward path of the Pod, so that an open TCP connection through the gateway
+  gets a reset with the next packet after the policy stopped allowing it. Without the field a
+  connection that was open when a grant ended stays open, as before, and the Pod template is
+  unchanged. The container runs as root with `NET_ADMIN` and needs nftables in the node kernel.
+  The kernel rules are tested in network namespaces, not in a cluster
+  ([how-to](docs/how-to/gateway.md#end-open-connections-when-access-ends)).
 
 ### Changed
 

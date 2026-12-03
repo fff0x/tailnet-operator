@@ -89,6 +89,23 @@ func freshPod(g *tnv1.TailnetGateway, server string, routes RoutePlan, configNam
 		ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString("dns-tcp")}}, PeriodSeconds: 10, TimeoutSeconds: 2},
 		VolumeMounts:   []corev1.VolumeMount{{Name: "dns-config", MountPath: DNSWorkingDirectory, ReadOnly: true}},
 	}
+	containers := []corev1.Container{tailscale, dns}
+	// Only with the field: a gateway without it keeps its template, and so its running Pod.
+	if g.Spec.FlowEnforcement != nil {
+		containers = append(containers, corev1.Container{
+			Name: "flow-enforcer", Image: string(g.Spec.FlowEnforcement.Image), ImagePullPolicy: corev1.PullIfNotPresent,
+			Command: []string{"/tailnet-agent"},
+			// Root for the local API of tailscaled, NET_ADMIN for nftables in the Pod's
+			// network namespace: the rights of the tailscale container, no more.
+			SecurityContext: security(0, "NET_ADMIN"),
+			Env:             []corev1.EnvVar{{Name: "AGENT_MODE", Value: "gateway-enforce"}, {Name: "TS_SOCKET", Value: "/tmp/tailscaled.sock"}},
+			Ports:           []corev1.ContainerPort{{Name: "enforcer-health", ContainerPort: 8081, Protocol: corev1.ProtocolTCP}},
+			// Fails until the first filter is mirrored and when the mirror is older than 30 s.
+			ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromString("enforcer-health")}}, PeriodSeconds: 10, TimeoutSeconds: 2},
+			Resources:      resources("128Mi"),
+			VolumeMounts:   []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp", ReadOnly: true}},
+		})
+	}
 	return corev1.PodSpec{
 		OS: &corev1.PodOS{Name: corev1.Linux}, NodeSelector: map[string]string{"kubernetes.io/os": "linux"},
 		ServiceAccountName: g.Name, AutomountServiceAccountToken: ptr.To(false), EnableServiceLinks: ptr.To(false),
@@ -96,7 +113,7 @@ func freshPod(g *tnv1.TailnetGateway, server string, routes RoutePlan, configNam
 		InitContainers: []corev1.Container{{Name: "kernel-preflight", Image: string(g.Spec.Image), ImagePullPolicy: corev1.PullIfNotPresent,
 			Command: []string{"/bin/sh", "-c", forwardingCheck(routes)}, SecurityContext: security(65532), Resources: resources("64Mi"),
 			VolumeMounts: []corev1.VolumeMount{{Name: "tun", MountPath: "/dev/net/tun", ReadOnly: true}}}},
-		Containers: []corev1.Container{tailscale, dns},
+		Containers: containers,
 		Volumes: []corev1.Volume{
 			{Name: "state-cache", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 			{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},

@@ -273,7 +273,7 @@ kubectl get tailnetsite prod-1-lan                                              
 
 | Change | Effect |
 | --- | --- |
-| `image`, `dns.image`, `routes.*`, `service.tailnetLBCIDR`, egress targets | written into the StatefulSet template; apply by deleting the Pod (`PodTemplateStale`), with `kubectl` or from the [console](../console/spokes-gateways.md); the operator restarts nothing by itself |
+| `image`, `dns.image`, `flowEnforcement`, `routes.*`, `service.tailnetLBCIDR`, egress targets | written into the StatefulSet template; apply by deleting the Pod (`PodTemplateStale`), with `kubectl` or from the [console](../console/spokes-gateways.md); the operator restarts nothing by itself |
 | `dns.staticRecords`, `dns.wildcardAddress`, `dns.aliasZones`, the hosts file | re-rendered live into the zone (the extra-zone `hosts` key, the alias-zone blocks of the `Corefile`); no Pod change |
 | `service.poolLabels` | set/removed on the Service in place |
 | `deletionPolicy`, `suspend` | lifecycle only; a suspend/resume cycle keeps the identity |
@@ -343,6 +343,76 @@ The condition does not change `Ready`, and it says that the policy is written, n
 packets take the path. Prove the path once from the LAN side: open a connection from a tailnet
 peer and read the source address at the target, for example in the log of a web server.
 Then narrow the LAN firewall to that address.
+
+## End open connections when access ends
+
+The Tailscale packet filter checks the packet that opens a TCP connection. It accepts the later
+packets of that connection. A connection through the gateway that is open when a grant ends
+therefore stays open until one side closes it.
+
+`spec.flowEnforcement` adds a container to the gateway Pod that checks every packet:
+
+```yaml
+apiVersion: tsunaro.io/v1alpha1
+kind: TailnetGateway
+metadata: {name: prod-1-gw}
+spec:
+  # ...
+  flowEnforcement:
+    image: docker.io/ff0x/tailnet-operator:v0.30.0   # the operator image; a version tag or digest
+```
+
+The container `flow-enforcer` reads the packet filter of the gateway's node from `tailscaled` in
+the same Pod. It copies the TCP rules into the forward path of the Pod. The kernel then checks
+each packet of a TCP connection that came from the tailnet against the current rules.
+
+| Case | Effect |
+| --- | --- |
+| The policy stops allowing an open connection (a grant expires or is deleted, `allowFrom` or the base policy changes) | The next packet from either side gets a TCP reset and does not reach the other side. This holds from the moment the gateway's node has the new policy. |
+| The policy still allows the connection | The connection continues. |
+| An open connection that sends nothing | It stays in the kernel's connection table. The first packet after the change is reset. |
+| A connection from the LAN to a tailnet node; the traffic of the Pod itself (DNS, health) | Not checked. |
+| UDP and ICMP | Not copied. `tailscaled` checks each of these packets itself. |
+
+The enforcer copies a change when `tailscaled` announces it. It also reads the filter every
+5 seconds.
+
+| Requirement | Why | Check |
+| --- | --- | --- |
+| nftables in the node kernel with connection tracking and the `reject` expression | the rules live in the table `inet tsunaro_enforce` of the Pod's network namespace | the log line below |
+| Pod Security admission permits a second root container with `NET_ADMIN` | the enforcer reads the local API of `tailscaled` as root and writes packet filter rules; it has the rights of the `tailscale` container, no more | as for the gateway itself ([Prerequisites](#prerequisites)) |
+| An image that contains `/tailnet-agent` of v0.30.0 or later | the container runs that binary with `AGENT_MODE=gateway-enforce` | the tag of the operator image |
+
+Set, change or remove the field at any time. The operator writes the change into the StatefulSet
+template and reports `WorkloadCurrent=False/PodTemplateStale`. Delete the Pod to apply it. A
+gateway without the field keeps its Pod template: an operator upgrade does not mark its Pod
+stale.
+
+```bash
+kubectl -n tailnet-system delete pod prod-1-gw-0
+kubectl -n tailnet-system logs prod-1-gw-0 -c flow-enforcer
+# flow enforcement: mirrored 3 of 3 filter rules
+```
+
+When the enforcer fails:
+
+- Before the enforcer has read a first filter, it installs nothing. The gateway forwards as it
+  does without the field.
+- When a read or a write fails later, the last copy stays in place. Nothing that was revoked is
+  allowed again. A new grant has no effect on TCP until the enforcer works again: the connection
+  attempt gets a reset.
+- After 30 seconds without a successful comparison, the readiness probe of the container fails.
+  The Pod is then not ready: the gateway reports `Ready=False`, and its Services lose their
+  endpoint. The Pod still forwards the routes with the last copy.
+
+The kernel rules are tested in network namespaces, not in a cluster
+([Limitations](../reference/limitations.md#gateway-tailnetgateway)). Prove the path once before
+you rely on it:
+
+1. Open a connection from a tailnet peer to a host behind the gateway, for example with `ssh`.
+2. Delete the grant that allows it, or set its `expiresAt` to a time in the past.
+3. Type in the session. The session must end with "Connection reset by peer".
+4. Check that a session on a port that another grant still allows continues.
 
 ## Replace a hand-built gateway
 

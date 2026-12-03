@@ -143,6 +143,16 @@ func TestGatewayAdmission(t *testing.T) {
 		set(o, "spec.egress", map[string]any{})
 		check(t, o, false)
 	})
+	t.Run("flow-enforcement", func(t *testing.T) {
+		for value, valid := range map[string]bool{string(image): true, "registry.invalid/tailnet-operator:v0.30.0": true, "registry.invalid/tailnet-operator:latest": false, "": false} {
+			o := fresh()
+			set(o, "spec.flowEnforcement", map[string]any{"image": value})
+			check(t, o, valid)
+		}
+		o := fresh()
+		set(o, "spec.flowEnforcement", map[string]any{})
+		check(t, o, false)
+	})
 	t.Run("cname-static-records-admitted", func(t *testing.T) {
 		for name, value := range map[string]any{
 			"bare-label-within-zone": []any{map[string]any{"name": "k8s", "target": "ingress.tail.example"}},

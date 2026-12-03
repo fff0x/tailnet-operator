@@ -86,6 +86,49 @@ func gatewayUpdateCases(t *testing.T, newFixture func(*testing.T, bool) *gateway
 		f.assertMints(1)
 	})
 
+	t.Run("flowEnforcement adds and removes the enforcer in the template, never restarts the Pod", func(t *testing.T) {
+		f, _ := ready(t)
+		workload(t, f, metav1.ConditionTrue, "PodCurrent")
+		receipt := &corev1.ConfigMap{}
+		f.get(f.g.Name+"-fresh", receipt)
+		oldPod := &corev1.Pod{}
+		f.get(f.g.Name+"-0", oldPod)
+		names := func() []string {
+			sts := &appsv1.StatefulSet{}
+			f.get(f.g.Name, sts)
+			var out []string
+			for _, c := range sts.Spec.Template.Spec.Containers {
+				out = append(out, c.Name)
+			}
+			return out
+		}
+		update(t, f, func(g *tnv1.TailnetGateway) {
+			g.Spec.FlowEnforcement = &tnv1.GatewayFlowEnforcement{Image: "registry.invalid/tailnet-operator:v9.9.9"}
+		})
+		f.reconcile("FreshRuntimeReady")
+		workload(t, f, metav1.ConditionFalse, "PodTemplateStale")
+		if got := names(); !slices.Equal(got, []string{"tailscale", "coredns", "flow-enforcer"}) {
+			t.Fatalf("template containers: %v", got)
+		}
+		after := &corev1.ConfigMap{}
+		f.get(f.g.Name+"-fresh", after)
+		samePod := &corev1.Pod{}
+		f.get(f.g.Name+"-0", samePod)
+		if after.ResourceVersion != receipt.ResourceVersion || samePod.UID != oldPod.UID || len(samePod.Spec.Containers) != 2 {
+			t.Fatal("the field rewrote the receipt or replaced the Pod")
+		}
+		rolePod(t, f)
+		f.reconcile("FreshRuntimeReady")
+		workload(t, f, metav1.ConditionTrue, "PodCurrent")
+		update(t, f, func(g *tnv1.TailnetGateway) { g.Spec.FlowEnforcement = nil })
+		f.reconcile("FreshRuntimeReady")
+		workload(t, f, metav1.ConditionFalse, "PodTemplateStale")
+		if got := names(); !slices.Equal(got, []string{"tailscale", "coredns"}) {
+			t.Fatalf("template containers after removal: %v", got)
+		}
+		f.assertMints(1)
+	})
+
 	for _, field := range []string{"image", "dns.image"} {
 		t.Run(field+" bump follows into the template, never restarts the Pod", func(t *testing.T) {
 			f, _ := ready(t)

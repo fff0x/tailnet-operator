@@ -124,6 +124,7 @@ There is no configurable target namespace or arbitrary Pod/Corefile/shell templa
 | `dns.wildcardAddress` | Optional file-zone fallback; never a `template` plugin that shadows dynamic hosts |
 | `forwards[]` | Named TCP port to `targetAddress` IP and `targetPort`; unique listener ports |
 | `forwardImage` | Separate socat version/digest pin, required when forwards are present |
+| `flowEnforcement.image` | Optional. Image with `/tailnet-agent`, a version tag or SHA256 digest; adds the container `flow-enforcer` ([Flow enforcement](#flow-enforcement)) |
 
 The CR name must be a DNS-1035 label of at most 40 characters, because it also
 names the gateway Service. `dns.serviceName` must be a DNS-1035 label of at most
@@ -524,6 +525,7 @@ runtime shape; everything else is either reconciled or irrelevant to the retaine
 | Pinned identity | `tailnetRef`, `hostname`, `stateSecretRef`, `tags`, `replicas`, `service.loadBalancerIP`, `service.loadBalancerClass`, `dns.zone`, `dns.serviceName`, `dns.serviceClusterIP`, `dns.extraZones`, `forwardImage`, `forwards`; Tailnet `spec.server` and `spec.dns.hostsConfigMap` | `Ready=False/IdentityChanged`; nothing is written. Revert the field, or delete with `deletionPolicy: Delete` and recreate. |
 | Live DNS | `dns.staticRecords`, `dns.wildcardAddress`, `dns.aliasZones`, the hosts source | Re-rendered into `zone.db` (and `hosts` for extra zones) ([Live DNS reconcile](#live-dns-reconcile)). |
 | Images | `image` (tailscale and kernel-preflight), `dns.image` | Written into `spec.template` of the receipt StatefulSet; see below. |
+| Flow enforcement | `flowEnforcement` | Adds, changes or removes the container `flow-enforcer` in `spec.template`; applied like an image change ([Flow enforcement](#flow-enforcement)). |
 | Routes | `routes.lan`, `routes.advertiseEgressTargets`, `service.tailnetLBCIDR`, the targets of the Tailnet's `TailnetEgress` objects | The planned set is written into `TS_ROUTES` of the template; see below. |
 | Pool labels | `service.poolLabels` | Written onto the receipt's LoadBalancer Service (same object); see below. |
 | Consent / lifecycle | `deletionPolicy`, `suspend` | No effect on the receipt. |
@@ -783,6 +785,55 @@ plus, at most, one Pod deletion. The receipt is not touched by any of these.
 
 What a rollback cannot do: un-approve routes, restore a lost state Secret, or move the node to a
 different identity. Those are new gateways.
+
+## Flow enforcement
+
+With `spec.flowEnforcement`, the gateway Pod has a third container, `flow-enforcer`. Without the
+field, the operator renders the Pod template that it rendered before the field existed, byte for
+byte.
+
+| Property | Value |
+| --- | --- |
+| Image and command | `flowEnforcement.image`, `/tailnet-agent` with `AGENT_MODE=gateway-enforce` |
+| Rights | UID 0 with `NET_ADMIN`; all other capabilities dropped, no privilege escalation, read-only root filesystem |
+| Volume | `tmp`, read-only, for the socket of `tailscaled` (`/tmp/tailscaled.sock`) |
+| Port and probe | `enforcer-health` (8081); readiness `GET /healthz` every 10 seconds |
+| Memory limit | 128Mi |
+
+The local API of `tailscaled` gives the packet filter rules to root only. That is why the
+container runs as root.
+
+The enforcer repeats three steps, on each notification of `tailscaled` and every 5 seconds:
+
+1. It reads the packet filter rules of the node from the local API.
+2. It reduces them to the TCP rules. Each rule keeps its source ranges and its destinations with
+   their port ranges. IPv4 and IPv6 stay apart.
+3. When the result changed, it writes the table `inet tsunaro_enforce` in one netlink
+   transaction. The kernel replaces the whole table or keeps the old one.
+
+| Chain | Content |
+| --- | --- |
+| `forward` (hook forward, priority filter, policy accept) | TCP only. A packet in the original direction of a connection that entered through `tailscale0` jumps to `original`. A packet in the reply direction that leaves through `tailscale0` jumps to `reply`. Every other packet passes. |
+| `original`, `reply` | One accept rule for each allowed destination: source set, destination network, destination port. Then an RST segment passes, so that the other side of an ended connection closes too. Every other packet: `reject with tcp reset`. |
+
+Connection tracking gives the direction. A connection that started in the LAN matches neither
+jump. The table has a name of its own, and the enforcer touches no other table. The table is in
+the network namespace of the Pod and ends with the Pod.
+
+`/healthz` answers 503 until the first filter is copied. It answers 503 again when the last
+successful comparison is older than 30 seconds
+([how-to](../how-to/gateway.md#end-open-connections-when-access-ends)).
+
+Unit tests cover the reduction and the Pod template. `TestForwardedConnections` covers the kernel
+rules. It builds a peer, a router that forwards with source NAT and a target in three network
+namespaces. It holds connections open, changes the rules and expects a reset on the next packet
+from either side. The test needs `CAP_NET_ADMIN` and is not part of the CI gate:
+
+```bash
+ENFORCE_NFT_TEST=1 unshare -Urn go test ./internal/enforce -run 'TestApply|TestForwardedConnections' -count=1
+```
+
+No test runs the container in a gateway Pod or reads the filter from a running `tailscaled`.
 
 ## Pod labels
 

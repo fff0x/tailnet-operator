@@ -38,15 +38,15 @@ func env(key, def string) string {
 	return def
 }
 
-// parseMode accepts exactly the two directions, spelled exactly. An unset variable is an error
-// rather than a default: an ingress Deployment that lost the variable would otherwise come up as
-// an egress and start dialling out instead of failing loudly.
+// parseMode accepts exactly the two directions and the gateway's flow enforcer, spelled exactly.
+// An unset variable is an error rather than a default: an ingress Deployment that lost the
+// variable would otherwise come up as an egress and start dialling out instead of failing loudly.
 func parseMode(raw string) (string, error) {
 	switch raw {
-	case "egress", "ingress":
+	case "egress", "ingress", modeEnforce:
 		return raw, nil
 	}
-	return "", fmt.Errorf("AGENT_MODE must be set to egress or ingress, got %q", raw)
+	return "", fmt.Errorf("AGENT_MODE must be set to egress, ingress or %s, got %q", modeEnforce, raw)
 }
 
 func main() {
@@ -58,11 +58,20 @@ func main() {
 	healthAddr := env("HEALTH_ADDR", ":9080")
 	probeInterval, _ := time.ParseDuration(env("PROBE_INTERVAL", "5m"))
 
-	if authKey == "" || controlURL == "" || hostname == "" {
-		log.Fatal("TS_AUTHKEY, CONTROL_URL and TS_HOSTNAME are required")
-	}
 	if modeErr != nil {
 		log.Fatal(modeErr)
+	}
+	if mode == modeEnforce {
+		// No tailnet node of its own: the enforcer talks to the tailscaled next to it.
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := runEnforce(ctx, env("TS_SOCKET", "/tmp/tailscaled.sock"), env("HEALTH_ADDR", ":8081")); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if authKey == "" || controlURL == "" || hostname == "" {
+		log.Fatal("TS_AUTHKEY, CONTROL_URL and TS_HOSTNAME are required")
 	}
 	// Never phone home; the operator carries the status the netmap already knows.
 	os.Setenv("TS_NO_LOGS_NO_SUPPORT", "1")

@@ -176,6 +176,14 @@ type GatewayForward struct {
 	TargetPort int32 `json:"targetPort"`
 }
 
+// GatewayFlowEnforcement adds a container to the gateway Pod that ends forwarded TCP connections
+// the tailnet policy no longer allows.
+type GatewayFlowEnforcement struct {
+	// Image of the tailnet-operator agent, the same image the operator runs agents with. The
+	// container runs as root with NET_ADMIN, like the tailscale container next to it.
+	Image GatewayImage `json:"image"`
+}
+
 // GatewayEgress gives the gateway Pod a source address of its own for the traffic it forwards
 // into the networks behind it.
 type GatewayEgress struct {
@@ -279,6 +287,12 @@ type TailnetGatewaySpec struct {
 	// +listType=map
 	// +listMapKey=name
 	Forwards []GatewayForward `json:"forwards,omitempty"`
+	// End open TCP connections through the gateway when the policy stops allowing them. Without
+	// this field, a connection that was open before a grant ended stays open until one side
+	// closes it. Setting, changing or removing the field changes the Pod template: the operator
+	// reports the running Pod as stale and restarts nothing by itself.
+	// +optional
+	FlowEnforcement *GatewayFlowEnforcement `json:"flowEnforcement,omitempty"`
 	// A source address of its own for the gateway Pod. May be set, changed and removed at any
 	// time; the Pod does not restart.
 	// +optional

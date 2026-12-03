@@ -274,6 +274,8 @@ TailnetGatewaySpec is an experimental API contract, suspended by default. Explic
 | `egress.cilium.interface` | string | no | Interface of the selected node whose first address becomes the source address. Max length 15. |
 | `egress.cilium.nodeSelector` | object | yes | The node or nodes that carry the egress address. |
 | `egress.cilium.nodeSelector.matchLabels` | object | yes |  |
+| `flowEnforcement` | object | no | End open TCP connections through the gateway when the policy stops allowing them. Without this field, a connection that was open before a grant ended stays open until one side closes it. Setting, changing or removing the field changes the Pod template: the operator reports the running Pod as stale and restarts nothing by itself. |
+| `flowEnforcement.image` | string | yes | Image of the tailnet-operator agent, the same image the operator runs agents with. The container runs as root with NET_ADMIN, like the tailscale container next to it. Max length 512. |
 | `forwardImage` | string | no | GatewayImage requires a version tag or immutable digest; the runtime never rewrites it. Kernel Tailscale, CoreDNS and socat use separate images, not the agent image. Max length 512. |
 | `forwards[]` | []object | no | Items ≤ 16. |
 | `forwards[].name` | string | yes | Max length 50. |

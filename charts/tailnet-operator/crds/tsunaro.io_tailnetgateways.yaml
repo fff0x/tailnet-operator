@@ -375,6 +375,28 @@ spec:
                 required:
                 - cilium
                 type: object
+              flowEnforcement:
+                description: |-
+                  End open TCP connections through the gateway when the policy stops allowing them. Without
+                  this field, a connection that was open before a grant ended stays open until one side
+                  closes it. Setting, changing or removing the field changes the Pod template: the operator
+                  reports the running Pod as stale and restarts nothing by itself.
+                properties:
+                  image:
+                    description: |-
+                      Image of the tailnet-operator agent, the same image the operator runs agents with. The
+                      container runs as root with NET_ADMIN, like the tailscale container next to it.
+                    maxLength: 512
+                    pattern: ^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*((:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?@sha256:[a-f0-9]{64}|:v?[0-9]+(\.[0-9]+){2,3}(-[a-zA-Z0-9._-]+)?)$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: image repository name or tag is too long
+                      rule: '[self.split(''@'')[0]].all(n, [n.split(''/'')[n.split(''/'').size()-1]].all(p,
+                        !p.contains('':'') ? n.size() <= 255 : p.split('':'')[1].size()
+                        <= 128 && n.size()-p.split('':'')[1].size()-1 <= 255))'
+                required:
+                - image
+                type: object
               forwardImage:
                 description: |-
                   GatewayImage requires a version tag or immutable digest; the runtime never

@@ -34,7 +34,9 @@ changes only the grants it created, which carry the label
    - **Addresses.** For a site, give addresses or masked prefixes inside the site's prefixes; an
      address becomes a `/32` or `/128`. The form says that a connection to a site host that is
      open at the expiry or the revocation stays open
-     ([Grants § Expiry](../how-to/grants.md#expiry)).
+     ([Grants § Expiry](../how-to/grants.md#expiry)). The form says so for every site: the
+     console does not know which gateway serves a target, or whether that gateway runs with
+     `flowEnforcement` and ends such a connection.
    - **Recipients** stand in three blocks. **Everyone** holds one predefined recipient,
      "Everyone signed in to the tailnet" (`autogroup:member`), see
      [Grants for everyone](#grants-for-everyone). **Groups** holds the groups of the live policy.

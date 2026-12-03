@@ -45,6 +45,10 @@ gateway. Apply the CRDs before you use one of the fields.
   `CiliumEgressGatewayPolicy` in place: the policy keeps its effect, but follows no later change.
   It is deleted with the gateway. To remove it before a rollback, remove `spec.egress` and wait
   until the `EgressPolicy` condition is gone.
+- `spec.flowEnforcement` of a `TailnetGateway` is new. Without the field the Pod template is
+  unchanged: the upgrade marks no gateway Pod stale. The image in the field must contain the
+  agent of v0.30.0 or later. An older operator ignores the field and renders the template without
+  the container. **Before a rollback, remove the field and delete the Pod.**
 
 ## Grants for everyone (v0.30.0)
 
