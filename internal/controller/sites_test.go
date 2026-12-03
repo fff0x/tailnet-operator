@@ -69,7 +69,7 @@ func TestPolicyCollectSitesAndStatus(t *testing.T) {
 	}
 
 	// Not observed: verdicts written, observations Unknown.
-	r.siteStatus(ctx, tn, sites, nil)
+	r.siteStatus(ctx, tn, sites, nil, nil)
 	get := func(name string) tnv1.TailnetSite {
 		var out tnv1.TailnetSite
 		if err := r.Get(ctx, types.NamespacedName{Name: name}, &out); err != nil {
@@ -107,7 +107,7 @@ func TestPolicyCollectSitesAndStatus(t *testing.T) {
 		{ID: "1", GivenName: "kc-router", Tags: []string{"tag:fabric"}, AvailableRoutes: []string{"10.1.1.0/24"}},
 		{ID: "2", GivenName: "laptop", Tags: []string{"tag:debug"}, AvailableRoutes: []string{"10.1.1.0/26"}},
 	}
-	r.siteStatus(ctx, tn, sites, nodes)
+	r.siteStatus(ctx, tn, sites, nodes, nil)
 	a = get("branch-a")
 	if c := cond(a, "Advertised"); c.Status != metav1.ConditionTrue {
 		t.Fatalf("Advertised = %+v", c)
@@ -121,20 +121,33 @@ func TestPolicyCollectSitesAndStatus(t *testing.T) {
 	if c := cond(a, "UnmanagedOverlap"); c.Status != metav1.ConditionTrue || !strings.Contains(c.Message, "laptop") {
 		t.Fatalf("UnmanagedOverlap = %+v", c)
 	}
+	if c := cond(a, "UnexpectedAdvertiser"); c.Status != metav1.ConditionFalse || c.Reason != "TagBinding" {
+		t.Fatalf("UnexpectedAdvertiser by tag = %+v", c)
+	}
 	if len(a.Status.RoutesAdvertised) != 1 || len(a.Status.RoutesApproved) != 0 {
 		t.Fatalf("routes = %v / %v", a.Status.RoutesAdvertised, a.Status.RoutesApproved)
 	}
 
 	// Approved on the router → Ready; a second unchanged pass must not bump resourceVersion.
 	nodes[0].ApprovedRoutes = []string{"10.1.1.0/24"}
-	r.siteStatus(ctx, tn, sites, nodes)
+	r.siteStatus(ctx, tn, sites, nodes, nil)
 	a = get("branch-a")
 	if c := cond(a, "Ready"); c.Status != metav1.ConditionTrue {
 		t.Fatalf("Ready = %+v", c)
 	}
 	rv := a.ResourceVersion
-	r.siteStatus(ctx, tn, sites, nodes)
+	r.siteStatus(ctx, tn, sites, nodes, nil)
 	if get("branch-a").ResourceVersion != rv {
 		t.Fatal("unchanged site status was rewritten")
+	}
+
+	// Bound to nodes: the site names the advertiser the binding kept out, the others do not.
+	tn.Spec.Policy.Mode, tn.Spec.Policy.RouteBinding = "Apply", "Node"
+	r.siteStatus(ctx, tn, sites, nodes, []advertiser{{ID: "7", Name: "copycat", Routes: []string{"10.1.1.128/25"}}})
+	if c := cond(get("branch-a"), "UnexpectedAdvertiser"); c.Status != metav1.ConditionTrue || c.Reason != "Unbound" || !strings.Contains(c.Message, "copycat (node 7)") {
+		t.Fatalf("branch-a UnexpectedAdvertiser = %+v", c)
+	}
+	if c := cond(get("mgmt"), "UnexpectedAdvertiser"); c.Status != metav1.ConditionFalse || c.Reason != "None" {
+		t.Fatalf("mgmt UnexpectedAdvertiser = %+v", c)
 	}
 }

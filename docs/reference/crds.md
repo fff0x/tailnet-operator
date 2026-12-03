@@ -56,6 +56,7 @@ TailnetSpec describes a control server and how the operator authenticates to it.
 | `policy.mode` | string | no | DryRun renders into renderedConfigMap only; Apply also writes the control server when the live policy differs; Export renders only this Tailnet's generated entries (no base, no write) into renderedConfigMap so a hub operator can merge them via fragmentConfigMaps; PolicyApplied reports HubMerged/HubPending by comparing the fragment with the live policy. Start with DryRun, compare, then switch. Default `DryRun`. One of `DryRun`, `Apply`, `Export`. |
 | `policy.renderedConfigMap` | string | no | ConfigMap (operator namespace, key "policy") that receives the rendered policy (Apply/DryRun) or the exported fragment (Export) for review. Empty → "<baseConfigMap>-rendered" (Apply/DryRun) or "<tailnet>-policy-fragment" (Export). |
 | `policy.routeApprovers[]` | []string | no | Approvers for the generated autoApprovers.routes entries (one /32 per egress target), i.e. the tag your subnet routers carry, e.g. ["tag:fabric"]. Required when on. |
+| `policy.routeBinding` | string | no | Which nodes the operator approves routes on, in mode Apply. Tag: every node that carries an approver tag of the route (as Headscale's autoApprovers would). Node: only such a node that is also a known router — the node of a TailnetGateway of this Tailnet in this cluster, a router an adopted spoke fragment names, or a node in a TailnetSite's advertisedBy.nodes. With Node the operator renders no autoApprovers of its own, so a tag alone approves nothing; autoApprovers of the base stay as they are. An approval is never removed. Default `Tag`. One of `Tag`, `Node`. |
 | `policy.spokes[]` | []object | no | Spoke clusters whose exported fragment this hub pulls itself (instead of a committed fragmentConfigMaps entry): the hub reads the spoke's fragment ConfigMap with the kubeconfig in kubeconfigSecretRef, validates it against this hub's limits and the spoke's tagPatterns / routeAllowlist, and merges it per the spoke's approval mode. Only valid alongside baseConfigMap; never in mode Export. Items ≤ 32. |
 | `policy.spokes[].approval` | string | no | Auto merges every valid fetched fragment at once. Manual merges the last approved fragment only and reports a changed fetch as pending until an admin annotates the Tailnet with "tsunaro.io/approve-spoke.<name>: <pendingHash>". Default `Auto`. One of `Auto`, `Manual`. |
 | `policy.spokes[].configMap` | string | no | Fragment ConfigMap on the spoke (key "policy"). Empty → "<name>-policy-fragment". Max length 253. |
@@ -123,6 +124,8 @@ TailnetStatus is the observed state of the control server binding.
 | `spokes[].pendingDelta` | object | no | SpokeDelta counts the entries a pending fragment adds (+) and removes (-) against the approved one. |
 | `spokes[].pendingDelta.grantsAdded` | integer | yes |  |
 | `spokes[].pendingDelta.grantsRemoved` | integer | yes |  |
+| `spokes[].pendingDelta.routersAdded` | integer | no | Router nodes (policy.routeBinding: Node). |
+| `spokes[].pendingDelta.routersRemoved` | integer | no |  |
 | `spokes[].pendingDelta.routesAdded` | integer | yes |  |
 | `spokes[].pendingDelta.routesRemoved` | integer | yes |  |
 | `spokes[].pendingDelta.tagsAdded` | integer | yes |  |
@@ -446,6 +449,7 @@ TailnetSiteSpec declares a remote network (a branch, a management net, a single 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `advertisedBy` | object | no | SiteAdvertiser names the subnet routers that carry a site's prefixes by tag. A router is any Headscale node with one of these tags — an operator-managed TailnetGateway as well as any tagged router in another cluster. Empty → Tailnet.spec.policy.routeApprovers. |
+| `advertisedBy.nodes[]` | []string | no | Headscale node IDs of routers the operator does not manage. They matter only where the Tailnet sets policy.routeBinding: Node: a node listed here counts as a known router of the whole Tailnet; which prefixes it gets is still decided by its tags. Items ≤ 16. |
 | `advertisedBy.tags[]` | []string | no | Items ≤ 16. |
 | `description` | string | no | Max length 253. |
 | `owner` | string | yes | Team or person accountable for the network; named in conflict messages. Max length 63. |
@@ -459,7 +463,7 @@ TailnetSiteStatus records what the control server reports for the site's prefixe
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `conditions[]` | []object | no | Conditions: RouteConflict, UnmanagedOverlap, Advertised, Approved, Ready. |
+| `conditions[]` | []object | no | Conditions: RouteConflict, UnmanagedOverlap, UnexpectedAdvertiser, Advertised, Approved, Ready. |
 | `conditions[].lastTransitionTime` | string | yes | lastTransitionTime is the last time the condition transitioned from one status to another. This should be when the underlying condition changed. If that is not known, then using the time when the API field changed is acceptable. Format `date-time`. |
 | `conditions[].message` | string | yes | message is a human readable message indicating details about the transition. This may be an empty string. Max length 32768. |
 | `conditions[].observedGeneration` | integer | no | observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance. Range ≥ 0. Format `int64`. |

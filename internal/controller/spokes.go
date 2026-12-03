@@ -30,6 +30,9 @@ import (
 const (
 	// spokeLabel marks the hub-side copies of a pulled fragment with the spoke's name.
 	spokeLabel = "tsunaro.io/spoke"
+	// routersKey is the data key of a spoke's fragment ConfigMap that lists the Headscale node IDs
+	// of the spoke's routers as a JSON list.
+	routersKey = "routers"
 	// approveAnnotationPrefix + spoke name, value = pendingHash, adopts a pending fragment in
 	// approval mode Manual. The annotation is not removed: once adopted it matches approvedHash and
 	// is inert; a later fetch has a different hash and waits again.
@@ -75,7 +78,7 @@ func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.T
 			st.ApprovedHash, st.ApprovedAt = "", nil
 		}
 
-		fetched, reachable, reason, msg := r.fetchSpokeFragment(ctx, sp)
+		fetched, reachable, reason, msg := r.fetchSpokeFragment(ctx, sp, tn.Spec.Policy.NodeBinding())
 		set("SpokeReachable", reachable, reason, msg)
 		valid := false
 		var fetchedHash string
@@ -245,9 +248,10 @@ func spokeFragmentLocation(sp *tnv1.SpokeRef, operatorNamespace string) (namespa
 }
 
 // fetchSpokeFragment reads the spoke's fragment ConfigMap with the kubeconfig from the operator
-// namespace. Messages never carry the kubeconfig or server error bodies — only our own words, the
+// namespace. With routers the spoke's router list (data key routers) becomes part of the fragment
+// document: validated, hashed and approved with it. Messages never carry the kubeconfig or server error bodies — only our own words, the
 // HTTP status and the dial target.
-func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tnv1.SpokeRef) (frag []byte, reachable bool, reason, msg string) {
+func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tnv1.SpokeRef, routers bool) (frag []byte, reachable bool, reason, msg string) {
 	cfg, reason, msg := spokeAPIConfig(ctx, r.Client, r.OperatorNamespace, "spoke-fragment", sp)
 	if cfg == nil {
 		return nil, false, reason, msg
@@ -273,7 +277,11 @@ func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tn
 	if !ok {
 		return nil, true, "FragmentMissing", fmt.Sprintf("ConfigMap %s/%s has no key %q", ns, name, policyKey)
 	}
-	return []byte(data), true, "Reachable", fmt.Sprintf("ConfigMap %s/%s read", ns, name)
+	frag = []byte(data)
+	if list, ok := cm.Data[routersKey]; ok && routers {
+		frag = policy.WithRouters(frag, list)
+	}
+	return frag, true, "Reachable", fmt.Sprintf("ConfigMap %s/%s read", ns, name)
 }
 
 // statusOnly reduces a client-go error to its HTTP status or transport class; server bodies and
@@ -416,11 +424,14 @@ func (r *TailnetPolicyReconciler) pruneSpokeCopies(ctx context.Context, tn *tnv1
 }
 
 // fragmentEntries flattens a fragment into comparable entries per block: canonical JSON of each
-// tagOwners pair, autoApprovers.routes pair and grant object.
-type fragmentEntries struct{ tags, routes, grants map[string]bool }
+// tagOwners pair, autoApprovers.routes pair and grant object, and each router node ID.
+type fragmentEntries struct{ tags, routes, grants, routers map[string]bool }
 
 func entriesOf(frag []byte) fragmentEntries {
-	e := fragmentEntries{tags: map[string]bool{}, routes: map[string]bool{}, grants: map[string]bool{}}
+	e := fragmentEntries{tags: map[string]bool{}, routes: map[string]bool{}, grants: map[string]bool{}, routers: map[string]bool{}}
+	for _, id := range policy.Routers(frag) {
+		e.routers[id] = true
+	}
 	var doc struct {
 		TagOwners     map[string]json.RawMessage `json:"tagOwners"`
 		AutoApprovers struct {
@@ -461,6 +472,7 @@ func spokeDiff(approved, fetched []byte) ConsoleFragmentDiff {
 		TagsAdded: diff(a.tags, f.tags), TagsRemoved: diff(f.tags, a.tags),
 		GrantsAdded: diff(a.grants, f.grants), GrantsRemoved: diff(f.grants, a.grants),
 		RoutesAdded: diff(a.routes, f.routes), RoutesRemoved: diff(f.routes, a.routes),
+		RoutersAdded: diff(a.routers, f.routers), RoutersRemoved: diff(f.routers, a.routers),
 	}
 }
 
@@ -471,6 +483,7 @@ func spokeDelta(approved, fetched []byte) *tnv1.SpokeDelta {
 		TagsAdded: len(d.TagsAdded), TagsRemoved: len(d.TagsRemoved),
 		GrantsAdded: len(d.GrantsAdded), GrantsRemoved: len(d.GrantsRemoved),
 		RoutesAdded: len(d.RoutesAdded), RoutesRemoved: len(d.RoutesRemoved),
+		RoutersAdded: len(d.RoutersAdded), RoutersRemoved: len(d.RoutersRemoved),
 	}
 }
 
@@ -483,12 +496,14 @@ func intersectFragment(approved, fetched []byte) []byte {
 		AutoApprovers *struct {
 			Routes map[string]json.RawMessage `json:"routes,omitempty"`
 		} `json:"autoApprovers,omitempty"`
-		Grants []json.RawMessage `json:"grants,omitempty"`
+		Grants  []json.RawMessage `json:"grants,omitempty"`
+		Routers []string          `json:"routers,omitempty"`
 	}
 	canonical, err := policy.Normalize(approved)
 	if err != nil || json.Unmarshal([]byte(canonical), &doc) != nil {
 		return approved
 	}
+	doc.Routers = slices.DeleteFunc(doc.Routers, func(id string) bool { return !f.routers[id] })
 	for k, v := range doc.TagOwners {
 		if !f.tags[k+"="+string(v)] {
 			delete(doc.TagOwners, k)

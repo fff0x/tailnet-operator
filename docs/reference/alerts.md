@@ -25,6 +25,7 @@ replaces the whole bundled group.
 | `TailnetPolicyGeneratedDrop` | warning | generated tags, grants or routes fell by more than half within 10 min; `TailnetGrant`s that expire together count as such a fall | [policy generated drop](../OPERATIONS.md#monitoring-policy-generated-drop) |
 | `TailnetApprovalReplays` | warning | more than 3 routes re-approved by replay within 1 h | [route replays](../OPERATIONS.md#monitoring-route-replays) |
 | `TailnetRouteConflict` | warning | a `TailnetSite` has carried `RouteConflict` (`OverlapsReserved` / `OverlapsSite`) for 15 min | [route conflict](../OPERATIONS.md#monitoring-route-conflict) |
+| `TailnetUnexpectedAdvertiser` | warning | for 5 min a `Tailnet` with `policy.routeBinding: Node` has carried `UnexpectedAdvertiser=True`: a node that is no known router offers routes its tags allow | [unexpected advertiser](../OPERATIONS.md#monitoring-unexpected-advertiser) |
 | `TailnetUnmanagedRouteOverlap` | info | for 30 min a node without an advertiser tag advertises a route overlapping a `TailnetSite` | [unmanaged route overlap](../OPERATIONS.md#monitoring-unmanaged-route-overlap) |
 | `TailnetGatewayFreshBlocked` | warning | a `TailnetGateway` has reported `Ready=False/FreshBlocked` for 5 min | [gateway fresh blocked](../OPERATIONS.md#monitoring-gateway-fresh-blocked) |
 | `TailnetNodeOffline` | warning | Headscale has listed the resource's node as offline for 5 min | [node offline](../OPERATIONS.md#monitoring-node-offline) |

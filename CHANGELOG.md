@@ -41,6 +41,15 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   the console's ServiceAccount and the ServiceAccounts in `admissionPolicy.serviceAccounts` may
   then create or update a `TailnetGrant` and update the status of a `TailnetAccessRequest`.
   Deleting stays with RBAC. Off by default; needs Kubernetes 1.30 or later.
+- `policy.routeBinding: Node` binds route approval to known routers. The operator then approves a
+  route only on a node that carries an approver tag and is the node of one of its gateways, a
+  router that an adopted spoke fragment names, or a node in the new field `advertisedBy.nodes` of
+  a `TailnetSite`. The rendered policy carries no generated `autoApprovers`. The condition
+  `UnexpectedAdvertiser` on the `Tailnet` and on each site, and the alert
+  `TailnetUnexpectedAdvertiser`, report a node that offers such a route but is no known router.
+  The default `Tag` keeps the behaviour of v0.29.x. A spoke writes its routers into the key
+  `routers` of its fragment ConfigMap. The operator approves at once when a gateway's node or
+  routes change ([Policy](docs/how-to/policy.md#bind-route-approval-to-nodes)).
 
 ### Changed
 

@@ -67,6 +67,7 @@ kubectl describe tailnetsite branch-south | grep -A1 -E 'Advertised|Approved|Rou
 | `Advertised` | `NotAdvertised` | No node with an advertiser tag offers the listed prefixes (exact match — a `/24` does not count for a `/32`). Fix the router's route list. |
 | `Approved` | `NotApproved` | Advertised but not approved yet; the replay runs with the next policy reconcile (≤ 5 min). Persisting → the node lacks the tag. |
 | `UnmanagedOverlap` | `Unmanaged` | A node *without* an advertiser tag advertises an overlapping route (named in the message). Report only. |
+| `UnexpectedAdvertiser` | `Unbound` | With `policy.routeBinding: Node`: a node *with* an advertiser tag offers a route inside the site, but it is no known router (named in the message). The operator approves nothing on it. `TagBinding` means the binding is off. |
 | `Ready` | `NotObserved` | The control server was not queried in this reconcile (DryRun or Export without a working key, API failure). |
 
 **On a spoke** (`policy.mode: Export`) a site adds its prefixes to the exported fragment and reports
@@ -76,6 +77,32 @@ route only inside one of its own `TailnetSite` or `routeAllowlist` prefixes, so 
 already declares needs no site on the spoke. Declare the network in front of the spoke's API on the
 hub — the hub must reach it before it can read the fragment
 ([Connect a second cluster](second-cluster.md#2a-reach-the-spoke-api-through-the-tailnet)).
+
+## Bind the approval to known routers
+
+By default a tag decides: every node that carries an advertiser tag gets the site's routes. Whoever
+can register a node with that tag can therefore take over a site network. With
+`policy.routeBinding: Node` on the `Tailnet` the tag is no longer enough. The operator approves a
+route only on a node that carries the tag *and* is a known router:
+
+- the node of a `TailnetGateway` of this Tailnet in this cluster (`status.nodeId`),
+- a router that an adopted spoke fragment names ([Connect a second cluster](second-cluster.md#routers-of-a-spoke)),
+- a node that a site lists in `advertisedBy.nodes`.
+
+A router that the operator does not manage belongs in `advertisedBy.nodes`. The entries are
+Headscale node IDs (`headscale nodes list`), not host names: a device chooses its own host name.
+
+```yaml
+spec:
+  advertisedBy:
+    tags: [tag:fabric]
+    nodes: ["17"]            # the on-prem router; needed only with routeBinding: Node
+```
+
+The list holds for the whole `Tailnet`, not for one site: a node listed in any site is a known
+router, and its tags decide which prefixes it gets. A router that registers again gets a new node
+ID; replace the entry then. [Policy § Bind route approval to nodes](policy.md#bind-route-approval-to-nodes)
+has the order for the change.
 
 Migrating existing `autoApprovers` lines: create the sites, keep the old entries until
 `renderedHash` equals today's live policy (the render is a set union, so the document does not

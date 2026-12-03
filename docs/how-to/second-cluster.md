@@ -68,8 +68,11 @@ spec:
 ```sh
 kubectl describe tailnet corp | grep -A1 Policy
 #   PolicyRendered  True   Rendered   3 tags, 3 grants, 12 routes exported
-#   PolicyApplied   False  HubPending hub policy lacks 18 of 18 exported entries (tag:egress-…, …); fragment ConfigMap tailnet-system/corp-policy-fragment awaits merge
+#   PolicyApplied   False  HubPending hub policy lacks 6 of 6 exported tags and grants (tag:egress-…, …); fragment ConfigMap tailnet-system/corp-policy-fragment awaits merge
 ```
+
+`HubPending` and `HubMerged` compare tags and grants. Routes are not compared: a hub that binds
+route approval to nodes renders no `autoApprovers` for them.
 
 The hub reads that ConfigMap itself, through a kubeconfig that may read nothing else. On the
 **spoke**, let the chart mint the identity:
@@ -222,6 +225,29 @@ a spoke can withdraw its own grants without approval, additions wait. An unreach
 `403`, or an invalid fetch keeps the last approved fragment merged; `SpokesReady` and
 `status.spokes[].conditions` (`SpokeReachable`, `SpokeFragmentValid`, `SpokeFragmentApproved`) say
 which. Removing a spoke from `spokes[]` drops its copies and its entries from the next render.
+
+### Routers of a spoke
+
+A spoke writes the Headscale node IDs of its routers into the key `routers` of its fragment
+ConfigMap, next to `policy`: the node of each of its gateways and the `advertisedBy.nodes` of its
+sites. A hub with `policy.routeBinding: Node` reads the key and treats the list as part of the
+fragment. The hub validates it (at most 64 node IDs), the list is part of the fragment hash, and
+`approval: Manual` holds a changed list until an admin releases it. A hub with `routeBinding: Tag`
+ignores the key, so the hash of a fragment does not change with an upgrade.
+
+A router of a spoke becomes a known router only when **every tag of the node matches the spoke's
+`tagPatterns`**. So a spoke cannot make a node of the hub or of another spoke a router. A spoke
+gateway with the default tag `tag:fabric` does not match `tag:*-prod-2-*`. Choose one of these:
+
+- Give the spoke's gateway a tag of its own (`spec.tags: [tag:gw-prod-2-main]`) and name that tag
+  in `advertisedBy.tags` of the spoke's sites. The spoke exports the tag and the routes it may
+  approve.
+- Keep the shared tag and list the node on the hub, in `advertisedBy.nodes` of a hub
+  `TailnetSite`.
+
+The hub learns a new router of a spoke with its next fetch of the fragment, at the latest after
+`policy.driftCheckInterval`. A spoke gateway that registers again has a new node ID: with
+`approval: Manual` its routes wait for the release of the changed fragment.
 
 **Alternative: commit the fragment into the hub repository.** Without a kubeconfig, copy the
 fragment by hand, ship it as a ConfigMap (key `policy`) in the hub's operator namespace and list it

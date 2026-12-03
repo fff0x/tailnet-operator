@@ -43,16 +43,19 @@ type fragmentDiff struct {
 	TagsRemoved   []string `json:"tagsRemoved"`
 	RoutesAdded   []string `json:"routesAdded"`
 	RoutesRemoved []string `json:"routesRemoved"`
-	GrantsAdded   []string `json:"grantsAdded"`
-	GrantsRemoved []string `json:"grantsRemoved"`
+	// Node IDs of the spoke's routers, where the hub binds route approval to nodes.
+	RoutersAdded   []string `json:"routersAdded"`
+	RoutersRemoved []string `json:"routersRemoved"`
+	GrantsAdded    []string `json:"grantsAdded"`
+	GrantsRemoved  []string `json:"grantsRemoved"`
 }
 
 func (d fragmentDiff) added() int {
-	return len(d.TagsAdded) + len(d.RoutesAdded) + len(d.GrantsAdded)
+	return len(d.TagsAdded) + len(d.RoutesAdded) + len(d.RoutersAdded) + len(d.GrantsAdded)
 }
 
 func (d fragmentDiff) removed() int {
-	return len(d.TagsRemoved) + len(d.RoutesRemoved) + len(d.GrantsRemoved)
+	return len(d.TagsRemoved) + len(d.RoutesRemoved) + len(d.RoutersRemoved) + len(d.GrantsRemoved)
 }
 
 // groups shows the diff by kind; a kind the fragment does not touch is left out.
@@ -61,6 +64,7 @@ func (d fragmentDiff) groups() []diffGroup {
 	for _, g := range []diffGroup{
 		{Kind: "Tags", Added: d.TagsAdded, Removed: d.TagsRemoved},
 		{Kind: "Routes", Added: d.RoutesAdded, Removed: d.RoutesRemoved},
+		{Kind: "Router nodes", Added: d.RoutersAdded, Removed: d.RoutersRemoved},
 		{Kind: "Grants", Added: d.GrantsAdded, Removed: d.GrantsRemoved},
 	} {
 		if len(g.Added)+len(g.Removed) > 0 {

@@ -354,6 +354,30 @@ tests:
               summary: A node without an advertiser tag advertises a route overlapping a TailnetSite
               description: Report only; the managed route still ships and clients pick the longest prefix. The condition message names the node.
               runbook_url: docs/OPERATIONS.md#monitoring-unmanaged-route-overlap
+  - name: An unexpected advertiser alerts after five minutes and clears when the node is bound
+    interval: 1m
+    input_series:
+      - series: 'tailnet_resource_condition{kind="Tailnet",namespace="",name="lab",type="UnexpectedAdvertiser",reason="Unbound"}'
+        values: '1x10 0x10'
+      - series: 'tailnet_resource_condition{kind="Tailnet",namespace="",name="lab",type="UnexpectedAdvertiser",reason="None"}'
+        values: '0x10 1x10'
+      - series: 'tailnet_resource_condition{kind="Tailnet",namespace="",name="other",type="UnexpectedAdvertiser",reason="TagBinding"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TailnetUnexpectedAdvertiser
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TailnetUnexpectedAdvertiser
+        exp_alerts:
+          - exp_labels: {name: lab, severity: warning}
+            exp_annotations:
+              summary: A node that is no known router advertises approvable routes
+              description: A node offers routes that its tags allow, but it is no known router of this Tailnet (policy.routeBinding Node). The operator approves nothing on it and removes nothing it already holds. The condition message names the nodes.
+              runbook_url: docs/OPERATIONS.md#monitoring-unexpected-advertiser
+      - eval_time: 12m
+        alertname: TailnetUnexpectedAdvertiser
+        exp_alerts: []
   - name: Spoke alerts fire on sustained failure or pending approval and clear on recovery
     interval: 1m
     input_series:

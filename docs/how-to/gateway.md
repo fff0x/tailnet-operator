@@ -112,7 +112,10 @@ the node is online and advertises the planned routes. The advertised set is
 from [Reach a database at the site](egress.md#reach-a-database-at-the-site), `10.0.10.20/32`. When the Tailnet owns its
 policy (`policy.mode: Apply`) the policy controller renders `tag:fabric` into `tagOwners` and every
 route into `autoApprovers.routes` and approves them within one policy reconcile (≤ 5 min); otherwise
-approve in Headscale.
+approve in Headscale. With `policy.routeBinding: Node` the policy carries no generated
+`autoApprovers`; the operator approves the routes on the gateway's own node (`status.nodeId`) as
+soon as the node registers or its routes change
+([Policy § Bind route approval to nodes](policy.md#bind-route-approval-to-nodes)).
 
 Turn `advertiseEgressTargets` off when every egress host already lies inside `routes.lan`:
 covered `/32`s are not deduplicated, and each new or deleted `TailnetEgress` would mark the Pod

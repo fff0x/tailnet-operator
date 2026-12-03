@@ -608,3 +608,79 @@ func TestRenderOrigins(t *testing.T) {
 		}
 	}
 }
+
+// The rule: bound to nodes, the render carries the base's autoApprovers and nothing else — no
+// generated entry, none of a fragment. Tags and grants are rendered as without the binding.
+func TestRenderNodeBinding(t *testing.T) {
+	frag, _, err := RenderFragment(spokeInputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := inputs
+	in.Gateways = []Gateway{{Tags: []string{"tag:fabric"}, Routes: []string{"192.168.50.0/24"}}}
+	in.Sites = []Site{{Prefixes: []string{"10.1.1.0/24"}, Approvers: []string{"tag:fabric"}}}
+	byTag, tagSum, err := Render([]byte(base), in, frag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.NodeBinding = true
+	out, sum, err := Render([]byte(base), in, frag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Approvers(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || strings.Join(got["10.0.0.0/24"], ",") != "tag:fabric" || strings.Join(got["10.0.10.20/32"], ",") != "tag:other" {
+		t.Fatalf("autoApprovers must be the base's: %v", got)
+	}
+	if sum.Routes != 0 || sum.Tags != tagSum.Tags || sum.Grants != tagSum.Grants || tagSum.Routes == 0 {
+		t.Fatalf("summary bound = %+v, by tag = %+v", sum, tagSum)
+	}
+	if all, _ := Approvers(byTag); len(all) <= 2 {
+		t.Fatalf("the render by tag lost its approvers: %v", all)
+	}
+	// A base without autoApprovers gets none.
+	bare := `{"tagOwners":{"tag:fabric":["group:operator"]},"grants":[{"src":["*"],"dst":["*"],"ip":["*"]}]}`
+	if out, _, err = Render([]byte(bare), in, frag); err != nil || strings.Contains(string(out), "autoApprovers") {
+		t.Fatalf("autoApprovers rendered into a base without them: %v\n%s", err, out)
+	}
+}
+
+// The rule: routers is part of a fragment (so it is validated, hashed and approved with it) but
+// never part of the policy.
+func TestFragmentRouters(t *testing.T) {
+	frag := WithRouters([]byte(spokeFixture), `["12", "7"]`)
+	if got := Routers(frag); len(got) != 2 || got[0] != "12" || got[1] != "7" {
+		t.Fatalf("routers = %v", got)
+	}
+	if err := ValidateFragment(frag, spokeRules()); err != nil {
+		t.Fatalf("fragment with routers rejected: %v", err)
+	}
+	plain, _ := Normalize([]byte(spokeFixture))
+	with, _ := Normalize(frag)
+	if Hash(plain) == Hash(with) {
+		t.Fatal("routers must be part of the fragment hash")
+	}
+	if Routers([]byte(spokeFixture)) != nil {
+		t.Fatal("a fragment without the key has no routers")
+	}
+	hubBase := `{"groups":{"group:operator":["a@"]},"tagOwners":{"tag:fabric":["group:operator"]},"grants":[{"src":["*"],"dst":["*"],"ip":["*"]}]}`
+	out, _, err := Render([]byte(hubBase), Inputs{}, frag)
+	if err != nil || strings.Contains(string(out), "routers") {
+		t.Fatalf("routers reached the policy: %v\n%s", err, out)
+	}
+	many := make([]string, MaxRouters+1)
+	for i := range many {
+		many[i] = "1"
+	}
+	list, _ := json.Marshal(many)
+	for name, routers := range map[string]string{
+		"not a list": `"12"`, "not JSON": `[12`, "a number": `[12]`, "a name": `["gateway-1"]`, "empty": `[""]`, "too many": string(list),
+	} {
+		if err := ValidateFragment(WithRouters([]byte(spokeFixture), routers), spokeRules()); !errors.Is(err, ErrFragment) || !strings.Contains(err.Error(), "routers") {
+			t.Errorf("%s: routers %s accepted or wrong error: %v", name, routers, err)
+		}
+	}
+}

@@ -104,6 +104,15 @@
         summary: A node without an advertiser tag advertises a route overlapping a TailnetSite
         description: Report only; the managed route still ships and clients pick the longest prefix. The condition message names the node.
         runbook_url: docs/OPERATIONS.md#monitoring-unmanaged-route-overlap
+    - alert: TailnetUnexpectedAdvertiser
+      expr: max by (name) (tailnet_resource_condition{kind="Tailnet",type="UnexpectedAdvertiser",reason="Unbound"}) == 1
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: A node that is no known router advertises approvable routes
+        description: A node offers routes that its tags allow, but it is no known router of this Tailnet (policy.routeBinding Node). The operator approves nothing on it and removes nothing it already holds. The condition message names the nodes.
+        runbook_url: docs/OPERATIONS.md#monitoring-unexpected-advertiser
     - alert: TailnetGatewayFreshBlocked
       expr: max by (name, tailnet) ((tailnet_resource_condition{kind="TailnetGateway",type="Ready",reason="FreshBlocked"} == 1) * on (job, instance, kind, namespace, name) group_left(tailnet) tailnet_resource_ready{kind="TailnetGateway"})
       for: 5m

@@ -161,7 +161,21 @@ type PolicySpec struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('30s') && duration(self) <= duration('1h')",message="driftCheckInterval must be a duration from 30s to 1h"
 	DriftCheckInterval *metav1.Duration `json:"driftCheckInterval,omitempty"`
+	// Which nodes the operator approves routes on, in mode Apply. Tag: every node that carries an
+	// approver tag of the route (as Headscale's autoApprovers would). Node: only such a node that
+	// is also a known router — the node of a TailnetGateway of this Tailnet in this cluster, a
+	// router an adopted spoke fragment names, or a node in a TailnetSite's advertisedBy.nodes.
+	// With Node the operator renders no autoApprovers of its own, so a tag alone approves nothing;
+	// autoApprovers of the base stay as they are. An approval is never removed.
+	// +optional
+	// +kubebuilder:default=Tag
+	// +kubebuilder:validation:Enum=Tag;Node
+	RouteBinding string `json:"routeBinding,omitempty"`
 }
+
+// NodeBinding reports whether route approval is bound to known router nodes: routeBinding Node
+// in mode Apply.
+func (p *PolicySpec) NodeBinding() bool { return p.Mode == "Apply" && p.RouteBinding == "Node" }
 
 // IngressSources returns the allowlist that holds for a TailnetIngress and the name of the field
 // it comes from. l4 says whether the ingress has at least one expose in mode l4.
@@ -399,6 +413,11 @@ type SpokeDelta struct {
 	GrantsRemoved int `json:"grantsRemoved"`
 	RoutesAdded   int `json:"routesAdded"`
 	RoutesRemoved int `json:"routesRemoved"`
+	// Router nodes (policy.routeBinding: Node).
+	// +optional
+	RoutersAdded int `json:"routersAdded,omitempty"`
+	// +optional
+	RoutersRemoved int `json:"routersRemoved,omitempty"`
 }
 
 // TailnetStatus is the observed state of the control server binding.

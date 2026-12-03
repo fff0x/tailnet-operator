@@ -362,6 +362,36 @@ func TestAdmission(t *testing.T) {
 				t.Fatalf("driftCheckInterval=%s: accepted=%v, want %v: %v", tc.interval, err == nil, tc.ok, err)
 			}
 		}
+		// routeBinding is Tag or Node. A site names foreign routers by node ID: digits, at most 16.
+		for _, tc := range []struct {
+			binding string
+			ok      bool
+		}{{"Tag", true}, {"Node", true}, {"node", false}, {"", false}} {
+			obj := templates["tailnet"].DeepCopy()
+			obj.Object["spec"].(map[string]any)["policy"].(map[string]any)["routeBinding"] = tc.binding
+			if err := c.Create(ctx, obj, client.DryRunAll); (err == nil) != tc.ok || (err != nil && !apierrors.IsInvalid(err)) {
+				t.Fatalf("routeBinding=%q: accepted=%v, want %v: %v", tc.binding, err == nil, tc.ok, err)
+			}
+		}
+		seventeen := make([]any, 17)
+		for i := range seventeen {
+			seventeen[i] = fmt.Sprint(i + 1)
+		}
+		for _, tc := range []struct {
+			nodes []any
+			ok    bool
+		}{{[]any{"7", "12"}, true}, {seventeen[:16], true}, {seventeen, false}, {[]any{"gateway-1"}, false}, {[]any{"7", "7"}, false}, {[]any{""}, false}} {
+			obj := templates["tailnetsite"].DeepCopy()
+			advertisedBy, _ := obj.Object["spec"].(map[string]any)["advertisedBy"].(map[string]any)
+			if advertisedBy == nil {
+				advertisedBy = map[string]any{}
+				obj.Object["spec"].(map[string]any)["advertisedBy"] = advertisedBy
+			}
+			advertisedBy["nodes"] = tc.nodes
+			if err := c.Create(ctx, obj, client.DryRunAll); (err == nil) != tc.ok || (err != nil && !apierrors.IsInvalid(err)) {
+				t.Fatalf("advertisedBy.nodes=%v: accepted=%v, want %v: %v", tc.nodes, err == nil, tc.ok, err)
+			}
+		}
 
 		// A spoke in Export mode has no base; a hub may list fragment ConfigMaps alongside its base.
 		spoke := templates["tailnet"].DeepCopy()

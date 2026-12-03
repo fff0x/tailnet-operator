@@ -360,17 +360,17 @@ func TestReplayCountsOnlySuccessfulNewRoutes(t *testing.T) {
 	r := TailnetPolicyReconciler{Metrics: m}
 	tn := &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "tn"}}
 	hs := headscale.New(srv.URL, "token", m.Headscale(tn.Name))
-	policy := []byte(`{"autoApprovers":{"routes":{"10.0.0.0/24":["tag:router"]}}}`)
-	r.approveRoutes(context.Background(), hs, tn, policy)
+	policy := map[string][]string{"10.0.0.0/24": {"tag:router"}}
+	r.approveRoutes(context.Background(), hs, tn, policy, nil)
 	if v, _ := gatheredValue(t, reg, "tailnet_route_approvals_replayed_total"); v != 0 {
 		t.Fatal("failed approval counted")
 	}
 	fail = false
-	r.approveRoutes(context.Background(), hs, tn, policy)
+	r.approveRoutes(context.Background(), hs, tn, policy, nil)
 	if v, _ := gatheredValue(t, reg, "tailnet_route_approvals_replayed_total"); v != 2 {
 		t.Fatal("successful unique route count", v)
 	}
-	r.approveRoutes(context.Background(), hs, tn, policy)
+	r.approveRoutes(context.Background(), hs, tn, policy, nil)
 	if v, _ := gatheredValue(t, reg, "tailnet_route_approvals_replayed_total"); v != 2 {
 		t.Fatal("already approved routes counted")
 	}

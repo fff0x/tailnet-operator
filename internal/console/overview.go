@@ -146,8 +146,8 @@ func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error
 				Reachable: condState(sp.Conditions, "SpokeReachable"), Valid: condState(sp.Conditions, "SpokeFragmentValid"),
 				Approved: condState(sp.Conditions, "SpokeFragmentApproved"), Pending: sp.PendingHash != ""}
 			if d := sp.PendingDelta; d != nil {
-				spoke.Added = d.TagsAdded + d.GrantsAdded + d.RoutesAdded
-				spoke.Removed = d.TagsRemoved + d.GrantsRemoved + d.RoutesRemoved
+				spoke.Added = d.TagsAdded + d.GrantsAdded + d.RoutesAdded + d.RoutersAdded
+				spoke.Removed = d.TagsRemoved + d.GrantsRemoved + d.RoutesRemoved + d.RoutersRemoved
 			}
 			if manage {
 				spoke.Link = spokeLink(tn.Name, sp.Name)

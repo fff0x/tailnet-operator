@@ -121,6 +121,9 @@ type Inputs struct {
 	Gateways                 []Gateway
 	Sites                    []Site
 	Grants                   []Grant
+	// NodeBinding leaves autoApprovers to the base: neither generated entries nor a fragment's
+	// are rendered, because the operator approves routes on known router nodes itself.
+	NodeBinding bool
 }
 
 // Summary counts what was added (including spoke fragment contributions), how many fragments were
@@ -178,7 +181,7 @@ func RenderOrigins(base []byte, in Inputs, fragments []Fragment) ([]byte, []Gran
 	origins := map[string]Origin{}
 	generate(doc, in, &sum, origins)
 	for _, f := range fragments {
-		if err := mergeFragment(doc, f.Doc, &sum, origins, Origin{Kind: OriginSpoke, Name: f.Name}); err != nil {
+		if err := mergeFragment(doc, f.Doc, in.NodeBinding, &sum, origins, Origin{Kind: OriginSpoke, Name: f.Name}); err != nil {
 			return nil, nil, sum, err
 		}
 	}
@@ -245,9 +248,13 @@ func generate(doc map[string]any, in Inputs, sum *Summary, origins map[string]Or
 		}
 	}
 
-	// autoApprovers.routes: every egress target /32 may be auto-approved on the routers.
-	aa := ensureMap(doc, "autoApprovers")
-	routes := ensureMap(aa, "routes")
+	// autoApprovers.routes: every egress target /32 may be auto-approved on the routers. With
+	// NodeBinding nothing is written; the entries are collected in a map that is thrown away.
+	routes := map[string]any{}
+	if !in.NodeBinding {
+		routes = ensureMap(ensureMap(doc, "autoApprovers"), "routes")
+	}
+	countRoutes := sum.Routes
 	for _, e := range in.Egresses {
 		for _, t := range e.Targets {
 			cur := strs(routes[t.CIDR])
@@ -282,6 +289,10 @@ func generate(doc map[string]any, in Inputs, sum *Summary, origins map[string]Or
 				sum.Routes++
 			}
 		}
+	}
+
+	if in.NodeBinding {
+		sum.Routes = countRoutes
 	}
 
 	// grants: one per (egress, port), one per ingress and one per TailnetGrant; identical rules are
@@ -468,17 +479,18 @@ func dropUnknownSources(doc map[string]any, baseGrants map[string]bool, sum *Sum
 }
 
 // mergeFragment merges a spoke fragment into doc using the same additive rules as generate: unknown
-// tagOwners are added, autoApprovers.routes are unioned, grants are appended with canon de-dupe.
-// It rejects any top-level key beyond tagOwners/autoApprovers/grants (ErrFragment), so a spoke
-// cannot slip in acls, groups, tests or ssh through the hub.
-func mergeFragment(doc map[string]any, frag []byte, sum *Summary, origins map[string]Origin, o Origin) error {
+// tagOwners are added, autoApprovers.routes are unioned (not with nodeBinding), grants are appended
+// with canon de-dupe. The key routers is never merged: it names nodes, not policy. It rejects any
+// other top-level key beyond tagOwners/autoApprovers/grants (ErrFragment), so a spoke cannot slip
+// in acls, groups, tests or ssh through the hub.
+func mergeFragment(doc map[string]any, frag []byte, nodeBinding bool, sum *Summary, origins map[string]Origin, o Origin) error {
 	m, err := parse(frag)
 	if err != nil {
 		return fmt.Errorf("%w: not valid policy HuJSON", ErrFragment)
 	}
 	for k := range m {
 		switch k {
-		case "tagOwners", "autoApprovers", "grants":
+		case "tagOwners", "autoApprovers", "grants", routersKey:
 		default:
 			return fmt.Errorf("%w: unexpected key %q", ErrFragment, k)
 		}
@@ -493,7 +505,7 @@ func mergeFragment(doc map[string]any, frag []byte, sum *Summary, origins map[st
 			}
 		}
 	}
-	if fa, ok := m["autoApprovers"].(map[string]any); ok {
+	if fa, ok := m["autoApprovers"].(map[string]any); ok && !nodeBinding {
 		if fr, ok := fa["routes"].(map[string]any); ok {
 			routes := ensureMap(ensureMap(doc, "autoApprovers"), "routes")
 			for _, cidr := range sortedKeys(fr) {
@@ -539,6 +551,39 @@ func Normalize(doc []byte) (string, error) {
 func Hash(canonical string) string {
 	h := sha256.Sum256([]byte(canonical))
 	return hex.EncodeToString(h[:])
+}
+
+// routersKey is the fragment key that lists the Headscale node IDs of a spoke's routers.
+const routersKey = "routers"
+
+// MaxRouters is the most node IDs a fragment may list under routers.
+const MaxRouters = 64
+
+// Routers returns the node IDs a fragment lists under routers; nil without the key.
+func Routers(fragment []byte) []string {
+	m, err := parse(fragment)
+	if err != nil {
+		return nil
+	}
+	return strs(m[routersKey])
+}
+
+// WithRouters returns fragment with its routers key set to the JSON document routers (a spoke
+// publishes the list next to the fragment). Whatever does not parse is carried as it is, so that
+// ValidateFragment names it.
+func WithRouters(fragment []byte, routers string) []byte {
+	m, err := parse(fragment)
+	if err != nil {
+		return fragment
+	}
+	var v any = routers
+	_ = json.Unmarshal([]byte(routers), &v)
+	m[routersKey] = v
+	out, err := json.Marshal(m)
+	if err != nil {
+		return fragment
+	}
+	return out
 }
 
 // Approvers returns autoApprovers.routes of a policy document: prefix → aliases allowed to

@@ -44,6 +44,7 @@ const (
 type spokeAPI struct {
 	srv      *httptest.Server
 	body     atomic.Pointer[string]
+	routers  atomic.Pointer[string] // data key routers; absent while nil
 	code     atomic.Int32
 	sawToken atomic.Bool
 }
@@ -69,9 +70,13 @@ func newSpokeAPI(t *testing.T, body string) *spokeAPI {
 			_, _ = fmt.Fprintf(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","message":"server body with %s","code":%d}`, spokeToken, c)
 			return
 		}
+		data := map[string]string{policyKey: *s.body.Load()}
+		if r := s.routers.Load(); r != nil {
+			data[routersKey] = *r
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
 			"metadata": map[string]any{"name": "prod-2-policy-fragment", "namespace": "tailnet-system"},
-			"data":     map[string]string{policyKey: *s.body.Load()}})
+			"data":     data})
 	}))
 	t.Cleanup(s.srv.Close)
 	return s
@@ -105,11 +110,15 @@ type spokeHarness struct {
 	r       *TailnetPolicyReconciler
 	written *string
 	events  *record.FakeRecorder
+	// nodes is the control server's node list (JSON); approved collects "<node>=<routes>".
+	nodes    *string
+	approved *[]string
 }
 
 func newSpokeHarness(t *testing.T, api *spokeAPI, approval string, server string) *spokeHarness {
 	t.Helper()
 	var written string
+	nodes, approved := `{"nodes":[]}`, []string{}
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch {
 		case req.URL.Path == "/api/v1/policy" && req.Method == http.MethodGet:
@@ -122,7 +131,14 @@ func newSpokeHarness(t *testing.T, api *spokeAPI, approval string, server string
 			written = body.Policy
 			_, _ = w.Write([]byte(`{}`))
 		case req.URL.Path == "/api/v1/node":
-			_, _ = w.Write([]byte(`{"nodes":[]}`))
+			_, _ = w.Write([]byte(nodes))
+		case strings.HasSuffix(req.URL.Path, "/approve_routes"):
+			var body struct {
+				Routes []string `json:"routes"`
+			}
+			_ = json.NewDecoder(req.Body).Decode(&body)
+			approved = append(approved, strings.Split(req.URL.Path, "/")[4]+"="+strings.Join(body.Routes, ","))
+			_, _ = w.Write([]byte(`{}`))
 		default:
 			http.NotFound(w, req)
 		}
@@ -144,7 +160,7 @@ func newSpokeHarness(t *testing.T, api *spokeAPI, approval string, server string
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(tn).Build()
 	ev := record.NewFakeRecorder(16)
-	return &spokeHarness{t: t, c: c, written: &written, events: ev,
+	return &spokeHarness{t: t, c: c, written: &written, events: ev, nodes: &nodes, approved: &approved,
 		r: &TailnetPolicyReconciler{Client: c, Scheme: s, OperatorNamespace: "operator", Recorder: ev}}
 }
 
@@ -401,6 +417,99 @@ func TestSpokeRemovalAndMissingKubeconfig(t *testing.T) {
 }
 
 // The rule: the structural helpers count and intersect per entry.
+// The rule: with routes bound to nodes, a spoke's router list is part of its fragment. Under
+// approval Manual it waits for the release; after that a named router gets its routes — unless it
+// carries a tag outside the spoke's patterns. The policy carries no autoApprovers of the spoke,
+// and a router the spoke drops loses the binding at once.
+func TestSpokeRoutersNodeBinding(t *testing.T) {
+	api := newSpokeAPI(t, prod2V1)
+	routers := `["10","11"]`
+	api.routers.Store(&routers)
+	h := newSpokeHarness(t, api, "Manual", "")
+	var hub tnv1.Tailnet
+	if err := h.c.Get(context.Background(), types.NamespacedName{Name: "corp"}, &hub); err != nil {
+		t.Fatal(err)
+	}
+	hub.Spec.Policy.RouteBinding = "Node"
+	if err := h.c.Update(context.Background(), &hub); err != nil {
+		t.Fatal(err)
+	}
+	// 10: the spoke's router. 11: named by the spoke, but it carries the hub's tag as well.
+	// 12: the same tag as 10, named by nobody.
+	*h.nodes = `{"nodes":[
+		{"id":"10","givenName":"gw-prod-2","tags":["tag:egress-prod-2-db"],"availableRoutes":["10.9.0.5/32"]},
+		{"id":"11","givenName":"mixed","tags":["tag:egress-prod-2-db","tag:fabric"],"availableRoutes":["10.9.0.6/32"]},
+		{"id":"12","givenName":"copycat","tags":["tag:fabric"],"availableRoutes":["10.9.0.5/32"]}]}`
+
+	tn := h.reconcile()
+	st := h.spoke(tn)
+	withRouters := hashOf(t, string(policy.WithRouters([]byte(prod2V1), routers)))
+	if st.PendingHash != withRouters || st.PendingDelta == nil || st.PendingDelta.RoutersAdded != 2 {
+		t.Fatalf("routers must be part of the pending fragment: %+v", st)
+	}
+	if len(*h.approved) != 0 {
+		t.Fatalf("approved before the release: %v", *h.approved)
+	}
+
+	h.annotate("prod-2", withRouters)
+	tn = h.reconcile()
+	if st = h.spoke(tn); st.ApprovedHash != withRouters {
+		t.Fatalf("not adopted: %+v", st)
+	}
+	if strings.Contains(*h.written, "autoApprovers") || strings.Contains(*h.written, "routers") || !strings.Contains(*h.written, "tag:egress-prod-2-db") {
+		t.Fatalf("policy written = %s", *h.written)
+	}
+	// The fragment's approvers name tag:fabric only; make the spoke's own tag an approver.
+	if len(*h.approved) != 0 {
+		t.Fatalf("node 10 has no approver tag yet, node 11 and 12 are not bound: %v", *h.approved)
+	}
+	c := meta.FindStatusCondition(tn.Status.Conditions, "UnexpectedAdvertiser")
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "Unbound" || !strings.Contains(c.Message, "mixed (node 11)") || !strings.Contains(c.Message, "copycat (node 12)") {
+		t.Fatalf("UnexpectedAdvertiser = %+v", c)
+	}
+
+	own := strings.ReplaceAll(prod2V1, `"10.9.0.5/32":["tag:fabric"]`, `"10.9.0.5/32":["tag:egress-prod-2-db"]`)
+	api.body.Store(&own)
+	ownHash := hashOf(t, string(policy.WithRouters([]byte(own), routers)))
+	h.reconcile()
+	h.annotate("prod-2", ownHash)
+	h.reconcile()
+	if len(*h.approved) != 1 || (*h.approved)[0] != "10=10.9.0.5/32" {
+		t.Fatalf("approved = %v, want the route on node 10 only", *h.approved)
+	}
+
+	// The spoke drops its router: the removal holds before any release.
+	*h.approved = nil
+	none := `[]`
+	api.routers.Store(&none)
+	tn = h.reconcile()
+	if st = h.spoke(tn); st.PendingDelta == nil || st.PendingDelta.RoutersRemoved != 2 || len(*h.approved) != 0 {
+		t.Fatalf("dropped routers: %+v approved=%v", st, *h.approved)
+	}
+	if c := meta.FindStatusCondition(tn.Status.Conditions, "UnexpectedAdvertiser"); c == nil || !strings.Contains(c.Message, "gw-prod-2 (node 10)") {
+		t.Fatalf("a dropped router is no known router: %+v", c)
+	}
+}
+
+// The rule: binding by tag ignores the router list — the fragment and its hash stay what they
+// were, so an upgrade makes no Manual spoke pending.
+func TestSpokeRoutersIgnoredByTag(t *testing.T) {
+	api := newSpokeAPI(t, prod2V1)
+	routers := `["10"]`
+	api.routers.Store(&routers)
+	h := newSpokeHarness(t, api, "Auto", "")
+	tn := h.reconcile()
+	if st := h.spoke(tn); st.ApprovedHash != hashOf(t, prod2V1) {
+		t.Fatalf("hash changed by the router list: %+v", st)
+	}
+	if !strings.Contains(*h.written, `"10.9.0.6/32"`) || !strings.Contains(*h.written, "autoApprovers") {
+		t.Fatalf("binding by tag must keep the fragment's autoApprovers: %s", *h.written)
+	}
+	if r := condReasonOf(tn.Status.Conditions, "UnexpectedAdvertiser"); r != "TagBinding" {
+		t.Fatalf("UnexpectedAdvertiser = %s", r)
+	}
+}
+
 func TestSpokeDeltaAndIntersection(t *testing.T) {
 	d := spokeDelta([]byte(prod2V1), []byte(prod2V2))
 	if *d != (tnv1.SpokeDelta{GrantsAdded: 1, RoutesRemoved: 1}) {

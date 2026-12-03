@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
@@ -129,4 +130,74 @@ func TestSiteApprovalReplay(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRouteBindingNode: with policy.routeBinding Node a tag is not enough. Two nodes carry the
+// site's advertiser tag and offer its prefix; only the one the site names by node ID is approved.
+// The policy carries no generated autoApprovers, the Tailnet and the site report the other node,
+// and naming it as well approves it.
+func TestRouteBindingNode(t *testing.T) {
+	ctx := testContext(t)
+	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	const site = "192.0.2.0/24"
+	const base = `{"tagOwners":{"tag:fabric":[],"tag:route-fixture":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.7:443"]}]}`
+	if err := hs.client().SetPolicy(ctx, base); err != nil {
+		t.Fatal(err)
+	}
+	hs.cli(t, ctx, "users", "create", "fixture", "--output", "json")
+	router := hs.registerRouteNode(t, ctx, "router", "tag:route-fixture")
+	copycat := hs.registerRouteNode(t, ctx, "copycat", "tag:route-fixture")
+	hs.seedAdvertisedRoutes(t, ctx, map[string][]string{router: {site}, copycat: {site}})
+
+	name := createTailnet(t, ctx, hs)
+	enablePolicy(t, ctx, name, base, "DryRun") // nothing is approved before the binding is set
+	updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) {
+		tn.Spec.Policy.Mode, tn.Spec.Policy.RouteBinding = "Apply", "Node"
+	})
+	waitApplied(t, ctx, name, "192.0.2.7:443", hs)
+
+	s := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: name + "-branch"}}
+	s.Spec.TailnetRef.Name = name
+	s.Spec.Owner = "e2e"
+	s.Spec.AdvertisedBy.Tags = []string{"tag:route-fixture"}
+	s.Spec.AdvertisedBy.Nodes = []string{router}
+	s.Spec.Prefixes = []tnv1.GatewayPrefix{site}
+	if err := kube.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := client.IgnoreNotFound(kube.Delete(cleanup, s)); err != nil {
+			t.Errorf("delete TailnetSite fixture: %v", err)
+		}
+	})
+
+	eventually(t, ctx, "the named router approved and the other node reported", func() bool {
+		c := meta.FindStatusCondition(getTailnet(t, ctx, name).Status.Conditions, "UnexpectedAdvertiser")
+		got := getSite(t, ctx, s.Name)
+		return sameRoutes(routeNode(t, ctx, hs, router).ApprovedRoutes, site) &&
+			c != nil && c.Status == metav1.ConditionTrue && c.Reason == "Unbound" && strings.Contains(c.Message, "copycat (node "+copycat+")") &&
+			siteCond(got, "UnexpectedAdvertiser", metav1.ConditionTrue, "Unbound") && siteCond(got, "Ready", metav1.ConditionTrue, "Ready")
+	})
+	if got := routeNode(t, ctx, hs, copycat).ApprovedRoutes; len(got) != 0 {
+		t.Fatalf("a node with the tag but without the binding was approved: %v", got)
+	}
+	if live := livePolicy(t, ctx, hs); strings.Contains(live, "autoApprovers") {
+		t.Fatalf("bound to nodes, the policy must carry no generated autoApprovers: %s", live)
+	}
+
+	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		got := getSite(t, ctx, s.Name)
+		got.Spec.AdvertisedBy.Nodes = []string{router, copycat}
+		return kube.Update(ctx, got)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, ctx, "the second named router approved", func() bool {
+		c := meta.FindStatusCondition(getTailnet(t, ctx, name).Status.Conditions, "UnexpectedAdvertiser")
+		return sameRoutes(routeNode(t, ctx, hs, copycat).ApprovedRoutes, site) &&
+			c != nil && c.Status == metav1.ConditionFalse && c.Reason == "None" &&
+			siteCond(getSite(t, ctx, s.Name), "UnexpectedAdvertiser", metav1.ConditionFalse, "None")
+	})
 }

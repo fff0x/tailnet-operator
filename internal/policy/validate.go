@@ -60,9 +60,21 @@ func ValidateFragment(frag []byte, r FragmentRules) error {
 	}
 	for _, k := range sortedKeys(m) {
 		switch k {
-		case "tagOwners", "autoApprovers", "grants":
+		case "tagOwners", "autoApprovers", "grants", routersKey:
 		default:
 			return fmt.Errorf("%w: unexpected key %q", ErrFragment, k)
+		}
+	}
+	if v, ok := m[routersKey]; ok {
+		list, ok := v.([]any)
+		if !ok || len(list) > MaxRouters {
+			return fmt.Errorf("%w: routers must be a list of at most %d node IDs", ErrFragment, MaxRouters)
+		}
+		for _, id := range list {
+			s, _ := id.(string)
+			if s == "" || len(s) > 20 || strings.Trim(s, "0123456789") != "" {
+				return fmt.Errorf("%w: routers entry %v is not a node ID (digits only)", ErrFragment, id)
+			}
 		}
 	}
 

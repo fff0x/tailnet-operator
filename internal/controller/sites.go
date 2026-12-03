@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -58,7 +59,9 @@ func registryNodes(nodes []headscale.Node) []routes.Node {
 // control server was not queried in this reconcile (DryRun without a key, API failure): the
 // observation conditions become Unknown instead of flipping to False. Failures are logged;
 // site status is observational and must never fail the policy reconcile.
-func (r *TailnetPolicyReconciler) siteStatus(ctx context.Context, tn *tnv1.Tailnet, sites []tnv1.TailnetSite, nodes []headscale.Node) {
+// stray lists the nodes the route binding kept from approval; a site reports those whose routes
+// overlap its prefixes.
+func (r *TailnetPolicyReconciler) siteStatus(ctx context.Context, tn *tnv1.Tailnet, sites []tnv1.TailnetSite, nodes []headscale.Node, stray []advertiser) {
 	if len(sites) == 0 {
 		return
 	}
@@ -71,12 +74,31 @@ func (r *TailnetPolicyReconciler) siteStatus(ctx context.Context, tn *tnv1.Tailn
 	for i := range sites {
 		s := &sites[i]
 		st := res.States[s.Name]
+		status, reason, msg := advertiserVerdict(tn.Spec.Policy.NodeBinding(), nodes != nil, overlapping(stray, s.Spec.Prefixes))
 		if err := r.writeSiteStatus(ctx, s.Name, func(t *tnv1.TailnetSite) {
 			applySiteState(t, st, nodes != nil)
+			setCond(&t.Status.Conditions, t.Generation, "UnexpectedAdvertiser", status, reason, msg)
 		}); err != nil {
 			log.FromContext(ctx).Error(err, "site status not written", "site", s.Name)
 		}
 	}
+}
+
+// overlapping returns the advertisers with a route that overlaps one of prefixes.
+func overlapping(stray []advertiser, prefixes []tnv1.GatewayPrefix) []advertiser {
+	var out []advertiser
+	for _, a := range stray {
+		if slices.ContainsFunc(a.Routes, func(route string) bool {
+			rp, err := netip.ParsePrefix(route)
+			return err == nil && slices.ContainsFunc(prefixes, func(p tnv1.GatewayPrefix) bool {
+				sp, err := netip.ParsePrefix(string(p))
+				return err == nil && sp.Overlaps(rp)
+			})
+		}) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // applySiteState maps a registry verdict onto the site's status and conditions.

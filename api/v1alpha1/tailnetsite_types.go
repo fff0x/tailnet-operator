@@ -6,6 +6,15 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 // Headscale node with one of these tags — an operator-managed TailnetGateway as well as any
 // tagged router in another cluster. Empty → Tailnet.spec.policy.routeApprovers.
 type SiteAdvertiser struct {
+	// Headscale node IDs of routers the operator does not manage. They matter only where the
+	// Tailnet sets policy.routeBinding: Node: a node listed here counts as a known router of the
+	// whole Tailnet; which prefixes it gets is still decided by its tags.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=20
+	// +kubebuilder:validation:items:Pattern=`^[0-9]+$`
+	// +listType=set
+	Nodes []string `json:"nodes,omitempty"`
 	// +optional
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=63
@@ -48,7 +57,7 @@ type TailnetSiteStatus struct {
 	// Prefixes of this site approved on some advertiser node.
 	// +optional
 	RoutesApproved []string `json:"routesApproved,omitempty"`
-	// Conditions: RouteConflict, UnmanagedOverlap, Advertised, Approved, Ready.
+	// Conditions: RouteConflict, UnmanagedOverlap, UnexpectedAdvertiser, Advertised, Approved, Ready.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

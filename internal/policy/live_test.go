@@ -31,16 +31,16 @@ func TestMissingFromLive(t *testing.T) {
 		},
 		"nothing merged": {
 			live: []byte(`{"tagOwners": {"tag:operator": ["group:ops"]}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`),
-			want: []string{"tag:egress-db", "tag:ingress-web", "route 10.0.0.0/8 → tag:gateway", "route 10.0.0.0/8 → tag:edge",
+			want: []string{"tag:egress-db", "tag:ingress-web",
 				"grant group:dev → tag:ingress-web", "grant tag:egress-db → 10.0.0.5/32"},
 		},
-		"one approver and one grant missing": {
+		// autoApprovers do not count: a hub that binds route approval to nodes never renders them.
+		"approvers missing, one grant missing": {
 			live: []byte(`{
 				"tagOwners": {"tag:ingress-web": ["tag:operator"], "tag:egress-db": ["tag:operator"]},
-				"autoApprovers": {"routes": {"10.0.0.0/8": ["tag:gateway"]}},
 				"grants": [{"src": ["group:dev"], "dst": ["tag:ingress-web"], "ip": ["tcp:443"]}]
 			}`),
-			want: []string{"route 10.0.0.0/8 → tag:edge", "grant tag:egress-db → 10.0.0.5/32"},
+			want: []string{"grant tag:egress-db → 10.0.0.5/32"},
 		},
 		"grant differs only in ports": {
 			live: []byte(`{

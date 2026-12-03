@@ -66,6 +66,18 @@ spec:
                   Headscale node with one of these tags — an operator-managed TailnetGateway as well as any
                   tagged router in another cluster. Empty → Tailnet.spec.policy.routeApprovers.
                 properties:
+                  nodes:
+                    description: |-
+                      Headscale node IDs of routers the operator does not manage. They matter only where the
+                      Tailnet sets policy.routeBinding: Node: a node listed here counts as a known router of the
+                      whole Tailnet; which prefixes it gets is still decided by its tags.
+                    items:
+                      maxLength: 20
+                      pattern: ^[0-9]+$
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
                   tags:
                     items:
                       maxLength: 63
@@ -125,8 +137,8 @@ spec:
               for the site's prefixes.
             properties:
               conditions:
-                description: 'Conditions: RouteConflict, UnmanagedOverlap, Advertised,
-                  Approved, Ready.'
+                description: 'Conditions: RouteConflict, UnmanagedOverlap, UnexpectedAdvertiser,
+                  Advertised, Approved, Ready.'
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

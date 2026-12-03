@@ -32,6 +32,14 @@ gateway. Apply the CRDs before you use one of the fields.
   against `ingressSourceAllowlist`: after a rollback, an L4 ingress that the L4 list refused gets
   its grant again. Narrow `ingressSourceAllowlist` or change `allowFrom` before a rollback.
 - `policy.driftCheckInterval` is new. An older operator ignores it and compares every 5 minutes.
+- `policy.routeBinding` and `advertisedBy.nodes` are new; the default `Tag` is the behaviour of
+  v0.29.x. A spoke now writes the key `routers` into its fragment ConfigMap; an older hub ignores
+  the key. A spoke reports `HubMerged` from tags and grants alone. **Before a rollback of a hub
+  that ran with `Node`, set `policy.routeBinding: Tag`, wait for `PolicyApplied=True` and release
+  each spoke with `approval: Manual` that became pending.** The stored copy of a spoke fragment
+  carries the router list while the binding is `Node`; an older hub refuses such a copy
+  (`FragmentInvalid`) whenever it cannot fetch a fresh one. An older operator renders the generated
+  `autoApprovers` again and approves by tag.
 
 ## Grants for everyone (v0.30.0)
 

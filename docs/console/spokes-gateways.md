@@ -74,7 +74,8 @@ fetch as pending ([Second cluster](../how-to/second-cluster.md)). The spoke's pa
 reached from the **Spokes** table or from the attention block, shows:
 
 - the fetched, approved and waiting hash,
-- what the waiting fragment adds and removes, per kind: tags, routes and grants,
+- what the waiting fragment adds and removes, per kind: tags, routes, router nodes (only where the
+  hub sets `policy.routeBinding: Node`) and grants,
 - the history of this spoke from the audit log.
 
 **Removals are already in effect.** The hub merges only what the spoke still exports, so a rule the

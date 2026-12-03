@@ -46,19 +46,23 @@ type ConsoleGateway struct {
 }
 
 // ConsoleFragmentDiff lists the entries a pending spoke fragment adds to and removes from the
-// approved one: the canonical JSON of each tagOwners pair, autoApprovers.routes pair and grant.
+// approved one: the canonical JSON of each tagOwners pair, autoApprovers.routes pair and grant,
+// and the node ID of each router.
 type ConsoleFragmentDiff struct {
 	TagsAdded     []string `json:"tagsAdded,omitempty"`
 	TagsRemoved   []string `json:"tagsRemoved,omitempty"`
 	RoutesAdded   []string `json:"routesAdded,omitempty"`
 	RoutesRemoved []string `json:"routesRemoved,omitempty"`
-	GrantsAdded   []string `json:"grantsAdded,omitempty"`
-	GrantsRemoved []string `json:"grantsRemoved,omitempty"`
+	// Router node IDs; set only where the hub binds route approval to nodes.
+	RoutersAdded   []string `json:"routersAdded,omitempty"`
+	RoutersRemoved []string `json:"routersRemoved,omitempty"`
+	GrantsAdded    []string `json:"grantsAdded,omitempty"`
+	GrantsRemoved  []string `json:"grantsRemoved,omitempty"`
 }
 
 func (d ConsoleFragmentDiff) empty() bool {
 	return len(d.TagsAdded)+len(d.TagsRemoved)+len(d.RoutesAdded)+len(d.RoutesRemoved)+
-		len(d.GrantsAdded)+len(d.GrantsRemoved) == 0
+		len(d.RoutersAdded)+len(d.RoutersRemoved)+len(d.GrantsAdded)+len(d.GrantsRemoved) == 0
 }
 
 // ConsoleFragment is one spoke's fragment state and what its pending fragment would change.

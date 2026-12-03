@@ -233,6 +233,39 @@ let the spoke export them and merge the fragment, below.
 
 Full procedures in [Rollback](upgrade-rollback.md#rollback).
 
+## Bind route approval to nodes
+
+`policy.routeBinding` says which nodes the operator approves routes on. It takes effect only in
+mode `Apply`.
+
+| Value | The operator approves an advertised route on |
+| --- | --- |
+| `Tag` (default) | every node that carries an approver tag of the route. The rendered policy carries the generated `autoApprovers`, so Headscale approves by itself as well. |
+| `Node` | such a node only when it is also a known router: the node of a `TailnetGateway` of this Tailnet in this cluster, a router that an adopted spoke fragment names, or a node in `advertisedBy.nodes` of a `TailnetSite`. The rendered policy carries no generated `autoApprovers` and none of a fragment. |
+
+`autoApprovers` in the base stay as you wrote them, in both modes; Headscale applies them without
+the operator. Remove a base entry if the binding must hold for its prefix.
+
+Change to `Node` in this order:
+
+1. List every router that the operator does not manage in `advertisedBy.nodes` of a `TailnetSite`
+   ([Declare a site network](site-network.md#bind-the-approval-to-known-routers)).
+2. For each spoke, check that its gateways carry only tags that match the spoke's `tagPatterns`
+   ([Connect a second cluster](second-cluster.md#routers-of-a-spoke)).
+3. Set `policy.routeBinding: Node`. A spoke with `approval: Manual` becomes pending once, because
+   its router list is now part of its fragment. Release it. `status.policy.generated.routes`
+   falls to 0, so the alert `TailnetPolicyGeneratedDrop` can fire once for the kind `routes`.
+4. Read the condition: `kubectl get tailnet corp -o jsonpath='{.status.conditions[?(@.type=="UnexpectedAdvertiser")].message}'`.
+   It names each node that offers an approvable route but is no known router.
+
+The change removes nothing. A route that is approved stays approved on its node, also on a node
+that is no known router; the condition message says when such a node holds routes. Revoke them
+with `headscale nodes approve-routes -i <id> -r ""`. After the change the operator approves new
+routes only on known routers. The operator approves when a gateway's node or routes change and at
+each comparison of the policy (`policy.driftCheckInterval`).
+
+To go back, set `Tag`. The generated `autoApprovers` return with the next render.
+
 ## Second cluster: export on the spoke, merge on the hub
 
 Only one operator per Headscale writes the policy (the *hub*, `mode: Apply`). A second cluster (a

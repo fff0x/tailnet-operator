@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
 // spokeCluster fakes a spoke's API server for the gateway paths: discovery, the gateway list and
@@ -255,8 +256,16 @@ func TestConsoleAPIFragmentDiff(t *testing.T) {
 	if len(frag.Diff.RoutesRemoved) != 1 || !strings.Contains(frag.Diff.RoutesRemoved[0], "10.9.0.6/32") {
 		t.Errorf("routes removed %v", frag.Diff.RoutesRemoved)
 	}
-	if !(ConsoleFragmentDiff{}).empty() || frag.Diff.empty() {
+	if !(ConsoleFragmentDiff{}).empty() || frag.Diff.empty() || (ConsoleFragmentDiff{RoutersRemoved: []string{"7"}}).empty() {
 		t.Error("empty() is wrong")
+	}
+	// A router is an entry of the fragment like a tag or a grant.
+	d := spokeDiff(policy.WithRouters([]byte(prod2V1), `["7","8"]`), policy.WithRouters([]byte(prod2V1), `["8","9"]`))
+	if len(d.RoutersAdded) != 1 || d.RoutersAdded[0] != "9" || len(d.RoutersRemoved) != 1 || d.RoutersRemoved[0] != "7" || len(d.GrantsAdded) != 0 {
+		t.Errorf("router diff = %+v", d)
+	}
+	if got := policy.Routers(intersectFragment(policy.WithRouters([]byte(prod2V1), `["7","8"]`), policy.WithRouters([]byte(prod2V1), `["8","9"]`))); len(got) != 1 || got[0] != "8" {
+		t.Errorf("intersection keeps the routers both name, got %v", got)
 	}
 	if code := consoleJSON(t, h, http.MethodGet, "/v1/tailnets/corp/spokes/nobody/fragment", "", nil); code != http.StatusNotFound {
 		t.Errorf("unknown spoke: %d", code)

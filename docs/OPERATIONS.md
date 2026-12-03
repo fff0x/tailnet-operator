@@ -131,6 +131,22 @@ advertiser tags has advertised a route overlapping the site (e.g. a laptop runni
 prefix. Find the node in the `UnmanagedOverlap` message and withdraw its route, or add the tag if it
 is a legitimate second router.
 
+## Monitoring: unexpected advertiser
+
+`TailnetUnexpectedAdvertiser`: for 5 min a node has offered routes that its tags allow, but it is
+no known router of the `Tailnet` (`policy.routeBinding: Node`). The operator approves nothing on
+that node. It also removes nothing: the `UnexpectedAdvertiser` message says whether the node holds
+routes from before the binding. Find the node by the name and ID in the message.
+
+- A router of yours that the operator does not manage: add its node ID to `advertisedBy.nodes` of
+  the `TailnetSite` it serves.
+- The gateway of a spoke: check that the spoke's fragment lists it (`routers` in the fragment
+  ConfigMap), that the fragment is approved, and that every tag of the node matches the spoke's
+  `tagPatterns`.
+- Anything else carries a router tag it should not have. Remove the node or its tag in Headscale
+  and revoke its approved routes (`headscale nodes approve-routes -i <id> -r ""`), then find out
+  where its pre-auth key came from.
+
 ## Monitoring: gateway fresh blocked
 
 `TailnetGatewayFreshBlocked`: a `TailnetGateway` has reported `Ready=False/FreshBlocked` for 5 min.

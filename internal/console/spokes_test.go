@@ -38,7 +38,7 @@ func newSpokeOperator(t *testing.T) *spokeOperator {
 	o := &spokeOperator{
 		frag: fragmentState{Spoke: "alpha", Approval: "Manual", FetchedHash: "sha256:1", ApprovedHash: "sha256:0", PendingHash: "sha256:1",
 			Diff: fragmentDiff{TagsAdded: []string{`"tag:egress-alpha-db"`}, RoutesAdded: []string{`"10.9.0.5/32"`},
-				GrantsRemoved: []string{`{"dst":["10.9.0.6/32"]}`}}},
+				RoutersAdded: []string{"4711"}, GrantsRemoved: []string{`{"dst":["10.9.0.6/32"]}`}}},
 		gws: []gatewayRow{
 			{Name: "hub-gw", Hostname: "gw-hub", Ready: apiCondition{Status: "True", Reason: "FreshRuntimeReady"},
 				Workload: apiCondition{Status: "False", Reason: "PodTemplateStale", Message: "Routes not yet advertised: 10.9.0.0/24."},
@@ -165,7 +165,7 @@ func TestSpokeApprove(t *testing.T) {
 	admin := c.admin(t)
 	html := c.page(t, "/spokes/lab/alpha", admin)
 	for _, want := range []string{"tag:egress-alpha-db", "10.9.0.5/32", "10.9.0.6/32", "Removals are already in effect",
-		"adds 2 and removes 1", "sha256:1"} {
+		"adds 3 and removes 1", "Router nodes", "4711", "sha256:1"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("spoke page lacks %q", want)
 		}
@@ -185,10 +185,10 @@ func TestSpokeApprove(t *testing.T) {
 	}
 	e := c.lastEntry(t, "spoke.approve")
 	if e.Tailnet != "lab" || e.Details["spoke"] != "alpha" || e.Details["hash"] != "sha256:1" || e.Details["from"] != "sha256:0" ||
-		e.Details["added"] != float64(2) || e.Details["removed"] != float64(1) || e.Actor == nil {
+		e.Details["added"] != float64(3) || e.Details["removed"] != float64(1) || e.Actor == nil {
 		t.Fatalf("audit entry %+v", e)
 	}
-	if diff, _ := json.Marshal(e.Details["diff"]); !strings.Contains(string(diff), "tag:egress-alpha-db") {
+	if diff, _ := json.Marshal(e.Details["diff"]); !strings.Contains(string(diff), "tag:egress-alpha-db") || !strings.Contains(string(diff), `"routersAdded":["4711"]`) {
 		t.Errorf("audit entry keeps no diff: %s", diff)
 	}
 	// The operator refusing the release is a conflict, and the attempt stays in the log.

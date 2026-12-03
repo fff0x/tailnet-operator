@@ -171,7 +171,8 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	// Site status is written on every exit below from the freshest node list this reconcile
 	// obtained (nil when the control server was not queried).
 	var nodes []headscale.Node
-	defer func() { r.siteStatus(ctx, &tn, sites, nodes) }()
+	var stray []advertiser // nodes the route binding kept from approval; nil without the binding
+	defer func() { r.siteStatus(ctx, &tn, sites, nodes, stray) }()
 	// Spoke fragments committed here after review; a missing one fails closed rather than dropping
 	// the spoke's grants from a live policy.
 	frags, missing, err := r.readFragments(ctx, spec.FragmentConfigMaps)
@@ -253,7 +254,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 
 	// Publish for review (owner guard as for the hosts ConfigMap).
 	outName := renderedConfigMap(&tn)
-	if conflict, err := r.publishRender(ctx, &tn, outName, string(rendered), origins); err != nil {
+	if conflict, err := r.publishRender(ctx, &tn, outName, string(rendered), origins, nil); err != nil {
 		return ctrl.Result{}, err
 	} else if conflict {
 		l.Error(nil, "rendered ConfigMap exists and is not owned by this Tailnet; refusing to overwrite", "configmap", outName)
@@ -279,6 +280,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	}
 	renderedCond := func(t *tnv1.Tailnet) {
 		spokesCond(t)
+		advertiserCond(t, nodes, stray)
 		if t.Status.Policy == nil {
 			t.Status.Policy = &tnv1.PolicyStatus{}
 		}
@@ -328,6 +330,36 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 		})
 	}
 	hs := headscale.New(apiURL, apiKey, r.Metrics.Headscale(tn.Name))
+	// Route approval works from the approver entries of the policy. With the binding to nodes the
+	// rendered policy carries only the base's, so the generated and fragment entries come from a
+	// render without the binding.
+	// ponytail: a second render in memory, only for its autoApprovers. The upgrade path is a
+	// second return value of the render.
+	approverDoc := rendered
+	var binding *routerBinding
+	if in.NodeBinding {
+		byTag := in
+		byTag.NodeBinding = false
+		if approverDoc, _, _, err = policy.RenderOrigins([]byte(base), byTag, fragments); err != nil {
+			return ctrl.Result{}, err // the same inputs rendered above
+		}
+		ids, err := r.routerIDs(ctx, &tn, sites)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		binding = &routerBinding{nodes: ids}
+		for _, f := range spokeFrags {
+			for i := range spec.Spokes {
+				if spec.Spokes[i].Name == f.Name {
+					binding.spokes = append(binding.spokes, spokeRouters{patterns: spokeTagPatterns(&spec.Spokes[i]), ids: policy.Routers(f.Doc)})
+				}
+			}
+		}
+	}
+	approvers, err := policy.Approvers(approverDoc)
+	if err != nil {
+		return ctrl.Result{}, err // rendered by us; cannot happen
+	}
 	liveHash := ""
 	live, databaseMode, liveErr := hs.GetPolicyWithMode(ctx)
 	// The policy controller can run before preflight on startup. Check the live mode as well,
@@ -349,7 +381,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	if liveHash == hash {
 		run.stage = grantsLive
 		r.clearRetry(tn.Name)
-		nodes = r.approveRoutes(ctx, hs, &tn, rendered)
+		nodes, stray = r.approveRoutes(ctx, hs, &tn, approvers, binding)
 		return ctrl.Result{RequeueAfter: driftInterval(&tn)}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
 			renderedCond(t)
 			if t.Status.Policy.AppliedHash != hash {
@@ -406,7 +438,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	}
 	run.stage = grantsLive
 	r.clearRetry(tn.Name)
-	nodes = r.approveRoutes(ctx, hs, &tn, rendered)
+	nodes, stray = r.approveRoutes(ctx, hs, &tn, approvers, binding)
 	l.Info("policy applied", "tailnet", tn.Name, "hash", hash[:12], "tags", sum.Tags, "grants", sum.Grants, "routes", sum.Routes)
 	return ctrl.Result{RequeueAfter: driftInterval(&tn)}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
 		renderedCond(t)
@@ -431,7 +463,7 @@ func (r *TailnetPolicyReconciler) export(ctx context.Context, tn *tnv1.Tailnet) 
 	if len(sites) > 0 {
 		nodes = r.observeNodes(ctx, tn)
 	}
-	defer r.siteStatus(ctx, tn, sites, nodes)
+	defer r.siteStatus(ctx, tn, sites, nodes, nil)
 	rendered, sum, err := policy.RenderFragment(in)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -445,7 +477,13 @@ func (r *TailnetPolicyReconciler) export(ctx context.Context, tn *tnv1.Tailnet) 
 	if outName == "" {
 		outName = tn.Name + "-policy-fragment"
 	}
-	if conflict, err := r.publishRender(ctx, tn, outName, string(rendered), nil); err != nil {
+	// The hub binds route approval to nodes when its policy.routeBinding says so; it learns this
+	// cluster's routers from the fragment ConfigMap.
+	routers, err := r.routerIDs(ctx, tn, sites)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if conflict, err := r.publishRender(ctx, tn, outName, string(rendered), nil, routers); err != nil {
 		return ctrl.Result{}, err
 	} else if conflict {
 		log.FromContext(ctx).Error(nil, "fragment ConfigMap exists and is not owned by this Tailnet; refusing to overwrite", "configmap", outName)
@@ -476,11 +514,11 @@ func (r *TailnetPolicyReconciler) export(ctx context.Context, tn *tnv1.Tailnet) 
 		appliedMsg += "; " + err.Error()
 	} else if len(missing) > 0 {
 		appliedReason = "HubPending"
-		appliedMsg = fmt.Sprintf("hub policy lacks %d of %d exported entries (%s); fragment ConfigMap %s/%s awaits merge",
-			len(missing), sum.Tags+sum.Grants+sum.Routes, strings.Join(truncateList(missing, 5), ", "), r.OperatorNamespace, outName)
+		appliedMsg = fmt.Sprintf("hub policy lacks %d of %d exported tags and grants (%s); fragment ConfigMap %s/%s awaits merge",
+			len(missing), sum.Tags+sum.Grants, strings.Join(truncateList(missing, 5), ", "), r.OperatorNamespace, outName)
 	} else {
 		applied, appliedReason = metav1.ConditionTrue, "HubMerged"
-		appliedMsg = fmt.Sprintf("hub policy carries all %d exported entries", sum.Tags+sum.Grants+sum.Routes)
+		appliedMsg = fmt.Sprintf("hub policy carries all %d exported tags and grants", sum.Tags+sum.Grants)
 	}
 	now := metav1.Now()
 	return ctrl.Result{RequeueAfter: policyRequeue}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
@@ -498,7 +536,62 @@ func (r *TailnetPolicyReconciler) export(ctx context.Context, tn *tnv1.Tailnet) 
 		}
 		setCond(&t.Status.Conditions, t.Generation, "PolicyRendered", metav1.ConditionTrue, "Rendered", msg)
 		setCond(&t.Status.Conditions, t.Generation, "PolicyApplied", applied, appliedReason, appliedMsg)
+		meta.RemoveStatusCondition(&t.Status.Conditions, "UnexpectedAdvertiser") // a spoke approves nothing
 	})
+}
+
+// routerIDs returns the Headscale node IDs of this cluster's routers for tn, sorted: the node of
+// every TailnetGateway bound to tn and the advertisedBy.nodes of its sites.
+func (r *TailnetPolicyReconciler) routerIDs(ctx context.Context, tn *tnv1.Tailnet, sites []tnv1.TailnetSite) ([]string, error) {
+	var gws tnv1.TailnetGatewayList
+	if err := r.List(ctx, &gws); err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for _, g := range gws.Items {
+		if string(g.Spec.TailnetRef.Name) == tn.Name && g.DeletionTimestamp.IsZero() && g.Status.NodeID != "" {
+			ids = append(ids, g.Status.NodeID)
+		}
+	}
+	for _, s := range sites {
+		ids = append(ids, s.Spec.AdvertisedBy.Nodes...)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
+}
+
+// advertiserCond reports on the Tailnet whether a node that is no known router advertises routes
+// its tags would get approved. nodes == nil means the control server was not queried.
+func advertiserCond(t *tnv1.Tailnet, nodes []headscale.Node, stray []advertiser) {
+	status, reason, msg := advertiserVerdict(t.Spec.Policy.NodeBinding(), nodes != nil, stray)
+	setCond(&t.Status.Conditions, t.Generation, "UnexpectedAdvertiser", status, reason, msg)
+}
+
+// advertiserVerdict is the UnexpectedAdvertiser condition of a Tailnet and of a site, for the
+// advertisers that concern it.
+func advertiserVerdict(nodeBinding, observed bool, stray []advertiser) (metav1.ConditionStatus, string, string) {
+	switch {
+	case !nodeBinding:
+		return metav1.ConditionFalse, "TagBinding", "routes are approved by tag (policy.routeBinding: Tag, or the mode is not Apply)"
+	case !observed:
+		return metav1.ConditionUnknown, "NotObserved", "control server not queried in this reconcile"
+	case len(stray) == 0:
+		return metav1.ConditionFalse, "None", "every node that advertises an approvable route is a known router"
+	}
+	names := make([]string, 0, len(stray))
+	approved := 0
+	for _, a := range stray {
+		names = append(names, fmt.Sprintf("%s (node %s)", a.Name, a.ID))
+		if a.Approved {
+			approved++
+		}
+	}
+	held := "none of them holds an approved route"
+	if approved > 0 {
+		held = fmt.Sprintf("%d of them hold routes approved earlier, which the operator does not remove", approved)
+	}
+	return metav1.ConditionTrue, "Unbound", fmt.Sprintf("%d node(s) advertise routes their tags allow but are no known router: %s; %s",
+		len(stray), joinMax(names, 5), held)
 }
 
 // driftInterval is how long an Apply-mode Tailnet waits before it compares the live policy with
@@ -555,9 +648,10 @@ func truncateList(ss []string, n int) []string {
 }
 
 // publishRender writes the rendered policy or fragment to outName under the owner guard, with the
-// grant origins of a rendered policy (nil for a fragment) in the same write. It reports
+// grant origins of a rendered policy (nil for a fragment) and the router node IDs of a fragment
+// (nil for a rendered policy) in the same write. It reports
 // conflict=true when another owner holds the ConfigMap (the caller then requeues without writing).
-func (r *TailnetPolicyReconciler) publishRender(ctx context.Context, tn *tnv1.Tailnet, outName, rendered string, origins []policy.GrantOrigin) (conflict bool, err error) {
+func (r *TailnetPolicyReconciler) publishRender(ctx context.Context, tn *tnv1.Tailnet, outName, rendered string, origins []policy.GrantOrigin, routers []string) (conflict bool, err error) {
 	var existing corev1.ConfigMap
 	err = r.Get(ctx, types.NamespacedName{Namespace: r.OperatorNamespace, Name: outName}, &existing)
 	// An ownerRef-less render/fragment ConfigMap of ours (e.g. left over a Tailnet re-create) is
@@ -580,6 +674,13 @@ func (r *TailnetPolicyReconciler) publishRender(ctx context.Context, tn *tnv1.Ta
 			return false, err
 		}
 		cm.Data[originsKey] = string(record)
+	}
+	if routers != nil {
+		list, err := json.Marshal(routers)
+		if err != nil {
+			return false, err
+		}
+		cm.Data[routersKey] = string(list)
 	}
 	if err := controllerutil.SetControllerReference(tn, cm, r.Scheme); err != nil {
 		return false, err
@@ -635,7 +736,7 @@ func (r *TailnetPolicyReconciler) off(ctx context.Context, tn *tnv1.Tailnet) err
 	return r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
 		t.Status.Policy = nil
 		t.Status.Spokes = nil
-		for _, c := range []string{"PolicyRendered", "PolicyApplied", "SpokesReady"} {
+		for _, c := range []string{"PolicyRendered", "PolicyApplied", "SpokesReady", "UnexpectedAdvertiser"} {
 			if i := condIndex(t.Status.Conditions, c); i >= 0 {
 				t.Status.Conditions = append(t.Status.Conditions[:i], t.Status.Conditions[i+1:]...)
 			}
@@ -648,6 +749,7 @@ func (r *TailnetPolicyReconciler) off(ctx context.Context, tn *tnv1.Tailnet) err
 // returned as skipped — the policy cannot express them as a route.
 func (r *TailnetPolicyReconciler) collect(ctx context.Context, tn *tnv1.Tailnet) (policy.Inputs, []string, []tnv1.TailnetSite, error) {
 	in := policy.Inputs{
+		NodeBinding:              tn.Spec.Policy.NodeBinding(),
 		TagOwners:                tn.Spec.Policy.TagOwners,
 		RouteApprovers:           tn.Spec.Policy.RouteApprovers,
 		IngressSourceAllowlist:   tn.Spec.Policy.IngressSourceAllowlist,
@@ -823,6 +925,14 @@ func policyModeChanged(e event.UpdateEvent) bool {
 	return a.Status != b.Status || a.Reason != b.Reason
 }
 
+// gatewayRouterChanged reports a change of a TailnetGateway's node ID or advertised routes.
+func gatewayRouterChanged(e event.UpdateEvent) bool {
+	old, oldOK := e.ObjectOld.(*tnv1.TailnetGateway)
+	current, currentOK := e.ObjectNew.(*tnv1.TailnetGateway)
+	return oldOK && currentOK && (old.Status.NodeID != current.Status.NodeID ||
+		!slices.Equal(old.Status.RoutesAdvertised, current.Status.RoutesAdvertised))
+}
+
 // SetupWithManager: driven by the Tailnet, re-rendered when a bound egress, ingress, gateway, site
 // or grant or the base ConfigMap changes.
 func (r *TailnetPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -864,7 +974,9 @@ func (r *TailnetPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		})).
 		Watches(&tnv1.TailnetEgress{}, handler.EnqueueRequestsFromMapFunc(byRef), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&tnv1.TailnetIngress{}, handler.EnqueueRequestsFromMapFunc(byRef), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Watches(&tnv1.TailnetGateway{}, handler.EnqueueRequestsFromMapFunc(byRef), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		// A gateway's node and routes are status: a new node is a new known router, a new route
+		// wants its approval now rather than at the next periodic run.
+		Watches(&tnv1.TailnetGateway{}, handler.EnqueueRequestsFromMapFunc(byRef), builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.Funcs{UpdateFunc: gatewayRouterChanged}))).
 		// Sites have no reconciler of their own: a deleted site must drop its metrics here.
 		Watches(&tnv1.TailnetSite{}, handler.EnqueueRequestsFromMapFunc(byRef), builder.WithPredicates(predicate.Funcs{
 			UpdateFunc: predicate.GenerationChangedPredicate{}.Update,

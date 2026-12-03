@@ -17,6 +17,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
 )
@@ -52,13 +53,26 @@ func TestPolicyExportSpoke(t *testing.T) {
 	ing := &tnv1.TailnetIngress{ObjectMeta: metav1.ObjectMeta{Name: "spoke-api", Namespace: "apps"},
 		Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "corp"},
 			AllowFrom: []string{"group:ops"}, Exposes: []tnv1.Expose{{Name: "https", Port: 443}}}}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(tn, eg, ing).WithStatusSubresource(tn).Build()
+	// The spoke's routers: its gateway's node and the nodes a site names; a gateway of another
+	// Tailnet and one without a node do not count.
+	gw := func(name, tailnet, node string) *tnv1.TailnetGateway {
+		return &tnv1.TailnetGateway{ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec:   tnv1.TailnetGatewaySpec{TailnetRef: tnv1.GatewayLocalReference{Name: tnv1.GatewayName(tailnet)}},
+			Status: tnv1.TailnetGatewayStatus{NodeID: node}}
+	}
+	site := siteFixture("spoke-lan", "corp", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), nil, "10.20.0.0/16")
+	site.Spec.AdvertisedBy.Nodes = []string{"5", "42"}
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(tn, eg, ing, site, gw("main", "corp", "42"), gw("fresh", "corp", ""), gw("other", "lab", "7")).
+		WithStatusSubresource(tn, site).Build()
 	r := TailnetPolicyReconciler{Client: c, Scheme: s, OperatorNamespace: "operator"}
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "corp"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Get(context.Background(), types.NamespacedName{Name: "corp"}, tn); err != nil {
 		t.Fatal(err)
+	}
+	if meta.FindStatusCondition(tn.Status.Conditions, "UnexpectedAdvertiser") != nil {
+		t.Fatal("a spoke approves no routes and reports no unexpected advertiser")
 	}
 	if condReason(tn.Status.Conditions, "PolicyRendered") != "Rendered" || condReason(tn.Status.Conditions, "PolicyApplied") != "Export" {
 		t.Fatalf("conditions = %+v", tn.Status.Conditions)
@@ -72,6 +86,9 @@ func TestPolicyExportSpoke(t *testing.T) {
 	}
 	if _, ok := cm.Data[originsKey]; ok {
 		t.Fatal("a fragment must not carry grant origins")
+	}
+	if got := cm.Data[routersKey]; got != `["42","5"]` {
+		t.Fatalf("routers = %q, want the sorted node IDs of the gateway and the site", got)
 	}
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(cm.Data[policyKey]), &doc); err != nil {
@@ -361,7 +378,7 @@ func TestPublishRenderAdoption(t *testing.T) {
 				Data: map[string]string{policyKey: "# stale"}}
 			c := fake.NewClientBuilder().WithScheme(s).WithObjects(tn, cm).Build()
 			r := TailnetPolicyReconciler{Client: c, Scheme: s, OperatorNamespace: "operator"}
-			conflict, err := r.publishRender(context.Background(), tn, "headscale-policy-rendered", "# new", nil)
+			conflict, err := r.publishRender(context.Background(), tn, "headscale-policy-rendered", "# new", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -388,5 +405,26 @@ func TestPolicyOwnedExport(t *testing.T) {
 		TagOwners: []string{"group:operator"}, RouteApprovers: []string{"tag:fabric"}}}}
 	if policyOwned(tn) {
 		t.Fatal("an Export spoke is not an Apply writer")
+	}
+}
+
+// The rule: a change of a gateway's node or of its advertised routes runs the policy controller;
+// any other status write does not.
+func TestGatewayRouterChanged(t *testing.T) {
+	gw := func(node string, routes ...string) *tnv1.TailnetGateway {
+		return &tnv1.TailnetGateway{Status: tnv1.TailnetGatewayStatus{NodeID: node, RoutesAdvertised: routes}}
+	}
+	for name, tc := range map[string]struct {
+		old, current *tnv1.TailnetGateway
+		want         bool
+	}{
+		"new node":        {gw(""), gw("7"), true},
+		"node replaced":   {gw("7", "10.0.0.0/24"), gw("8", "10.0.0.0/24"), true},
+		"route added":     {gw("7", "10.0.0.0/24"), gw("7", "10.0.0.0/24", "10.0.1.0/24"), true},
+		"nothing of this": {gw("7", "10.0.0.0/24"), gw("7", "10.0.0.0/24"), false},
+	} {
+		if got := gatewayRouterChanged(event.UpdateEvent{ObjectOld: tc.old, ObjectNew: tc.current}); got != tc.want {
+			t.Errorf("%s: got %v, want %v", name, got, tc.want)
+		}
 	}
 }

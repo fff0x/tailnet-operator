@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -79,11 +80,20 @@ func spokeStatus(tn *tnv1.Tailnet, name string) *tnv1.SpokeStatus {
 
 // A hub pulls a spoke's fragment through a kubeconfig scoped to that one ConfigMap and gates it:
 // Manual holds the first fetch as pending (nothing reaches Headscale), the approve annotation adopts
-// it, the merged policy carries the spoke's grant. When the reader loses its RBAC the spoke turns
-// Forbidden while the approved fragment stays live; the stored token never shows up in status.
+// it, the merged policy carries the spoke's grant. With routes bound to nodes the spoke's router
+// list is part of that fragment: it waits for the same release, and only then the router gets its
+// route. When the reader loses its RBAC the spoke turns Forbidden while the approved fragment
+// stays live; the stored token never shows up in status.
 func TestHubSpokePull(t *testing.T) {
 	ctx := testContext(t)
 	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	// The spoke's router: a node with a tag of the spoke that offers the spoke's host route.
+	if err := hs.client().SetPolicy(ctx, `{"tagOwners":{"tag:egress-prod-2-db":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.1:443"]}]}`); err != nil {
+		t.Fatal(err)
+	}
+	hs.cli(t, ctx, "users", "create", "fixture", "--output", "json")
+	spokeRouter := hs.registerRouteNode(t, ctx, "prod-2-gw", "tag:egress-prod-2-db")
+	hs.seedAdvertisedRoutes(t, ctx, map[string][]string{spokeRouter: {"198.51.100.5/32"}})
 	name := createTailnet(t, ctx, hs)
 	// The base owns tag:fabric (Headscale validates route approvers against tagOwners) and
 	// defines group:ops, the only tag owner this hub allows (Headscale refuses autogroups there).
@@ -145,6 +155,46 @@ func TestHubSpokePull(t *testing.T) {
 	tn = getTailnet(t, ctx, name)
 	if st = spokeStatus(tn, "prod-2"); st.ApprovedHash != policy.Hash(canonical) || st.PendingHash != "" {
 		t.Fatalf("spoke status after approval = %+v", st)
+	}
+
+	// Bind routes to nodes. The spoke names its router and makes its own tag the approver; both
+	// are one fragment, which waits again. Nothing is approved on the router before the release.
+	if got := routeNode(t, ctx, hs, spokeRouter).ApprovedRoutes; len(got) != 0 {
+		t.Fatalf("router approved by tag although its tag is no approver: %v", got)
+	}
+	bound := strings.Replace(spokeFragmentDoc, `"198.51.100.5/32":["tag:fabric"]`, `"198.51.100.5/32":["tag:egress-prod-2-db"]`, 1)
+	routers := `["` + spokeRouter + `"]`
+	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		var cm corev1.ConfigMap
+		if err := kube.Get(ctx, client.ObjectKeyFromObject(fragment), &cm); err != nil {
+			return err
+		}
+		cm.Data = map[string]string{"policy": bound, "routers": routers}
+		return kube.Update(ctx, &cm)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) { tn.Spec.Policy.RouteBinding = "Node" })
+	boundCanonical, _ := policy.Normalize(policy.WithRouters([]byte(bound), routers))
+	eventually(t, ctx, "fragment with routers pending", func() bool {
+		st := spokeStatus(getTailnet(t, ctx, name), "prod-2")
+		return st != nil && st.PendingHash == policy.Hash(boundCanonical) && st.PendingDelta != nil && st.PendingDelta.RoutersAdded == 1
+	})
+	eventually(t, ctx, "policy without the spoke's autoApprovers", func() bool {
+		c := meta.FindStatusCondition(getTailnet(t, ctx, name).Status.Conditions, "UnexpectedAdvertiser")
+		return c != nil && c.Reason == "None" && !strings.Contains(livePolicy(t, ctx, hs), "autoApprovers")
+	})
+	if got := routeNode(t, ctx, hs, spokeRouter).ApprovedRoutes; len(got) != 0 {
+		t.Fatalf("router approved before the release: %v", got)
+	}
+	updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) {
+		tn.Annotations["tsunaro.io/approve-spoke.prod-2"] = policy.Hash(boundCanonical)
+	})
+	eventually(t, ctx, "released router approved", func() bool {
+		return sameRoutes(routeNode(t, ctx, hs, spokeRouter).ApprovedRoutes, "198.51.100.5/32")
+	})
+	if c := meta.FindStatusCondition(getTailnet(t, ctx, name).Status.Conditions, "UnexpectedAdvertiser"); c == nil || c.Reason != "None" {
+		t.Fatalf("UnexpectedAdvertiser = %+v", c)
 	}
 
 	// Revoke the reader's access: the fragment stays merged, the spoke reports Forbidden.
