@@ -277,8 +277,72 @@ kubectl get tailnetsite prod-1-lan                                              
 | `dns.staticRecords`, `dns.wildcardAddress`, `dns.aliasZones`, the hosts file | re-rendered live into the zone (the extra-zone `hosts` key, the alias-zone blocks of the `Corefile`); no Pod change |
 | `service.poolLabels` | set/removed on the Service in place |
 | `deletionPolicy`, `suspend` | lifecycle only; a suspend/resume cycle keeps the identity |
+| `egress` | the operator writes, changes or deletes its `CiliumEgressGatewayPolicy`; no Pod change ([A dedicated egress address](#a-dedicated-egress-address)) |
 | operator upgrade | existing children (PDB, RBAC, Services) stay as recorded in the receipt; to pick up a changed child template, recreate the gateway with `deletionPolicy: Delete` |
 | `tailnetRef`, `hostname`, `stateSecretRef`, `tags`, `replicas`, `service.loadBalancerIP`, `service.loadBalancerClass`, `dns.zone`, `dns.serviceName`, `dns.serviceClusterIP`, `dns.extraZones` | identity — admission rejects most, the rest report `IdentityChanged`; recreate with `deletionPolicy: Delete` |
+
+## A dedicated egress address
+
+The gateway Pod forwards tailnet traffic into the LAN with its Pod address. The CNI then
+replaces that address with the address of the node the Pod runs on. A firewall in the LAN
+therefore sees the same source address for the gateway and for every other Pod on that node: a
+rule that admits the gateway admits them all.
+
+With Cilium, `spec.egress.cilium` gives the gateway a source address of its own:
+
+```yaml
+apiVersion: tsunaro.io/v1alpha1
+kind: TailnetGateway
+metadata: {name: prod-1-gw}
+spec:
+  # ...
+  egress:
+    cilium:
+      destinationCIDRs: [192.0.2.0/24]        # the networks behind the gateway
+      nodeSelector:
+        matchLabels: {example.com/egress: "true"}
+      egressIP: 192.0.2.40                    # or: interface: eth1
+```
+
+| Requirement | Why | Check |
+| --- | --- | --- |
+| Cilium with `egressGateway.enabled=true`, `bpf.masquerade=true` and `kubeProxyReplacement=true` | Cilium's egress gateway needs all three | `kubectl get crd ciliumegressgatewaypolicies.cilium.io`; `cilium config view \| grep -E 'enable-ipv4-egress-gateway\|enable-bpf-masquerade'` |
+| Chart value `gateway.ciliumEgressPolicy: true` | the right to write the policy kind is cluster-wide and therefore off by default | `kubectl auth can-i create ciliumegressgatewaypolicies --as system:serviceaccount:tailnet-system:tailnet-operator` |
+| A node that carries the label of `nodeSelector` | traffic to `destinationCIDRs` leaves the cluster through that node | `kubectl get nodes -l example.com/egress=true` |
+| `egressIP` is configured on an interface of that node | Cilium uses the address, it does not assign it | `ip addr` on the node |
+
+Set at most one of `egressIP` and `interface`. With `interface`, the first address of that
+interface is the source address. With neither, Cilium takes the address of the interface that
+holds the node's default route: the traffic then leaves through the selected node, but still
+shares its address with the Pods of that node.
+
+The operator derives nothing. List in `destinationCIDRs` the networks that the LAN firewall
+guards, usually the prefixes of `routes.lan`. `excludedCIDRs` names parts of them that keep the
+node address.
+
+The operator writes one cluster-scoped `CiliumEgressGatewayPolicy` named
+`tailnet-gateway-<name>`. It selects the Pod of this gateway and no other Pod
+([Pod labels](../reference/gateway.md#pod-labels)). The field can be set, changed and removed at
+any time; the Pod does not restart. When you remove the field, the operator deletes the policy.
+It deletes the policy with the gateway, too.
+
+```bash
+kubectl get tailnetgateway prod-1-gw -o jsonpath='{range .status.conditions[?(@.type=="EgressPolicy")]}{.status}/{.reason}: {.message}{"\n"}{end}'
+kubectl get ciliumegressgatewaypolicy tailnet-gateway-prod-1-gw -o yaml
+```
+
+| `EgressPolicy` | Meaning | Fix |
+| --- | --- | --- |
+| `True/Applied` | the policy exists and equals the spec | — |
+| `False/CiliumUnavailable` | the cluster does not serve the kind | install Cilium with the egress gateway enabled |
+| `False/Forbidden` | the operator may not read or write the kind | set `gateway.ciliumEgressPolicy: true` |
+| `False/Conflict` | a policy of that name exists and does not belong to this gateway; the operator does not touch it | delete or rename that policy |
+| `False/Rejected` | the API server refused the policy; the message has the reason | correct the field the message names |
+
+The condition does not change `Ready`, and it says that the policy is written, not that
+packets take the path. Prove the path once from the LAN side: open a connection from a tailnet
+peer and read the source address at the target, for example in the log of a web server.
+Then narrow the LAN firewall to that address.
 
 ## Replace a hand-built gateway
 

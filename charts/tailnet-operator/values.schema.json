@@ -52,6 +52,9 @@
         "restartGateways": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-z]([-a-z0-9]*[a-z0-9])?$"}}
       }}
     }},
+    "gateway": {"type": "object", "additionalProperties": false, "required": ["ciliumEgressPolicy"], "properties": {
+      "ciliumEgressPolicy": {"type": "boolean"}
+    }},
     "admissionPolicy": {"type": "object", "additionalProperties": false, "required": ["enabled", "serviceAccounts"], "properties": {
       "enabled": {"type": "boolean"},
       "serviceAccounts": {"type": "array", "maxItems": 32, "items": {"type": "object", "additionalProperties": false, "required": ["namespace", "name"], "properties": {

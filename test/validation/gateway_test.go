@@ -105,6 +105,44 @@ func TestGatewayAdmission(t *testing.T) {
 		unstructured.RemoveNestedField(o.Object, "spec", "authKeySecretRef")
 		check(t, o, true)
 	})
+	t.Run("egress", func(t *testing.T) {
+		cilium := func(extra map[string]any) map[string]any {
+			m := map[string]any{"destinationCIDRs": []any{"192.0.2.0/24"}, "nodeSelector": map[string]any{"matchLabels": map[string]any{"example.com/egress": "true"}}}
+			for k, v := range extra {
+				if v == nil {
+					delete(m, k)
+				} else {
+					m[k] = v
+				}
+			}
+			return map[string]any{"cilium": m}
+		}
+		for name, c := range map[string]struct {
+			extra map[string]any
+			valid bool
+		}{
+			"node-address":        {nil, true},
+			"egress-ip":           {map[string]any{"egressIP": "203.0.113.7"}, true},
+			"interface":           {map[string]any{"interface": "eth1", "excludedCIDRs": []any{"192.0.2.128/25"}}, true},
+			"ip-and-interface":    {map[string]any{"egressIP": "203.0.113.7", "interface": "eth1"}, false},
+			"no-destinations":     {map[string]any{"destinationCIDRs": []any{}}, false},
+			"missing-destination": {map[string]any{"destinationCIDRs": nil}, false},
+			"default-route":       {map[string]any{"destinationCIDRs": []any{"0.0.0.0/0"}}, false},
+			"no-node-selector":    {map[string]any{"nodeSelector": nil}, false},
+			"empty-node-selector": {map[string]any{"nodeSelector": map[string]any{"matchLabels": map[string]any{}}}, false},
+			"egress-ip-prefix":    {map[string]any{"egressIP": "203.0.113.7/32"}, false},
+			"interface-name":      {map[string]any{"interface": "eth1; reboot"}, false},
+		} {
+			t.Run(name, func(t *testing.T) {
+				o := fresh()
+				set(o, "spec.egress", cilium(c.extra))
+				check(t, o, c.valid)
+			})
+		}
+		o := fresh()
+		set(o, "spec.egress", map[string]any{})
+		check(t, o, false)
+	})
 	t.Run("cname-static-records-admitted", func(t *testing.T) {
 		for name, value := range map[string]any{
 			"bare-label-within-zone": []any{map[string]any{"name": "k8s", "target": "ingress.tail.example"}},

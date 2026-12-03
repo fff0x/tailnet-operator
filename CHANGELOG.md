@@ -50,6 +50,15 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   The default `Tag` keeps the behaviour of v0.29.x. A spoke writes its routers into the key
   `routers` of its fragment ConfigMap. The operator approves at once when a gateway's node or
   routes change ([Policy](docs/how-to/policy.md#bind-route-approval-to-nodes)).
+- `TailnetGateway` has the optional field `spec.egress.cilium`. The operator renders a
+  `CiliumEgressGatewayPolicy` from it that selects the Pod of that gateway and no other Pod, so
+  that the gateway's traffic into the networks behind it gets a source address of its own. The
+  field can be set, changed and removed without a Pod restart. The condition `EgressPolicy`
+  reports `Applied`, `CiliumUnavailable`, `Forbidden`, `Conflict` or `Rejected` and does not
+  change `Ready`. The right to write the policy kind needs the new chart value
+  `gateway.ciliumEgressPolicy` (default off). Needs Cilium with the egress gateway enabled; not
+  tested with Cilium's WireGuard encryption or with native routing
+  ([how-to](docs/how-to/gateway.md#a-dedicated-egress-address)).
 
 ### Changed
 

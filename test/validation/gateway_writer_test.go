@@ -416,6 +416,7 @@ func TestGatewayFreshWriter(t *testing.T) {
 	gatewayDNSLiveCases(t, newFixture, admin, ctx)
 	gatewayUpdateCases(t, newFixture, admin, ctx)
 	gatewayMigrationCases(t, newFixture, admin, ctx)
+	gatewayEgressCases(t, newFixture, admin, ctx, cfg, root)
 }
 
 // syntheticRevisionHash picks a Pod-label-safe (<=63 chars) revision token from

@@ -32,6 +32,7 @@ derived from the rendered manifests, not from a cluster.
 - ` + "`tailnet-operator`" + ` (Role, operator namespace): TailnetEgress read/status/finalizers, Services, leader-election Leases, and the same workload verbs for egress children.
 - The ClusterRole/Role split documents which resources each controller touches; it does not narrow effective privilege, because Kubernetes RBAC is additive and cannot restrict ` + "`create`" + ` by ` + "`resourceNames`" + `.
 - No wildcards, no non-resource URLs. Disabling leader election removes the Lease rule.
+- Not in the default: ` + "`gateway.ciliumEgressPolicy: true`" + ` adds ` + "`get`, `create`, `patch`, `delete`" + ` on ` + "`ciliumegressgatewaypolicies`" + ` (` + "`cilium.io`" + `) to ` + "`tailnet-operator-crds`" + `. The kind is cluster-scoped and RBAC cannot limit the rule to the names the operator uses; the operator touches only the policy that a TailnetGateway with ` + "`spec.egress.cilium`" + ` owns.
 
 ## Reproduce
 

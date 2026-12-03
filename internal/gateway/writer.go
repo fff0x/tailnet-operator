@@ -402,7 +402,7 @@ type freshGatewayIdentity struct {
 
 // freshScope is receipt format 3: it pins identity, not generations. Mutable
 // fields (image, dns.image, staticRecords, wildcardAddress, deletionPolicy,
-// suspend, routes.*, service.tailnetLBCIDR, service.poolLabels, Tailnet fields
+// suspend, routes.*, service.tailnetLBCIDR, service.poolLabels, egress, Tailnet fields
 // other than server and hostsConfigMap) are reconciled live or are irrelevant to
 // the retained set. The load-balancer IP and class and the zone fields stay pinned.
 func freshScope(g *tnv1.TailnetGateway, tn *tnv1.Tailnet, ns string) (map[string]string, error) {

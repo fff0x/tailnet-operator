@@ -278,6 +278,103 @@ spec:
                 - message: static record target must differ from its own FQDN
                   rule: '!has(self.staticRecords) || self.staticRecords.all(r, !has(r.target)
                     || r.target != r.name + ''.'' + self.zone)'
+              egress:
+                description: |-
+                  A source address of its own for the gateway Pod. May be set, changed and removed at any
+                  time; the Pod does not restart.
+                properties:
+                  cilium:
+                    description: |-
+                      Render a CiliumEgressGatewayPolicy that selects exactly this gateway's Pod. Needs Cilium
+                      with the egress gateway enabled and the chart value gateway.ciliumEgressPolicy.
+                    properties:
+                      destinationCIDRs:
+                        description: |-
+                          Destinations the policy applies to. Name the networks behind the gateway, not a default
+                          route: the operator derives nothing, so that no pod or service network is caught by accident.
+                        items:
+                          description: |-
+                            GatewayPrefix is a canonical, non-default subnet route. Network ownership and
+                            reachability still require runtime validation against the selected Tailnet.
+                          maxLength: 49
+                          type: string
+                          x-kubernetes-validations:
+                          - message: route must be a canonical masked non-default
+                              CIDR
+                            rule: isCIDR(self) && cidr(self).prefixLength() > 0 &&
+                              string(cidr(self).masked()) == self
+                          - message: route must not overlap unspecified loopback or
+                              multicast ranges or use mapped IPv4
+                            rule: isCIDR(self) && !self.startsWith('::ffff:') && ['0.0.0.0/32',
+                              '127.0.0.0/8', '224.0.0.0/4', '::/128', '::1/128', 'ff00::/8'].all(r,
+                              !cidr(self).containsIP(cidr(r).ip()) && !cidr(r).containsCIDR(cidr(self)))
+                        maxItems: 64
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                      egressIP:
+                        description: Source address of the forwarded traffic. It must
+                          be configured on the selected node.
+                        maxLength: 45
+                        type: string
+                        x-kubernetes-validations:
+                        - message: address must be a canonical unicast IP literal
+                          rule: isIP(self) && ip(self).isGlobalUnicast() && !ip(self).isLinkLocalUnicast()
+                            && string(ip(self)) == self
+                      excludedCIDRs:
+                        description: Destinations inside destinationCIDRs that keep
+                          the node's own address.
+                        items:
+                          description: |-
+                            GatewayPrefix is a canonical, non-default subnet route. Network ownership and
+                            reachability still require runtime validation against the selected Tailnet.
+                          maxLength: 49
+                          type: string
+                          x-kubernetes-validations:
+                          - message: route must be a canonical masked non-default
+                              CIDR
+                            rule: isCIDR(self) && cidr(self).prefixLength() > 0 &&
+                              string(cidr(self).masked()) == self
+                          - message: route must not overlap unspecified loopback or
+                              multicast ranges or use mapped IPv4
+                            rule: isCIDR(self) && !self.startsWith('::ffff:') && ['0.0.0.0/32',
+                              '127.0.0.0/8', '224.0.0.0/4', '::/128', '::1/128', 'ff00::/8'].all(r,
+                              !cidr(self).containsIP(cidr(r).ip()) && !cidr(r).containsCIDR(cidr(self)))
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: set
+                      interface:
+                        description: Interface of the selected node whose first address
+                          becomes the source address.
+                        maxLength: 15
+                        pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$
+                        type: string
+                      nodeSelector:
+                        description: The node or nodes that carry the egress address.
+                        properties:
+                          matchLabels:
+                            additionalProperties:
+                              description: GatewayLabelValue is a Kubernetes label
+                                value.
+                              maxLength: 63
+                              pattern: ^([a-zA-Z0-9]([a-zA-Z0-9_.-]*[a-zA-Z0-9])?)?$
+                              type: string
+                            maxProperties: 16
+                            minProperties: 1
+                            type: object
+                        required:
+                        - matchLabels
+                        type: object
+                    required:
+                    - destinationCIDRs
+                    - nodeSelector
+                    type: object
+                    x-kubernetes-validations:
+                    - message: set at most one of egressIP and interface
+                      rule: '!(has(self.egressIP) && has(self.interface))'
+                required:
+                - cilium
+                type: object
               forwardImage:
                 description: |-
                   GatewayImage requires a version tag or immutable digest; the runtime never
@@ -527,7 +624,8 @@ spec:
               conditions:
                 description: |-
                   Registered, RoutesInSync, DNSReady, StaleNodes, ClusterDNSForward and Ready;
-                  fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady.
+                  fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady,
+                  gateways with spec.egress report EgressPolicy.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

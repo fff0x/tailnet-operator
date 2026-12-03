@@ -10,8 +10,11 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -85,16 +88,104 @@ func (r *TailnetGatewayReconciler) reconcileFresh(ctx context.Context, req ctrl.
 		g.Status.NodeID, g.Status.IPv4 = observation.Binding.NodeID, observation.Binding.IPv4
 		g.Status.RoutesAdvertised, g.Status.RoutesApproved = observation.Routes, observation.Approved
 	}
+	// The egress policy is independent of the Pod and of Ready. A failed call keeps the previous
+	// condition and is returned after the status write, so it never hides the other conditions.
+	egress, egressErr := r.reconcileEgressPolicy(ctx, g)
+	switch {
+	case egressErr != nil:
+	case egress == nil:
+		meta.RemoveStatusCondition(&g.Status.Conditions, "EgressPolicy")
+	default:
+		meta.SetStatusCondition(&g.Status.Conditions, *egress)
+	}
 	if !equality.Semantic.DeepEqual(before.Status, g.Status) {
 		if err := r.RuntimeClient.Status().Patch(ctx, g, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			return ctrl.Result{}, &gatewayAPIError{operation: "fresh status write", cause: err}
 		}
+	}
+	if egressErr != nil {
+		return ctrl.Result{}, egressErr
 	}
 	// Observe every reconcile (not only on a status change): Metrics is a process-local
 	// Prometheus registry, so after an operator restart the gauges stay absent until the next
 	// real status change. Observe is idempotent (see tailnetgateway.go for the reasoning).
 	r.Metrics.Observe(g)
 	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+}
+
+// reconcileEgressPolicy brings the CiliumEgressGatewayPolicy of g in line with spec.egress. It
+// writes the policy when the spec has one and deletes its own when the spec has none. A policy of
+// that name with another owner is never changed or deleted. It returns the EgressPolicy condition,
+// nil without spec.egress. The kind is not watched: this reconcile repeats every few seconds.
+//
+// ponytail: without spec.egress the EgressPolicy condition is the only record that a policy may
+// exist, so a gateway that never reported the condition costs no API call. A policy written just
+// before a crash and never reported stays until the gateway is deleted (owner reference). The
+// upgrade path is a lookup on every reconcile, at the price of a discovery call per gateway.
+func (r *TailnetGatewayReconciler) reconcileEgressPolicy(ctx context.Context, g *tnv1.TailnetGateway) (*metav1.Condition, error) {
+	want := gateway.RenderEgressPolicy(g, r.OperatorNamespace)
+	if want == nil && meta.FindStatusCondition(g.Status.Conditions, "EgressPolicy") == nil {
+		return nil, nil
+	}
+	name := gateway.EgressPolicyName(g.Name)
+	cond := func(status metav1.ConditionStatus, reason, message string) (*metav1.Condition, error) {
+		if want == nil {
+			return nil, nil // nothing wanted and nothing of ours left to remove
+		}
+		return &metav1.Condition{Type: "EgressPolicy", Status: status, Reason: reason, Message: message, ObservedGeneration: g.Generation}, nil
+	}
+	unavailable := func() (*metav1.Condition, error) {
+		return cond(metav1.ConditionFalse, "CiliumUnavailable", "The cluster serves no CiliumEgressGatewayPolicy (cilium.io/v2); spec.egress.cilium needs Cilium with the egress gateway enabled.")
+	}
+	forbidden := func() (*metav1.Condition, error) {
+		return cond(metav1.ConditionFalse, "Forbidden", "The operator may not write CiliumEgressGatewayPolicy objects; set the chart value gateway.ciliumEgressPolicy.")
+	}
+	have := &unstructured.Unstructured{}
+	have.SetGroupVersionKind(gateway.EgressPolicyGVK)
+	switch err := r.RuntimeClient.Get(ctx, client.ObjectKey{Name: name}, have); {
+	case err == nil:
+	case meta.IsNoMatchError(err):
+		return unavailable()
+	case apierrors.IsForbidden(err):
+		return forbidden()
+	case apierrors.IsNotFound(err):
+		have = nil
+	default:
+		return nil, &gatewayAPIError{operation: "egress policy read", cause: err}
+	}
+	if have != nil && !metav1.IsControlledBy(have, g) {
+		return cond(metav1.ConditionFalse, "Conflict", "CiliumEgressGatewayPolicy "+name+" exists and belongs to somebody else; the operator neither changes nor deletes it. Remove or rename that policy.")
+	}
+	if want == nil {
+		if have != nil {
+			if err := r.RuntimeClient.Delete(ctx, have, client.Preconditions{UID: ptr.To(have.GetUID())}); client.IgnoreNotFound(err) != nil {
+				return nil, &gatewayAPIError{operation: "egress policy delete", cause: err}
+			}
+		}
+		return nil, nil
+	}
+	applied := func() (*metav1.Condition, error) {
+		return cond(metav1.ConditionTrue, "Applied", "CiliumEgressGatewayPolicy "+name+" selects the Pod of this gateway.")
+	}
+	if have != nil && equality.Semantic.DeepEqual(have.Object["spec"], want.Object["spec"]) {
+		return applied()
+	}
+	switch err := r.RuntimeClient.Patch(ctx, want, client.Apply, client.FieldOwner(fieldOwner), client.ForceOwnership); {
+	case err == nil:
+		return applied()
+	case meta.IsNoMatchError(err), apierrors.IsNotFound(err):
+		return unavailable()
+	case apierrors.IsForbidden(err):
+		return forbidden()
+	case apierrors.IsInvalid(err):
+		message := err.Error()
+		if len(message) > 512 {
+			message = message[:512] + "…"
+		}
+		return cond(metav1.ConditionFalse, "Rejected", "The API server refused the policy: "+message)
+	default:
+		return nil, &gatewayAPIError{operation: "egress policy write", cause: err}
+	}
 }
 
 // reconcileWorkload brings the Service pool labels and the StatefulSet template (images, routes,

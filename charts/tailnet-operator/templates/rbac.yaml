@@ -37,6 +37,15 @@ rules:
   - apiGroups: ["tsunaro.io"]
     resources: [tailnetgateways/status]
     verbs: [get, update, patch]
+  {{- if .Values.gateway.ciliumEgressPolicy }}
+  # One policy per TailnetGateway with spec.egress.cilium, named "tailnet-gateway-<name>" and
+  # owned by that gateway. The kind is cluster-scoped and the names are not known when the chart
+  # renders, so RBAC cannot narrow the rule; the code never changes or deletes a policy that
+  # another owner holds. No list/watch: the operator reads its own policy by name.
+  - apiGroups: ["cilium.io"]
+    resources: [ciliumegressgatewaypolicies]
+    verbs: [get, create, patch, delete]
+  {{- end }}
   # Sites are read by the policy controller and only their status is written.
   - apiGroups: ["tsunaro.io"]
     resources: [tailnetsites]

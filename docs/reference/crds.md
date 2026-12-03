@@ -266,6 +266,14 @@ TailnetGatewaySpec is an experimental API contract, suspended by default. Explic
 | `dns.staticRecords[].target` | string | no | Target FQDN of a CNAME. Must be equal to dns.zone or end with ".<dns.zone>" and must differ from this record's own FQDN. Never resolved by the operator; CoreDNS answers from the authoritative zone (CNAME + target RRset when known, bare CNAME when the target is not yet in the hosts source). Max length 253. |
 | `dns.wildcardAddress` | string | no | Optional file-zone fallback, never a template plugin that shadows hosts. Max length 45. |
 | `dns.zone` | string | yes | GatewayName is a namespace-local Kubernetes object name. Max length 253. |
+| `egress` | object | no | A source address of its own for the gateway Pod. May be set, changed and removed at any time; the Pod does not restart. |
+| `egress.cilium` | object | yes | Render a CiliumEgressGatewayPolicy that selects exactly this gateway's Pod. Needs Cilium with the egress gateway enabled and the chart value gateway.ciliumEgressPolicy. |
+| `egress.cilium.destinationCIDRs[]` | []string | yes | Destinations the policy applies to. Name the networks behind the gateway, not a default route: the operator derives nothing, so that no pod or service network is caught by accident. Items 1–64. |
+| `egress.cilium.egressIP` | string | no | Source address of the forwarded traffic. It must be configured on the selected node. Max length 45. |
+| `egress.cilium.excludedCIDRs[]` | []string | no | Destinations inside destinationCIDRs that keep the node's own address. Items ≤ 64. |
+| `egress.cilium.interface` | string | no | Interface of the selected node whose first address becomes the source address. Max length 15. |
+| `egress.cilium.nodeSelector` | object | yes | The node or nodes that carry the egress address. |
+| `egress.cilium.nodeSelector.matchLabels` | object | yes |  |
 | `forwardImage` | string | no | GatewayImage requires a version tag or immutable digest; the runtime never rewrites it. Kernel Tailscale, CoreDNS and socat use separate images, not the agent image. Max length 512. |
 | `forwards[]` | []object | no | Items ≤ 16. |
 | `forwards[].name` | string | yes | Max length 50. |
@@ -296,7 +304,7 @@ TailnetGatewayStatus records observations, not desired-state success claims.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `conditions[]` | []object | no | Registered, RoutesInSync, DNSReady, StaleNodes, ClusterDNSForward and Ready; fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady. |
+| `conditions[]` | []object | no | Registered, RoutesInSync, DNSReady, StaleNodes, ClusterDNSForward and Ready; fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady, gateways with spec.egress report EgressPolicy. |
 | `conditions[].lastTransitionTime` | string | yes | lastTransitionTime is the last time the condition transitioned from one status to another. This should be when the underlying condition changed. If that is not known, then using the time when the API field changed is acceptable. Format `date-time`. |
 | `conditions[].message` | string | yes | message is a human readable message indicating details about the transition. This may be an empty string. Max length 32768. |
 | `conditions[].observedGeneration` | integer | no | observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance. Range ≥ 0. Format `int64`. |

@@ -74,6 +74,9 @@ policy:
     configMaps: []
     # -- TailnetGateways of this cluster whose Pod a console admin on the hub may restart, by name (the console shows which routes the Pod does not advertise yet). Adds `get`/`delete` on the Pod `<name>-0` in this namespace to the reader's Role and, because TailnetGateways are cluster-scoped, a ClusterRole with `get`/`list`/`watch` on `tailnetgateways`. Empty: the hub sees no gateway of this cluster. A restart interrupts this cluster's subnet routes and split DNS for a few seconds.
     restartGateways: []
+gateway:
+  # -- Let the operator write `CiliumEgressGatewayPolicy` objects (`cilium.io/v2`, cluster-scoped: `get`, `create`, `patch`, `delete`). Needed for `spec.egress.cilium` of a TailnetGateway; without it such a gateway reports `EgressPolicy=False/Forbidden`. The right covers every policy of that kind in the cluster, because RBAC cannot limit it to the names the operator uses. Needs Cilium with the egress gateway enabled.
+  ciliumEgressPolicy: false
 admissionPolicy:
   # -- Render a ValidatingAdmissionPolicy with its binding (`validationActions: [Deny]`): only the console's ServiceAccount (with `console.enabled`) and the ServiceAccounts in `admissionPolicy.serviceAccounts` may create or update a TailnetGrant and update the status of a TailnetAccessRequest. Everyone else is refused, cluster-admin included. Deleting stays with RBAC. Needs Kubernetes 1.30 or later and at least one writer. To leave the policy in an emergency, delete the binding `<name>-grant-writers`.
   enabled: false

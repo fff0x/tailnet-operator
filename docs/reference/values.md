@@ -41,6 +41,7 @@ Installation and what the site must provide: [Install the operator](../how-to/in
 | console.url | string | `""` | Public https URL of the console, without a path. Register `<url>/auth/callback` as the redirect URI at the identity provider. Required when enabled. |
 | env.extra | list | `[]` | Additional EnvVar entries. POD_NAMESPACE, OPERATOR_IMAGE, AGENT_IMAGE_PULL_SECRETS, AGENT_RESOURCES, SSL_CERT_FILE and SSL_CERT_DIR are reserved. |
 | fullnameOverride | string | `""` | Override the resource name with a letter-first DNS label (at most 53 characters). Install only one operator per cluster. |
+| gateway.ciliumEgressPolicy | bool | `false` | Let the operator write `CiliumEgressGatewayPolicy` objects (`cilium.io/v2`, cluster-scoped: `get`, `create`, `patch`, `delete`). Needed for `spec.egress.cilium` of a TailnetGateway; without it such a gateway reports `EgressPolicy=False/Forbidden`. The right covers every policy of that kind in the cluster, because RBAC cannot limit it to the names the operator uses. Needs Cilium with the egress gateway enabled. |
 | headscale.caConfigMapRef.key | string | `"ca.crt"` | Key of the PEM bundle in that ConfigMap. |
 | headscale.caConfigMapRef.name | string | `""` | ConfigMap in the operator namespace holding a PEM bundle the operator trusts for an https `apiUrl` in addition to the public roots (the issuer CA behind Headscale's own certificate). Empty: public roots only. |
 | image.digest | string | `""` | Optional sha256 digest; takes precedence over the tag. |

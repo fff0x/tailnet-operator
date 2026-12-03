@@ -1,0 +1,23 @@
+# Stand-in for the Cilium CRD in envtest: the name, scope and version of the real kind with an
+# open schema. It shows that the operator writes, changes and removes its policy; it does not
+# show that Cilium accepts the spec.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: ciliumegressgatewaypolicies.cilium.io
+spec:
+  group: cilium.io
+  scope: Cluster
+  names:
+    kind: CiliumEgressGatewayPolicy
+    listKind: CiliumEgressGatewayPolicyList
+    plural: ciliumegressgatewaypolicies
+    singular: ciliumegressgatewaypolicy
+  versions:
+    - name: v2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

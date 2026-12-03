@@ -176,6 +176,48 @@ type GatewayForward struct {
 	TargetPort int32 `json:"targetPort"`
 }
 
+// GatewayEgress gives the gateway Pod a source address of its own for the traffic it forwards
+// into the networks behind it.
+type GatewayEgress struct {
+	// Render a CiliumEgressGatewayPolicy that selects exactly this gateway's Pod. Needs Cilium
+	// with the egress gateway enabled and the chart value gateway.ciliumEgressPolicy.
+	Cilium GatewayCiliumEgress `json:"cilium"`
+}
+
+// GatewayCiliumEgress is the part of a CiliumEgressGatewayPolicy the admin decides: which
+// destinations leave through which node and with which source address.
+// +kubebuilder:validation:XValidation:rule="!(has(self.egressIP) && has(self.interface))",message="set at most one of egressIP and interface"
+type GatewayCiliumEgress struct {
+	// Destinations the policy applies to. Name the networks behind the gateway, not a default
+	// route: the operator derives nothing, so that no pod or service network is caught by accident.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	DestinationCIDRs []GatewayPrefix `json:"destinationCIDRs"`
+	// Destinations inside destinationCIDRs that keep the node's own address.
+	// +optional
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	ExcludedCIDRs []GatewayPrefix `json:"excludedCIDRs,omitempty"`
+	// The node or nodes that carry the egress address.
+	NodeSelector GatewayEgressNodeSelector `json:"nodeSelector"`
+	// Source address of the forwarded traffic. It must be configured on the selected node.
+	// +optional
+	EgressIP GatewayIP `json:"egressIP,omitempty"`
+	// Interface of the selected node whose first address becomes the source address.
+	// +optional
+	// +kubebuilder:validation:MaxLength=15
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`
+	Interface string `json:"interface,omitempty"`
+}
+
+// GatewayEgressNodeSelector selects nodes by label.
+type GatewayEgressNodeSelector struct {
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=16
+	MatchLabels map[string]GatewayLabelValue `json:"matchLabels"`
+}
+
 // Values of TailnetGatewaySpec.DeletionPolicy.
 const (
 	GatewayDeletionPolicyRetain = "Retain"
@@ -237,6 +279,10 @@ type TailnetGatewaySpec struct {
 	// +listType=map
 	// +listMapKey=name
 	Forwards []GatewayForward `json:"forwards,omitempty"`
+	// A source address of its own for the gateway Pod. May be set, changed and removed at any
+	// time; the Pod does not restart.
+	// +optional
+	Egress *GatewayEgress `json:"egress,omitempty"`
 }
 
 // GatewayRouteStatus persists the quiet-period planner without process-local timers.
@@ -270,7 +316,8 @@ type TailnetGatewayStatus struct {
 	// +optional
 	RoutePlan GatewayRouteStatus `json:"routePlan,omitempty"`
 	// Registered, RoutesInSync, DNSReady, StaleNodes, ClusterDNSForward and Ready;
-	// fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady.
+	// fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady,
+	// gateways with spec.egress report EgressPolicy.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

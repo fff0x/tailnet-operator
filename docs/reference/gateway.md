@@ -527,6 +527,7 @@ runtime shape; everything else is either reconciled or irrelevant to the retaine
 | Routes | `routes.lan`, `routes.advertiseEgressTargets`, `service.tailnetLBCIDR`, the targets of the Tailnet's `TailnetEgress` objects | The planned set is written into `TS_ROUTES` of the template; see below. |
 | Pool labels | `service.poolLabels` | Written onto the receipt's LoadBalancer Service (same object); see below. |
 | Consent / lifecycle | `deletionPolicy`, `suspend` | No effect on the receipt. |
+| Egress policy | `egress` | The operator writes, changes or deletes the `CiliumEgressGatewayPolicy` of the gateway. No effect on the receipt or the Pod template ([Pod labels](#pod-labels)). |
 | Other Tailnet fields | everything except `server` and `dns.hostsConfigMap` | No effect on the receipt. |
 
 Receipts written before format 3 (releases up to 0.9.0) report `IdentityChanged`;
@@ -783,6 +784,35 @@ plus, at most, one Pod deletion. The receipt is not touched by any of these.
 What a rollback cannot do: un-approve routes, restore a lost state Secret, or move the node to a
 different identity. Those are new gateways.
 
+## Pod labels
+
+The gateway Pod carries three labels that other objects may select it by. They are a contract:
+a release does not change or remove them.
+
+| Label | Value | Selects |
+| --- | --- | --- |
+| `app.kubernetes.io/name` | `tailnet-gateway` | every gateway Pod |
+| `tsunaro.io/gateway-uid` | UID of the `TailnetGateway` | the Pod of one gateway; a recreated gateway has a new UID |
+| `app.kubernetes.io/managed-by` | `tailnet-operator` | every workload of the operator |
+
+The `CiliumEgressGatewayPolicy` that the operator renders from `spec.egress.cilium` selects the
+Pod by the first two labels and by `io.kubernetes.pod.namespace` with the operator namespace.
+That third label is Cilium's own: a Pod in another namespace that copies the two labels does not
+match. A site-owned policy, for example a network policy for the gateway, can use the same
+selector.
+
+| Field of `spec.egress.cilium` | Field of the policy |
+| --- | --- |
+| `destinationCIDRs` (1 to 64) | `spec.destinationCIDRs` |
+| `excludedCIDRs` | `spec.excludedCIDRs` |
+| `nodeSelector.matchLabels` | `spec.egressGateway.nodeSelector.matchLabels` |
+| `egressIP` or `interface` (at most one) | `spec.egressGateway.egressIP` or `.interface` |
+
+The policy is named `tailnet-gateway-<name>` and owned by the `TailnetGateway`. The operator
+reads it by name on each reconcile and writes it only when it differs from the spec. It does not
+watch the kind and never changes or deletes a policy that it does not own
+([how-to](../how-to/gateway.md#a-dedicated-egress-address)).
+
 ## Gateway NetworkPolicy — deliberately none
 
 The operator renders NetworkPolicies for its agents but not for the gateway Pod, and this is a
@@ -814,7 +844,8 @@ the policy.
 The status subresource reserves `nodeId`, `ipv4`, `serviceIP`, advertised/approved
 route lists, stale node IDs, route-planner hashes/timestamp and conditions.
 Intended conditions include `Registered`, `RoutesInSync`, `DNSReady`, `StaleNodes`,
-`ClusterDNSForward`, and `Ready`. Stale nodes are reported, not automatically deleted.
+`ClusterDNSForward`, and `Ready`. A gateway with `spec.egress` also reports `EgressPolicy`, which
+does not change `Ready`. Stale nodes are reported, not automatically deleted.
 While suspended, the controller sets `Ready=False/Suspended` and the other listed conditions to
 `Unknown/Suspended`. It preserves last-known identity, routes and debounce fields;
 these are not fresh observations. `observedGeneration` means the suspension was

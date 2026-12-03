@@ -60,6 +60,7 @@ func TestFreshCompletionScope(t *testing.T) {
 		"pool labels":     func(g *tnv1.TailnetGateway, _ *tnv1.Tailnet) { g.Spec.Service.PoolLabels = nil },
 		"tag order":       func(g *tnv1.TailnetGateway, _ *tnv1.Tailnet) { g.Spec.Tags = []string{"tag:fabric", "tag:mesh"} },
 		"tailnet api url": func(_ *tnv1.TailnetGateway, tn *tnv1.Tailnet) { tn.Spec.APIURL = "https://api.example" },
+		"egress policy":   func(g *tnv1.TailnetGateway, _ *tnv1.Tailnet) { g.Spec.Egress = egressFixture().Spec.Egress },
 	} {
 		t.Run("mutable/"+name, func(t *testing.T) {
 			cg, ct := g.DeepCopy(), tn.DeepCopy()

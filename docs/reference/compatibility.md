@@ -40,6 +40,11 @@ gateway. Apply the CRDs before you use one of the fields.
   carries the router list while the binding is `Node`; an older hub refuses such a copy
   (`FragmentInvalid`) whenever it cannot fetch a fresh one. An older operator renders the generated
   `autoApprovers` again and approves by tag.
+- `spec.egress` of a `TailnetGateway` and the chart value `gateway.ciliumEgressPolicy` are new;
+  without the field nothing changes. An older operator ignores the field and leaves an existing
+  `CiliumEgressGatewayPolicy` in place: the policy keeps its effect, but follows no later change.
+  It is deleted with the gateway. To remove it before a rollback, remove `spec.egress` and wait
+  until the `EgressPolicy` condition is gone.
 
 ## Grants for everyone (v0.30.0)
 

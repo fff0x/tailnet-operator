@@ -117,7 +117,7 @@ func RenderFresh(in FreshInputs) (FreshPlan, error) {
 	selector := func() map[string]string { return map[string]string{gatewayUIDLabel: string(g.UID)} }
 	metadata := func(name string) metav1.ObjectMeta {
 		labels := selector()
-		labels["app.kubernetes.io/name"] = "tailnet-gateway"
+		labels[PodNameLabel] = PodNameLabelValue
 		labels["app.kubernetes.io/managed-by"] = "tailnet-operator"
 		return metav1.ObjectMeta{Name: name, Namespace: in.Namespace, Labels: labels}
 	}

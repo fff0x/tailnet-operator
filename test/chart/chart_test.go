@@ -756,8 +756,30 @@ func TestTopologySpreadConstraints(t *testing.T) {
 	}})
 }
 
+// The right to write Cilium egress policies is cluster-wide and therefore opt-in.
+func TestCiliumEgressPolicyRight(t *testing.T) {
+	cilium := func(values string) []rbacv1.PolicyRule {
+		var rules []rbacv1.PolicyRule
+		for _, obj := range render(t, values) {
+			if obj.Kind != "ClusterRole" && obj.Kind != "Role" {
+				continue
+			}
+			for _, rule := range decode[rbacv1.ClusterRole](t, obj).Rules {
+				if slices.Contains(rule.APIGroups, "cilium.io") {
+					rules = append(rules, rule)
+				}
+			}
+		}
+		return rules
+	}
+	equal(t, "default", len(cilium("")), 0)
+	equal(t, "opt-in", cilium("gateway: {ciliumEgressPolicy: true}"), []rbacv1.PolicyRule{
+		{APIGroups: []string{"cilium.io"}, Resources: []string{"ciliumegressgatewaypolicies"}, Verbs: []string{"get", "create", "patch", "delete"}}})
+}
+
 func TestInvalidValues(t *testing.T) {
 	cases := []struct{ name, values, diagnostic string }{
+		{"nonboolean egress policy right", "gateway: {ciliumEgressPolicy: 'true'}", "ciliumEgressPolicy"},
 		{"zero replicas", "replicas: 0", "replicas"},
 		{"numeric fullname", "fullnameOverride: '123'", "fullnameOverride"},
 		{"digit-leading fullname", "fullnameOverride: '1operator'", "fullnameOverride"},
