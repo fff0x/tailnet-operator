@@ -21,6 +21,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Console: **New grant** filters the people of the recipient list by the words typed. A ticked
   person stays in view. The form is built for about 5,000 people; without JavaScript it lists
   every person.
+- The operator counts each foreign policy change that it overwrites in
+  `tailnet_policy_drift_overwritten_total`. The new alert `TailnetPolicyDrift` fires when the
+  counter rose in the last 60 minutes. The new field `policy.driftCheckInterval` (30 s to 1 h,
+  default 5 min) sets how often the operator compares the live policy with its render.
 
 ### Changed
 

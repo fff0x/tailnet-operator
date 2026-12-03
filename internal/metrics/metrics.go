@@ -35,7 +35,7 @@ type Metrics struct {
 	pending, userConflicts                                                 *prometheus.GaugeVec
 	spokeReachable, spokeValid, spokePending                               *prometheus.GaugeVec
 	nodeOnline, nodeLastSeen                                               *prometheus.GaugeVec
-	policyApplyErrors                                                      *prometheus.CounterVec
+	policyApplyErrors, policyDrift                                         *prometheus.CounterVec
 	approvals, requests                                                    *prometheus.CounterVec
 	writeDuration, apiDuration                                             *prometheus.HistogramVec
 }
@@ -80,6 +80,7 @@ func New() *Metrics {
 	m.backends = gauge("tailnetingress_backends_unreachable", "Deprecated: use tailnet_ingress_expose_reachable. Number of in-cluster backends a TailnetIngress agent could not reach.", "namespace", "name")
 	m.applied = gauge("tailnet_policy_applied_timestamp_seconds", "Unix time the rendered policy was last applied to the control server.", "tailnet")
 	m.policyApplyErrors = counter("tailnet_policy_apply_errors_total", "Policy writes the control server rejected or that failed.", "tailnet")
+	m.policyDrift = counter("tailnet_policy_drift_overwritten_total", "Times the operator overwrote a live policy that was neither the rendered one nor the one it last wrote: somebody else changed the policy.", "tailnet")
 	return m
 }
 
@@ -124,6 +125,19 @@ func (m *Metrics) Headscale(tailnet string) headscale.Observer {
 func (m *Metrics) Approved(tailnet string, count int) {
 	if m != nil {
 		m.approvals.WithLabelValues(tailnet).Add(float64(count))
+	}
+}
+
+// PolicyDrift counts an overwritten foreign policy change. overwritten=false only creates the
+// series at zero, so that increase() sees the first overwrite.
+func (m *Metrics) PolicyDrift(tailnet string, overwritten bool) {
+	if m != nil {
+		v := m.policyDrift.WithLabelValues(tailnet)
+		if overwritten {
+			v.Inc()
+		} else {
+			v.Add(0)
+		}
 	}
 }
 func (m *Metrics) PolicyError(tailnet string, failed bool) {

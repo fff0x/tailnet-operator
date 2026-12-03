@@ -291,6 +291,11 @@ func TestSharedManagerRegistrationAndOperations(t *testing.T) {
 	m.PolicyError("tn", false)
 	m.PolicyError("tn", true)
 	value(t, reg, "tailnet_policy_apply_errors_total", nil, 1)
+	// The series must exist at zero before the first overwrite, or increase() misses it.
+	m.PolicyDrift("tn", false)
+	value(t, reg, "tailnet_policy_drift_overwritten_total", map[string]string{"tailnet": "tn"}, 0)
+	m.PolicyDrift("tn", true)
+	value(t, reg, "tailnet_policy_drift_overwritten_total", map[string]string{"tailnet": "tn"}, 1)
 	_, other := isolated(t)
 	if len(samples(t, other, "tailnet_headscale_api_requests_total")) != 0 {
 		t.Fatal("registry leaked state")

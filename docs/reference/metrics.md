@@ -29,6 +29,7 @@ credentials, peer addresses or dynamic Headscale paths. How to read them in prac
 | `tailnet_policy_generated` | gauge | `tailnet`, `kind` | Generated entries in the persisted policy status (`kind` ∈ `tags`, `grants`, `routes`). `grants` includes rendered `TailnetGrant`s, so the value falls when grants expire. |
 | `tailnet_policy_applied_timestamp_seconds` | gauge | `tailnet` | Unix time the rendered policy was last applied to the control server. An old value alone is healthy. |
 | `tailnet_policy_apply_errors_total` | counter | `tailnet` | Policy writes the control server rejected or that failed. |
+| `tailnet_policy_drift_overwritten_total` | counter | `tailnet` | Times the operator overwrote a live policy that was neither its render nor the policy it last wrote. Present at 0 once a `Tailnet` in mode `Apply` has compared the live policy. |
 | `tailnet_policy_write_duration_seconds` | histogram | `tailnet` | `SetPolicy` latency including failures. |
 | `tailnet_route_approvals_replayed_total` | counter | `tailnet` | Routes successfully approved by replay — counted per route, not per request, so one batch adds several. |
 | `tailnet_headscale_api_requests_total` | counter | `tailnet`, `method`, `path_template`, `code` | Headscale operations; paths are bounded templates, `code` 0 means no HTTP response (transport failure). |

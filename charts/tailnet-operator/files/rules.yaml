@@ -62,6 +62,14 @@
         summary: Repeated policy application failures
         description: At least six policy writes failed in thirty minutes. Inspect API connectivity and policy validation errors.
         runbook_url: docs/OPERATIONS.md#monitoring-policy-apply-errors
+    - alert: TailnetPolicyDrift
+      expr: sum by (tailnet) (increase(tailnet_policy_drift_overwritten_total[60m])) > 0
+      labels:
+        severity: warning
+      annotations:
+        summary: The operator overwrote a foreign policy change
+        description: The live policy was neither the rendered one nor the one the operator last wrote. Somebody or something else wrote the policy. Find the writer; the operator has restored its render.
+        runbook_url: docs/OPERATIONS.md#monitoring-policy-drift
     - alert: TailnetPolicyGeneratedDrop
       expr: max by (tailnet, kind) (tailnet_policy_generated) < 0.5 * max by (tailnet, kind) (max_over_time(tailnet_policy_generated[10m]))
       labels:

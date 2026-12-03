@@ -21,6 +21,7 @@ replaces the whole bundled group.
 | `TailnetPolicyStale` | warning | `tailnet_policy_pending == 1` for 15 min (`Apply` mode, render ≠ applied) | [policy stale](../OPERATIONS.md#monitoring-policy-stale) |
 | `TailnetPolicyRejected` | warning | `PolicyApplied=False/PolicyRejected` for 5 min; the previous policy stays live | [policy rejected](../OPERATIONS.md#monitoring-policy-rejected) |
 | `TailnetPolicyApplyErrors` | warning | at least 6 failed policy writes in 30 min | [policy apply errors](../OPERATIONS.md#monitoring-policy-apply-errors) |
+| `TailnetPolicyDrift` | warning | the operator overwrote a foreign policy change in the last 60 min (`tailnet_policy_drift_overwritten_total` rose) | [policy drift](../OPERATIONS.md#monitoring-policy-drift) |
 | `TailnetPolicyGeneratedDrop` | warning | generated tags, grants or routes fell by more than half within 10 min; `TailnetGrant`s that expire together count as such a fall | [policy generated drop](../OPERATIONS.md#monitoring-policy-generated-drop) |
 | `TailnetApprovalReplays` | warning | more than 3 routes re-approved by replay within 1 h | [route replays](../OPERATIONS.md#monitoring-route-replays) |
 | `TailnetRouteConflict` | warning | a `TailnetSite` has carried `RouteConflict` (`OverlapsReserved` / `OverlapsSite`) for 15 min | [route conflict](../OPERATIONS.md#monitoring-route-conflict) |

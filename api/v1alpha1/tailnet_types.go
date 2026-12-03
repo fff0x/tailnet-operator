@@ -138,6 +138,15 @@ type PolicySpec struct {
 	// +kubebuilder:validation:items:Enum=autogroup:member
 	// +listType=set
 	GrantSourceAllowlist []string `json:"grantSourceAllowlist,omitempty"`
+	// How long the operator waits in mode Apply before it compares the live policy with the
+	// rendered one again when nothing else triggers a reconcile. A shorter interval overwrites a
+	// foreign change sooner and costs one policy read and one node list per interval.
+	// +optional
+	// +kubebuilder:default="5m"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('30s') && duration(self) <= duration('1h')",message="driftCheckInterval must be a duration from 30s to 1h"
+	DriftCheckInterval *metav1.Duration `json:"driftCheckInterval,omitempty"`
 }
 
 // SpokeRef is one spoke cluster the hub pulls a policy fragment from.

@@ -94,6 +94,16 @@ Inspect the rendered ConfigMap, fix the base in Git. Never replace the live poli
 transport/database failure via the conditions and the API metrics; the controller retries with
 backoff on its own.
 
+## Monitoring: policy drift
+
+`TailnetPolicyDrift`: `tailnet_policy_drift_overwritten_total` rose in the last 60 min. The operator
+found a live policy that was neither its render nor the policy it last wrote, and overwrote it. The
+operator is the only intended writer, so treat this as a security event until you know the writer:
+a person who ran `headscale policy set`, a second operator on the same Headscale, or a holder of an
+API key. Read the event `PolicyDriftOverwritten` on the `Tailnet` for the time. The foreign change
+was live for at most `policy.driftCheckInterval`; the operator does not keep a copy of it. If the
+writer is unknown, rotate the bootstrap API key and expire the other API keys in Headscale.
+
 ## Monitoring: policy generated drop
 
 `TailnetPolicyGeneratedDrop`: generated tags, grants or routes fell by more than half within 10 min.

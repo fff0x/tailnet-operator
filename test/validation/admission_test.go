@@ -317,6 +317,17 @@ func TestAdmission(t *testing.T) {
 				t.Fatalf("grantSourceAllowlist=%v: accepted=%v, want %v: %v", tc.list, err == nil, tc.ok, err)
 			}
 		}
+		// driftCheckInterval is a duration from 30s to 1h, both ends included.
+		for _, tc := range []struct {
+			interval string
+			ok       bool
+		}{{"30s", true}, {"1h", true}, {"5m", true}, {"29s", false}, {"61m", false}, {"soon", false}} {
+			obj := templates["tailnet"].DeepCopy()
+			obj.Object["spec"].(map[string]any)["policy"].(map[string]any)["driftCheckInterval"] = tc.interval
+			if err := c.Create(ctx, obj, client.DryRunAll); (err == nil) != tc.ok || (err != nil && !apierrors.IsInvalid(err)) {
+				t.Fatalf("driftCheckInterval=%s: accepted=%v, want %v: %v", tc.interval, err == nil, tc.ok, err)
+			}
+		}
 
 		// A spoke in Export mode has no base; a hub may list fragment ConfigMaps alongside its base.
 		spoke := templates["tailnet"].DeepCopy()

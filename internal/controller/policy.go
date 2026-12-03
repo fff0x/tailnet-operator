@@ -345,11 +345,12 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 		prevApplied = tn.Status.Policy.AppliedHash
 	}
 	now := metav1.Now()
+	r.Metrics.PolicyDrift(tn.Name, false)
 	if liveHash == hash {
 		run.stage = grantsLive
 		r.clearRetry(tn.Name)
 		nodes = r.approveRoutes(ctx, hs, &tn, rendered)
-		return ctrl.Result{RequeueAfter: policyRequeue}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
+		return ctrl.Result{RequeueAfter: driftInterval(&tn)}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
 			renderedCond(t)
 			if t.Status.Policy.AppliedHash != hash {
 				t.Status.Policy.AppliedHash = hash
@@ -358,8 +359,10 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 			setCond(&t.Status.Conditions, t.Generation, "PolicyApplied", metav1.ConditionTrue, "InSync", "live policy equals the rendered one")
 		})
 	}
-	if prevApplied != "" && liveHash != "" && liveHash != prevApplied && r.Recorder != nil {
-		// Somebody changed the live policy behind the operator's back (headscale policy set).
+	// Somebody changed the live policy behind the operator's back (headscale policy set, or a
+	// second writer holding an API key). With one policy owner that is a security event.
+	drift := prevApplied != "" && liveHash != "" && liveHash != prevApplied
+	if drift && r.Recorder != nil {
 		r.Recorder.Eventf(&tn, corev1.EventTypeWarning, "PolicyDriftOverwritten",
 			"live policy differed from the last applied one (manual change?); rewriting the rendered policy")
 	}
@@ -398,11 +401,14 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 			setCond(&t.Status.Conditions, t.Generation, "PolicyApplied", metav1.ConditionFalse, reason, emsg)
 		})
 	}
+	if drift {
+		r.Metrics.PolicyDrift(tn.Name, true) // counted once per overwrite, not per rejected attempt
+	}
 	run.stage = grantsLive
 	r.clearRetry(tn.Name)
 	nodes = r.approveRoutes(ctx, hs, &tn, rendered)
 	l.Info("policy applied", "tailnet", tn.Name, "hash", hash[:12], "tags", sum.Tags, "grants", sum.Grants, "routes", sum.Routes)
-	return ctrl.Result{RequeueAfter: policyRequeue}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
+	return ctrl.Result{RequeueAfter: driftInterval(&tn)}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
 		renderedCond(t)
 		t.Status.Policy.AppliedHash = hash
 		t.Status.Policy.AppliedAt = &now
@@ -493,6 +499,15 @@ func (r *TailnetPolicyReconciler) export(ctx context.Context, tn *tnv1.Tailnet) 
 		setCond(&t.Status.Conditions, t.Generation, "PolicyRendered", metav1.ConditionTrue, "Rendered", msg)
 		setCond(&t.Status.Conditions, t.Generation, "PolicyApplied", applied, appliedReason, appliedMsg)
 	})
+}
+
+// driftInterval is how long an Apply-mode Tailnet waits before it compares the live policy with
+// the rendered one again: policy.driftCheckInterval, or policyRequeue without it.
+func driftInterval(tn *tnv1.Tailnet) time.Duration {
+	if d := tn.Spec.Policy.DriftCheckInterval; d != nil && d.Duration > 0 {
+		return d.Duration
+	}
+	return policyRequeue
 }
 
 // readClient returns a control-server client on the Tailnet's working API key, for the paths that

@@ -109,8 +109,10 @@ kubectl get tailnet corp
 
 From now on: **never run `headscale policy set` by hand.** The operator compares the live document
 with its render every 5 minutes (and on every CR change) and rewrites it when they differ — a manual
-change is overwritten and reported as event `PolicyDriftOverwritten`. Change the base ConfigMap
-in Git instead. Once the operator generates the tenant blocks, delete them from the base; the render
+change is overwritten and reported as event `PolicyDriftOverwritten`, counted in
+`tailnet_policy_drift_overwritten_total` and raised by the alert `TailnetPolicyDrift`. Set
+`policy.driftCheckInterval` (30 s to 1 h, default 5 min) to compare more or less often; each
+comparison reads the policy and lists the nodes once. Change the base ConfigMap in Git instead. Once the operator generates the tenant blocks, delete them from the base; the render
 does not change (the union is the same), but the base gets shorter and cannot drift.
 
 `status.policy` carries `renderedHash`, `appliedHash`, `appliedAt` and `generated{tags,grants,routes}`;

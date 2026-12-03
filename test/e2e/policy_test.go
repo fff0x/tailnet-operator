@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/yaml"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
@@ -87,6 +88,70 @@ func TestRetryTimingAssertion(t *testing.T) {
 				t.Fatalf("timing verdict = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// driftCount reads tailnet_policy_drift_overwritten_total for one Tailnet from the registry the
+// in-process manager registered its collector with.
+func driftCount(t *testing.T, tailnet string) (float64, bool) {
+	t.Helper()
+	families, err := ctrlmetrics.Registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() != "tailnet_policy_drift_overwritten_total" {
+			continue
+		}
+		for _, m := range f.Metric {
+			for _, l := range m.Label {
+				if l.GetName() == "tailnet" && l.GetValue() == tailnet {
+					return m.Counter.GetValue(), true
+				}
+			}
+		}
+	}
+	return 0, false
+}
+
+// The rule: an Apply-mode Tailnet overwrites a live policy that is neither its render nor the
+// policy it last wrote, and counts that once. The series exists at zero from the first comparison.
+// Without another trigger the comparison runs after policy.driftCheckInterval.
+func TestPolicyDrift(t *testing.T) {
+	ctx := testContext(t)
+	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	name := createTailnet(t, ctx, hs)
+	enablePolicy(t, ctx, name, policyBase("accept", "192.0.2.1:443"), "Apply")
+	waitApplied(t, ctx, name, "192.0.2.1:443", hs)
+	if n, ok := driftCount(t, name); !ok || n != 0 {
+		t.Fatalf("first write: drift counter = %v (present %v), want 0 and present", n, ok)
+	}
+	updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) {
+		tn.Spec.Policy.DriftCheckInterval = &metav1.Duration{Duration: 30 * time.Second}
+	})
+	eventually(t, ctx, "reconcile with the short interval", func() bool {
+		tn := getTailnet(t, ctx, name)
+		for _, c := range tn.Status.Conditions {
+			if c.Type == "PolicyApplied" {
+				return c.ObservedGeneration == tn.Generation && c.Status == metav1.ConditionTrue
+			}
+		}
+		return false
+	})
+	good := livePolicy(t, ctx, hs)
+	if err := hs.client().SetPolicy(ctx, policyBase("accept", "192.0.2.99:443")); err != nil {
+		t.Fatal("seed policy drift failed")
+	}
+	seeded := time.Now()
+	eventually(t, ctx, "foreign policy overwritten", func() bool { return livePolicy(t, ctx, hs) == good })
+	// The default interval is five minutes; one minute proves that the field is in effect.
+	if took := time.Since(seeded); took > time.Minute {
+		t.Fatalf("overwrite took %s with driftCheckInterval 30s", took)
+	}
+	eventually(t, ctx, "drift counted", func() bool { n, _ := driftCount(t, name); return n >= 1 })
+	waitApplied(t, ctx, name, "192.0.2.1:443", hs)
+	if n, _ := driftCount(t, name); n != 1 {
+		t.Fatalf("drift counter = %v, want exactly 1", n)
 	}
 }
 

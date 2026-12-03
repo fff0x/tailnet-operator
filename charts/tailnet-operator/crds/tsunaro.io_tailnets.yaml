@@ -254,6 +254,18 @@ spec:
                       ConfigMap (operator namespace, key "policy") holding the base policy in HuJSON.
                       Empty → the feature is off and nothing is rendered or written.
                     type: string
+                  driftCheckInterval:
+                    default: 5m
+                    description: |-
+                      How long the operator waits in mode Apply before it compares the live policy with the
+                      rendered one again when nothing else triggers a reconcile. A shorter interval overwrites a
+                      foreign change sooner and costs one policy read and one node list per interval.
+                    maxLength: 32
+                    type: string
+                    x-kubernetes-validations:
+                    - message: driftCheckInterval must be a duration from 30s to 1h
+                      rule: duration(self) >= duration('30s') && duration(self) <=
+                        duration('1h')
                   fragmentConfigMaps:
                     description: |-
                       ConfigMaps (operator namespace, key "policy") holding fragments exported by spoke Tailnets

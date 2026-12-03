@@ -178,6 +178,27 @@ tests:
               summary: Route approvals are being replayed repeatedly
               description: More than three routes were successfully approved by replay in one hour. This counts routes, not API requests; inspect Headscale restarts and route stability.
               runbook_url: docs/OPERATIONS.md#monitoring-route-replays
+  - name: One overwritten foreign policy change alerts for an hour
+    interval: 1m
+    input_series:
+      # The policy controller creates the series at zero when it first compares the live policy.
+      - series: 'tailnet_policy_drift_overwritten_total{tailnet="lab"}'
+        values: '0x20 1x80'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: TailnetPolicyDrift
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: TailnetPolicyDrift
+        exp_alerts:
+          - exp_labels: {tailnet: lab, severity: warning}
+            exp_annotations:
+              summary: The operator overwrote a foreign policy change
+              description: The live policy was neither the rendered one nor the one the operator last wrote. Somebody or something else wrote the policy. Find the writer; the operator has restored its render.
+              runbook_url: docs/OPERATIONS.md#monitoring-policy-drift
+      - eval_time: 85m
+        alertname: TailnetPolicyDrift
+        exp_alerts: []
   - name: Reconcile error rate must exceed point one per second for ten minutes
     interval: 1m
     input_series:
