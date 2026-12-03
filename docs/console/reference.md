@@ -53,7 +53,8 @@ keeps the filter:
 | `/audit?gateway=<tailnet>/<gateway>` | the restarts of a gateway of the hub's cluster |
 | `/audit?gateway=<tailnet>/<gateway>@<spoke>` | the restarts of a gateway of that spoke |
 
-Pointing at a row marks the same entries on the page. In the column **About**, a grant's name
+In the whole log, pointing at a row marks the same entries on the page; a narrowed log marks
+only the row under the pointer. In the column **About**, a grant's name
 leads to its entries; a spoke's or a gateway's name leads to its page, which lists the same
 history. The chain is checked over the whole log whatever the filter.
 

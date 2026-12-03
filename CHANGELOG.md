@@ -32,6 +32,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ### Fixed
 
+- Console: the audit log narrowed to one grant, spoke fragment or gateway marks only the row
+  under the pointer. Before, it marked every entry of the same key, which was nearly every row.
 - Console: the port list of a target names every TCP port once, in ascending order. Before, an
   ingress with two HTTP exposes listed 443 twice, and a spoke tag listed a port once for each
   way the live rules write it.

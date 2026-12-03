@@ -64,7 +64,8 @@ list scrolls sideways without a trip to its end:
 
 In the **Audit log** the script marks every row of the grant under the pointer, so the history of
 one grant stands out: its requests, approvals, creation, extensions and end. It marks the rows of
-the page shown, not those of older pages.
+the page shown, not those of older pages. A log narrowed to one grant, spoke fragment or gateway
+marks only the row under the pointer.
 
 On **New grant** the script filters the people of the recipient list
 ([Manage grants and requests](access-management.md#grants)).

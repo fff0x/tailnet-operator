@@ -341,6 +341,14 @@ func TestAuditFilter(t *testing.T) {
 			t.Errorf("%s hides the chain state or the way back", target)
 		}
 	}
+	// Only the whole log marks the entries of one grant, spoke or gateway together: a
+	// narrowed page gives the script nothing to group, and its introduction does not promise it.
+	const groups, promise = ` data-grant="| data-spoke="| data-gateway="`, "Point at a row to highlight"
+	for _, target := range []string{auditLink("grant", "console-a"), auditLink("spoke", spokeKey("lab", "alpha")), auditLink("gateway", gatewayKey("lab", "", "gw"))} {
+		contains(t, target, c.page(t, target, admin), nil, append(strings.Split(groups, "|"), promise))
+	}
+	// The newest page of the whole log holds the entries about the spoke gamma.
+	contains(t, "/audit", c.page(t, "/audit", admin), []string{` data-spoke="`, promise}, nil)
 	// The next page keeps the filter.
 	first := c.page(t, auditLink("spoke", spokeKey("lab", "gamma")), admin)
 	older := regexp.MustCompile(`href="(/audit\?before=[^"]+)"`).FindStringSubmatch(first)
