@@ -648,9 +648,10 @@ func (r *TailnetPolicyReconciler) off(ctx context.Context, tn *tnv1.Tailnet) err
 // returned as skipped — the policy cannot express them as a route.
 func (r *TailnetPolicyReconciler) collect(ctx context.Context, tn *tnv1.Tailnet) (policy.Inputs, []string, []tnv1.TailnetSite, error) {
 	in := policy.Inputs{
-		TagOwners:              tn.Spec.Policy.TagOwners,
-		RouteApprovers:         tn.Spec.Policy.RouteApprovers,
-		IngressSourceAllowlist: tn.Spec.Policy.IngressSourceAllowlist,
+		TagOwners:                tn.Spec.Policy.TagOwners,
+		RouteApprovers:           tn.Spec.Policy.RouteApprovers,
+		IngressSourceAllowlist:   tn.Spec.Policy.IngressSourceAllowlist,
+		IngressSourceAllowlistL4: tn.Spec.Policy.IngressSourceAllowlistL4,
 	}
 	var skipped []string
 	var egs tnv1.TailnetEgressList
@@ -693,7 +694,7 @@ func (r *TailnetPolicyReconciler) collect(ctx context.Context, tn *tnv1.Tailnet)
 		if ig.Spec.TailnetRef.Name != tn.Name {
 			continue
 		}
-		i := policy.Ingress{Namespace: ig.Namespace, Name: ig.Name, Tag: ingressTag(tn, &ig), AllowFrom: ig.Spec.AllowFrom}
+		i := policy.Ingress{Namespace: ig.Namespace, Name: ig.Name, Tag: ingressTag(tn, &ig), AllowFrom: ig.Spec.AllowFrom, L4: ig.Spec.HasL4()}
 		for _, ex := range ig.Spec.Exposes {
 			i.Ports = append(i.Ports, ex.Port)
 		}

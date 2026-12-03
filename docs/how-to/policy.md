@@ -17,7 +17,7 @@ to Headscale.
 | every `TailnetGateway` tag of this Tailnet | `tagOwners` | `tag: policy.tagOwners`, or `tag: []` without owners (base entry wins if present) |
 | every route of a `TailnetGateway` of this Tailnet (LAN, `tailnetLBCIDR`, egress host routes) | `autoApprovers.routes` | `prefix: the gateway's own spec.tags` (merged into an existing list) |
 | every egress, per port | `grants` | `{src: [tag], dst: [/32…], ip: ["tcp:port"]}` |
-| every ingress with `allowFrom` | `grants` | `{src: allowFrom, dst: [tag], ip: ["tcp:port"…]}` — only if every source matches `ingressSourceAllowlist` |
+| every ingress with `allowFrom` | `grants` | `{src: allowFrom, dst: [tag], ip: ["tcp:port"…]}` — only if every source matches `ingressSourceAllowlist`, or `ingressSourceAllowlistL4` when that list is set and the ingress has an expose in mode `l4` |
 | every [`TailnetGrant`](grants.md) with a valid target, until its `expiresAt` | `grants` | `{src: sources, dst: [tag] or [prefix…], ip: ["tcp:port"…]}` — not checked against `ingressSourceAllowlist`; the source `autogroup:member` only with `grantSourceAllowlist` |
 
 Nothing is ever removed from the base; identical grants are not duplicated; unknown blocks (`ssh`,
@@ -61,9 +61,18 @@ spec:
     mode: DryRun                            # render only
     routeApprovers: [tag:fabric]
     ingressSourceAllowlist: ["group:*"]     # what tenants may put into allowFrom
+    # ingressSourceAllowlistL4: ["group:*"] # narrower list for ingresses with an expose in mode l4
     # grantSourceAllowlist: ["autogroup:member"]   # permit a TailnetGrant for everyone signed in
     # tagOwners: [group:operator]           # only for devices registered with --advertise-tags
 ```
+
+`ingressSourceAllowlistL4` lets one Tailnet permit a broad source such as `autogroup:member` for
+HTTPS ingresses and refuse it for raw TCP. When the list is set, it holds in place of
+`ingressSourceAllowlist` for every `TailnetIngress` with at least one expose in mode `l4`. Without
+the list nothing changes. Setting it withdraws the grant of an existing L4 ingress whose
+`allowFrom` the list refuses (`PolicyGranted=False/PolicyDenied`); look for `BroadSource=True`
+first. A hub checks the fragments of its spokes against `ingressSourceAllowlist` only; a spoke sets
+its own L4 list.
 
 Leave `policy.tagOwners` empty unless people register devices with `--advertise-tags`. The operator
 registers every node with a pre-auth key from the API, and such a key can carry a tag that has no

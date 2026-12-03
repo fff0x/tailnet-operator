@@ -214,7 +214,8 @@ type TailnetIngressStatus struct {
 	// Expiry of the serving TLS certificate.
 	// +optional
 	TLSNotAfter *metav1.Time `json:"tlsNotAfter,omitempty"`
-	// Conditions: TagKnown, Registered, BackendsReachable, TLSReady, Ready.
+	// Conditions: TagKnown, Registered, BackendsReachable, TLSReady, Ready; BroadSource marks an
+	// ingress whose allowFrom admits everyone or a whole class of nodes.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

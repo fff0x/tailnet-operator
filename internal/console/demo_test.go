@@ -116,9 +116,11 @@ func TestDemo(t *testing.T) {
 		Spec:   tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, Owner: "platform team", Prefixes: hosts},
 		Status: tnv1.TailnetSiteStatus{Conditions: []metav1.Condition{cond("Ready", "True", "Ready")}}})
 	// An ingress with many hosts, one of them long: the address column of My access must wrap.
+	// It admits everyone signed in: the overview marks it "Broad source".
 	objs = append(objs, &tnv1.TailnetIngress{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "storefront"},
-		Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, Exposes: []tnv1.Expose{{Name: "web", Mode: "http", Port: 443}}},
-		Status: tnv1.TailnetIngressStatus{Tag: "tag:shop", Conditions: []metav1.Condition{cond("Ready", "True", "Ready")},
+		Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, AllowFrom: []string{everyone},
+			Exposes: []tnv1.Expose{{Name: "web", Mode: "http", Port: 443}}},
+		Status: tnv1.TailnetIngressStatus{Tag: "tag:shop", Conditions: []metav1.Condition{cond("Ready", "True", "Ready"), cond("BroadSource", "True", "Broad")},
 			Hosts: []string{"shop.tail.example", "checkout.shop.tail.example", "api.shop.tail.example", "admin.shop.tail.example",
 				"storefront-preview-feature-long-branch-name-0123456789.shop.staging.tail.example", "status.shop.tail.example"}}})
 	objs = append(objs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testAnchorCM}})

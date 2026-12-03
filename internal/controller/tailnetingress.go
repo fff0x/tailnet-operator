@@ -181,17 +181,11 @@ func (r *TailnetIngressReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 	// PolicyDenied: with operator-owned policy, every allowFrom entry must pass the admin allowlist;
 	// otherwise no grant is generated and the node would be unreachable by design — say so.
+	allowlist, deniedMsg := ingressSources(&in.Spec, &tn.Spec.Policy)
+	broadSourceCondition(&in, allowlist)
 	if policyOwned(&tn) && len(in.Spec.AllowFrom) > 0 {
-		var denied []string
-		for _, s := range in.Spec.AllowFrom {
-			if !pol.Allowed(s, tn.Spec.Policy.IngressSourceAllowlist) {
-				denied = append(denied, s)
-			}
-		}
-		if len(denied) > 0 {
-			setCond(&in.Status.Conditions, in.Generation, "PolicyGranted", metav1.ConditionFalse, "PolicyDenied",
-				fmt.Sprintf("allowFrom %v not permitted by Tailnet policy.ingressSourceAllowlist %v; no grant generated",
-					denied, tn.Spec.Policy.IngressSourceAllowlist))
+		if deniedMsg != "" {
+			setCond(&in.Status.Conditions, in.Generation, "PolicyGranted", metav1.ConditionFalse, "PolicyDenied", deniedMsg)
 		} else if reason, msg := unknownSourceCondition(in.Spec.AllowFrom, policy); reason != "" {
 			// A source the live policy does not declare is dropped from the grant (the renderer no
 			// longer lets it freeze the whole policy). Say so rather than claiming a full grant.
@@ -275,6 +269,42 @@ func (r *TailnetIngressReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	r.Metrics.ObserveNodes(&in, nodes, tag, hostname)
 	l.V(1).Info("reconciled", "hostname", hostname, "nodeId", in.Status.NodeID)
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+}
+
+// ingressSources returns the allowlist that holds for the ingress (the L4 list as soon as one
+// expose is in mode l4 and the Tailnet sets that list) and, when it refuses an allowFrom entry, the
+// PolicyDenied message, which names the field that decided.
+func ingressSources(in *tnv1.TailnetIngressSpec, p *tnv1.PolicySpec) (allowlist []string, denied string) {
+	allowlist, field := p.IngressSources(in.HasL4())
+	var refused []string
+	for _, s := range in.AllowFrom {
+		if !pol.Allowed(s, allowlist) {
+			refused = append(refused, s)
+		}
+	}
+	if len(refused) > 0 {
+		denied = fmt.Sprintf("allowFrom %v not permitted by Tailnet policy.%s %v; no grant generated", refused, field, allowlist)
+	}
+	return allowlist, denied
+}
+
+// broadSourceCondition marks an ingress whose allowFrom names everyone or a whole class of nodes
+// ("*" or an autogroup) and whose allowlist admits that source. It is a mark for the people who
+// review access, not a fault: Ready does not depend on it.
+func broadSourceCondition(in *tnv1.TailnetIngress, allowlist []string) {
+	var broad []string
+	for _, s := range in.Spec.AllowFrom {
+		if (s == "*" || strings.HasPrefix(s, "autogroup:")) && pol.Allowed(s, allowlist) {
+			broad = append(broad, s)
+		}
+	}
+	if len(broad) == 0 {
+		setCond(&in.Status.Conditions, in.Generation, "BroadSource", metav1.ConditionFalse, "None",
+			"no source names everyone or a whole class of nodes")
+		return
+	}
+	setCond(&in.Status.Conditions, in.Generation, "BroadSource", metav1.ConditionTrue, "Broad",
+		fmt.Sprintf("allowFrom %v admits everyone or a whole class of nodes", broad))
 }
 
 // unknownSourceCondition returns the PolicyGranted reason and message for allowFrom sources the

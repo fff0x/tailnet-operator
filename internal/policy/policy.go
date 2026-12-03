@@ -49,6 +49,7 @@ type Ingress struct {
 	Tag             string
 	AllowFrom       []string
 	Ports           []int32
+	L4              bool // at least one expose forwards raw TCP
 }
 
 // Gateway is one TailnetGateway as seen by the policy: the tags its node carries and the canonical
@@ -112,11 +113,14 @@ type Inputs struct {
 	TagOwners              []string
 	RouteApprovers         []string
 	IngressSourceAllowlist []string
-	Egresses               []Egress
-	Ingresses              []Ingress
-	Gateways               []Gateway
-	Sites                  []Site
-	Grants                 []Grant
+	// IngressSourceAllowlistL4, when not empty, replaces IngressSourceAllowlist for an Ingress
+	// with L4 set (the selection of tnv1.PolicySpec.IngressSources).
+	IngressSourceAllowlistL4 []string
+	Egresses                 []Egress
+	Ingresses                []Ingress
+	Gateways                 []Gateway
+	Sites                    []Site
+	Grants                   []Grant
 }
 
 // Summary counts what was added (including spoke fragment contributions), how many fragments were
@@ -317,9 +321,13 @@ func generate(doc map[string]any, in Inputs, sum *Summary, origins map[string]Or
 		if len(i.AllowFrom) == 0 || len(i.Ports) == 0 {
 			continue
 		}
+		allowlist := in.IngressSourceAllowlist
+		if i.L4 && len(in.IngressSourceAllowlistL4) > 0 {
+			allowlist = in.IngressSourceAllowlistL4
+		}
 		denied := false
 		for _, s := range i.AllowFrom {
-			if !Allowed(s, in.IngressSourceAllowlist) {
+			if !Allowed(s, allowlist) {
 				denied = true
 				break
 			}

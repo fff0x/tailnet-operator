@@ -21,7 +21,9 @@ Below the map the overview lists Tailnets, spokes, gateways, TailnetIngresses an
 The **Spokes** table counts what a waiting fragment would change (`+2 / −1`) instead of saying
 yes or no. The **Gateways** table has one row per `TailnetGateway` of this cluster and of every
 spoke that lets the hub look (see the page above); it shows `Ready` and `WorkloadCurrent`. The
-message of a stale gateway stands in the block above, next to the link that restarts it.
+message of a stale gateway stands in the block above, next to the link that restarts it. The
+**Ingresses** table marks an ingress "Broad source" when its sources name everyone or a whole
+class of nodes (`BroadSource=True`).
 
 ## Map
 

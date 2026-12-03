@@ -133,6 +133,17 @@ type PolicySpec struct {
 	// +kubebuilder:validation:items:MaxLength=253
 	// +kubebuilder:validation:items:Pattern=`^((group:|tag:|autogroup:)[^[:space:]]+|[^@[:space:]]+@[^@[:space:]]+)$`
 	IngressSourceAllowlist []string `json:"ingressSourceAllowlist,omitempty"`
+	// Patterns for a TailnetIngress that has at least one expose in mode l4, in place of
+	// ingressSourceAllowlist. Such an ingress forwards raw TCP: nothing but the grant decides who
+	// reaches the backend, so this list is usually narrower, e.g. without "autogroup:member".
+	// Omitted → ingressSourceAllowlist holds for every ingress. An ingress with HTTP exposes only
+	// always uses ingressSourceAllowlist. Only the cluster that renders the ingress reads this
+	// field; a hub checks spoke fragments against ingressSourceAllowlist.
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^((group:|tag:|autogroup:)[^[:space:]]+|[^@[:space:]]+@[^@[:space:]]+)$`
+	IngressSourceAllowlistL4 []string `json:"ingressSourceAllowlistL4,omitempty"`
 	// Sources a TailnetGrant may name besides groups and user references, which are always
 	// allowed. The only accepted entry is "autogroup:member": every person signed in to the
 	// tailnet. Empty → a grant with that source is not rendered (SourceNotAllowed). Only the
@@ -150,6 +161,25 @@ type PolicySpec struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('30s') && duration(self) <= duration('1h')",message="driftCheckInterval must be a duration from 30s to 1h"
 	DriftCheckInterval *metav1.Duration `json:"driftCheckInterval,omitempty"`
+}
+
+// IngressSources returns the allowlist that holds for a TailnetIngress and the name of the field
+// it comes from. l4 says whether the ingress has at least one expose in mode l4.
+func (p *PolicySpec) IngressSources(l4 bool) (allowlist []string, field string) {
+	if l4 && len(p.IngressSourceAllowlistL4) > 0 {
+		return p.IngressSourceAllowlistL4, "ingressSourceAllowlistL4"
+	}
+	return p.IngressSourceAllowlist, "ingressSourceAllowlist"
+}
+
+// HasL4 reports whether the ingress has at least one expose in mode l4 (the default mode).
+func (s *TailnetIngressSpec) HasL4() bool {
+	for _, e := range s.Exposes {
+		if e.Mode == "" || e.Mode == "l4" {
+			return true
+		}
+	}
+	return false
 }
 
 // SpokeRef is one spoke cluster the hub pulls a policy fragment from.

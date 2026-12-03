@@ -302,6 +302,20 @@ spec:
                       pattern: ^((group:|tag:|autogroup:)[^[:space:]]+|[^@[:space:]]+@[^@[:space:]]+)$
                       type: string
                     type: array
+                  ingressSourceAllowlistL4:
+                    description: |-
+                      Patterns for a TailnetIngress that has at least one expose in mode l4, in place of
+                      ingressSourceAllowlist. Such an ingress forwards raw TCP: nothing but the grant decides who
+                      reaches the backend, so this list is usually narrower, e.g. without "autogroup:member".
+                      Omitted → ingressSourceAllowlist holds for every ingress. An ingress with HTTP exposes only
+                      always uses ingressSourceAllowlist. Only the cluster that renders the ingress reads this
+                      field; a hub checks spoke fragments against ingressSourceAllowlist.
+                    items:
+                      maxLength: 253
+                      pattern: ^((group:|tag:|autogroup:)[^[:space:]]+|[^@[:space:]]+@[^@[:space:]]+)$
+                      type: string
+                    minItems: 1
+                    type: array
                   mode:
                     default: DryRun
                     description: |-

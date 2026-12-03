@@ -33,6 +33,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - `Tailnet` condition `NodeExpiry`: `False/NoExpiry` when a node without tags never expires. Such
   a device keeps the access of its person until somebody deletes it. The condition is a warning
   only and carries counts, no names.
+- `policy.ingressSourceAllowlistL4`: an optional, narrower allowlist for every `TailnetIngress`
+  with at least one expose in mode `l4`. Without the field nothing changes. The new condition
+  `BroadSource=True/Broad` marks an ingress whose `allowFrom` holds `*` or an `autogroup:` that
+  the allowlist admits; the console overview shows "Broad source" for it.
 
 ### Changed
 

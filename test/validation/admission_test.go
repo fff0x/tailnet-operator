@@ -339,6 +339,18 @@ func TestAdmission(t *testing.T) {
 				}
 			}
 		}
+		// ingressSourceAllowlistL4 is optional; when set it has at least one entry and the syntax
+		// of ingressSourceAllowlist.
+		for _, tc := range []struct {
+			list []any
+			ok   bool
+		}{{[]any{"group:*"}, true}, {[]any{"group:ops", "tag:ci", "alice@example.com"}, true}, {[]any{}, false}, {[]any{"everyone"}, false}} {
+			obj := templates["tailnet"].DeepCopy()
+			obj.Object["spec"].(map[string]any)["policy"].(map[string]any)["ingressSourceAllowlistL4"] = tc.list
+			if err := c.Create(ctx, obj, client.DryRunAll); (err == nil) != tc.ok || (err != nil && !apierrors.IsInvalid(err)) {
+				t.Fatalf("ingressSourceAllowlistL4=%v: accepted=%v, want %v: %v", tc.list, err == nil, tc.ok, err)
+			}
+		}
 		// driftCheckInterval is a duration from 30s to 1h, both ends included.
 		for _, tc := range []struct {
 			interval string

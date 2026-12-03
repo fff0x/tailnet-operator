@@ -96,7 +96,7 @@
     <thead><tr><th>Namespace</th><th>Name</th><th>Tailnet</th><th>Tag</th><th>Hosts</th><th>Ports</th><th>Allowed from</th><th>Ready</th></tr></thead>
     <tbody>{{range .}}<tr>
       <td><code>{{.Namespace}}</code></td><td><code>{{.Name}}</code></td><td><code>{{.Tailnet}}</code></td><td><code>{{or .Tag "—"}}</code></td>
-      <td>{{template "list" .Hosts}}</td><td>{{template "list" .Ports}}</td><td>{{template "list" .AllowFrom}}</td><td>{{template "state" .Ready}}</td>
+      <td>{{template "list" .Hosts}}</td><td>{{template "list" .Ports}}</td><td>{{template "list" .AllowFrom}}{{if .Broad}} <span class="badge" title="A source names everyone or a whole class of nodes">Broad source</span>{{end}}</td><td>{{template "state" .Ready}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No TailnetIngress.</p>{{end}}

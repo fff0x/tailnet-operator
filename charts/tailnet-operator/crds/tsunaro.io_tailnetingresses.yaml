@@ -387,8 +387,9 @@ spec:
                 format: date-time
                 type: string
               conditions:
-                description: 'Conditions: TagKnown, Registered, BackendsReachable,
-                  TLSReady, Ready.'
+                description: |-
+                  Conditions: TagKnown, Registered, BackendsReachable, TLSReady, Ready; BroadSource marks an
+                  ingress whose allowFrom admits everyone or a whole class of nodes.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

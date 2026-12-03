@@ -58,6 +58,7 @@ type spokeRow struct {
 type ingressRow struct {
 	Namespace, Name, Tailnet, Tag string
 	Hosts, Ports, AllowFrom       []string
+	Broad                         bool // BroadSource=True: a source names everyone or a class of nodes
 	Ready                         state
 }
 
@@ -163,6 +164,7 @@ func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error
 		in := &ins.Items[i]
 		o.Ingresses = append(o.Ingresses, ingressRow{Namespace: in.Namespace, Name: in.Name, Tailnet: in.Spec.TailnetRef.Name,
 			Tag: in.Status.Tag, Hosts: in.Status.Hosts, Ports: exposePorts(in), AllowFrom: maskUsers(in.Spec.AllowFrom),
+			Broad: meta.IsStatusConditionTrue(in.Status.Conditions, "BroadSource"),
 			Ready: condState(in.Status.Conditions, "Ready")})
 	}
 	for i := range sites.Items {

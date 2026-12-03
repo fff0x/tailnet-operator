@@ -34,9 +34,15 @@ group, the agent refuses its new connections and closes its open connections, wi
 to the backend. The agent checks once per second ([Grants § Expiry](grants.md#expiry) has the
 measurements). A peer that stays permitted keeps its connections.
 
+An L4 expose forwards raw TCP: the backend sees no identity, so the grant alone decides who
+connects. The admin can therefore keep a narrower allowlist for such ingresses in
+`Tailnet.spec.policy.ingressSourceAllowlistL4`. It holds for the whole ingress as soon as one
+expose is in mode `l4`, also next to HTTP exposes.
+
 | Condition | Meaning | Fix |
 | --- | --- | --- |
-| `PolicyGranted=False/PolicyDenied` | an `allowFrom` entry is outside the admin allowlist (`Tailnet.spec.policy.ingressSourceAllowlist`) | use an allowed principal (e.g. a `group:`), or ask the admin to widen the allowlist |
+| `PolicyGranted=False/PolicyDenied` | an `allowFrom` entry is outside the admin allowlist: `Tailnet.spec.policy.ingressSourceAllowlistL4` when the Tailnet sets it, otherwise `ingressSourceAllowlist`; the message names the field | use an allowed principal (e.g. a `group:`), or ask the admin to widen the allowlist |
+| `BroadSource=True/Broad` | `allowFrom` holds `*` or an `autogroup:` and the allowlist admits it: everyone in that class reaches the port. A mark, not a fault | name groups instead, or keep it on purpose |
 | `BackendsReachable=False` | `shop-db-rw:5432` does not answer from the agent pod | Service/port wrong, backend down, NetworkPolicy in the tenant namespace blocks the agent |
 | `TagKnown=False` | see egress table above | |
 | `Registered=False/WorkloadBlocked` | the agent pod is refused by a LimitRange/ResourceQuota/PodSecurity | raise `spec.resources` or `Tailnet.spec.proxy.resources` — see [Agent resources](install-operator.md#namespaces-with-a-limitrange) |

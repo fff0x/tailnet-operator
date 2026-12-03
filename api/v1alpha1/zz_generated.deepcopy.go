@@ -500,6 +500,11 @@ func (in *PolicySpec) DeepCopyInto(out *PolicySpec) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.IngressSourceAllowlistL4 != nil {
+		in, out := &in.IngressSourceAllowlistL4, &out.IngressSourceAllowlistL4
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.GrantSourceAllowlist != nil {
 		in, out := &in.GrantSourceAllowlist, &out.GrantSourceAllowlist
 		*out = make([]string, len(*in))

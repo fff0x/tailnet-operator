@@ -148,6 +148,46 @@ func TestRenderWithoutTagOwners(t *testing.T) {
 	}
 }
 
+// The rule: an L4 list, when set, replaces the general allowlist for an ingress marked L4 and for
+// no other. Without the list, the general allowlist holds for both.
+func TestRenderIngressSourceAllowlistL4(t *testing.T) {
+	in := Inputs{
+		IngressSourceAllowlist: []string{"group:*", "autogroup:member"},
+		Ingresses: []Ingress{
+			{Tag: "tag:ingress-ssh", AllowFrom: []string{"autogroup:member"}, Ports: []int32{22}, L4: true},
+			{Tag: "tag:ingress-web", AllowFrom: []string{"autogroup:member"}, Ports: []int32{443}},
+		},
+	}
+	_, sum, err := Render([]byte(base), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Grants != 2 || len(sum.Denied) != 0 {
+		t.Fatalf("without the L4 list: %+v", sum)
+	}
+	in.IngressSourceAllowlistL4 = []string{"group:*"}
+	out, sum, err := Render([]byte(base), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Grants != 1 || len(sum.Denied) != 1 || sum.Denied[0] != "tag:ingress-ssh" {
+		t.Fatalf("with the L4 list: %+v", sum)
+	}
+	if strings.Contains(string(out), "tcp:22") {
+		t.Fatalf("the L4 ingress was granted:\n%s", out)
+	}
+	// The same selection holds for a spoke's fragment.
+	_, fsum, err := RenderFragment(in)
+	if err != nil || fsum.Grants != 1 || len(fsum.Denied) != 1 {
+		t.Fatalf("fragment with the L4 list: %+v, %v", fsum, err)
+	}
+	// An L4 ingress with a source that the L4 list admits is rendered.
+	in.Ingresses[0].AllowFrom = []string{"group:ops"}
+	if _, sum, _ := Render([]byte(base), in); sum.Grants != 2 || len(sum.Denied) != 0 {
+		t.Fatalf("admitted L4 source: %+v", sum)
+	}
+}
+
 func TestRenderGuards(t *testing.T) {
 	if _, _, err := Render([]byte(`{"tagOwners": {}}`), inputs); !errors.Is(err, ErrEmpty) {
 		t.Fatalf("empty base: %v", err)

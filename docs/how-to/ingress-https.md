@@ -296,4 +296,7 @@ spec:
 ```
 
 `allowFrom: [autogroup:member]` needs `autogroup:*` in the admin allowlist; otherwise the admin adds
-the grant to the base policy.
+the grant to the base policy. Such an ingress carries `BroadSource=True/Broad`, and the console
+marks it "Broad source". An ingress that also has an expose in mode `l4` is checked against
+`policy.ingressSourceAllowlistL4` when the Tailnet sets that list
+([Expose a TCP service](ingress-tcp.md)).

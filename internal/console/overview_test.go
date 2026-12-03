@@ -64,6 +64,9 @@ func TestOverviewModel(t *testing.T) {
 	if strings.Join(in.AllowFrom, ",") != "group:staff,tag:ci,2 user(s)" || strings.Join(in.Ports, ",") != "443/http,22/l4" {
 		t.Fatalf("ingress %+v", in)
 	}
+	if in.Broad {
+		t.Fatal("ingress without the condition BroadSource is marked broad")
+	}
 	if o.Sites[0].Ready != (state{"NoGateway", "bad"}) || o.Sites[0].Prefixes[0] != "10.20.0.0/16" {
 		t.Fatalf("sites %+v", o.Sites)
 	}
@@ -97,6 +100,28 @@ func TestPolicyStateColours(t *testing.T) {
 	// The rule is about PolicyApplied only: another condition with a mode-like reason stays red.
 	if got := condState([]metav1.Condition{cond("Ready", "False", "DryRun")}, "Ready"); got.Class != "bad" {
 		t.Errorf("Ready=False/DryRun: %+v", got)
+	}
+}
+
+// The rule: the overview shows "Broad source" next to the sources of an ingress that carries
+// BroadSource=True, and of no other ingress.
+func TestOverviewBroadSource(t *testing.T) {
+	page := func(conds ...metav1.Condition) string {
+		objs := sampleObjects()
+		in := objs[1].(*tnv1.TailnetIngress)
+		in.Status.Conditions = append(in.Status.Conditions, conds...)
+		c := newTestConsole(t, nil, objs...)
+		sc := cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"users"}}), sessionCookie)
+		body, _ := io.ReadAll(c.do(t, http.MethodGet, "/", []*http.Cookie{sc}).Body)
+		return string(body)
+	}
+	if body := page(cond("BroadSource", "True", "Broad")); !strings.Contains(body, ">Broad source</span>") {
+		t.Error("overview lacks the mark for BroadSource=True")
+	}
+	for name, body := range map[string]string{"False/None": page(cond("BroadSource", "False", "None")), "no condition": page()} {
+		if strings.Contains(body, "Broad source") {
+			t.Errorf("%s: overview shows the mark", name)
+		}
 	}
 }
 
