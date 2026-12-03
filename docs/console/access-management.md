@@ -6,6 +6,11 @@ description: "Admins create, extend and revoke TailnetGrants; people request acc
 
 These pages exist only with `console.accessManagement.enabled`, see [Set up the console](setup.md#access-management). Every change goes to the [audit log](reference.md#audit-log) first.
 
+The audit log holds only what the console wrote. To make the console (and the ServiceAccounts you
+list) the only writers of grants and approvals, so that nothing bypasses the log and four-eyes
+approval, set the chart value `admissionPolicy.enabled`, see
+[Restrict who writes grants](../how-to/grants.md#restrict-who-writes-grants).
+
 ## Grants
 
 **Grants** lists every TailnetGrant in the cluster with target, ports, recipients, expiry and

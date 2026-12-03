@@ -1,0 +1,52 @@
+{{- $ap := .Values.admissionPolicy }}
+{{- if $ap.enabled }}
+{{- $name := printf "%s-grant-writers" (include "tailnet-operator.name" .) }}
+{{- $writers := list }}
+{{- if .Values.console.enabled }}
+{{- $writers = append $writers (include "tailnet-operator.consoleSubject" .) }}
+{{- end }}
+{{- range $ap.serviceAccounts }}
+{{- $writers = append $writers (printf "system:serviceaccount:%s:%s" .namespace .name) }}
+{{- end }}
+{{- if not $writers }}{{- fail "admissionPolicy.enabled=true needs a writer: set console.enabled=true or list a ServiceAccount in admissionPolicy.serviceAccounts" }}{{- end }}
+# RBAC says who may write a TailnetGrant; this policy says which identity it must be. A grant is
+# access to a port and bypasses the allowFrom of an ingress, so with the policy on, a person with
+# cluster-admin cannot create or change one by hand: grants come from the console or from the
+# listed ServiceAccounts (for example the one a GitOps controller applies with). Deleting stays
+# with RBAC, and an object that is being deleted may still be updated, so that the garbage
+# collector can finish a foreground deletion. To leave the policy in an emergency, delete the
+# binding.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "tailnet-operator.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [tsunaro.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [tailnetgrants]
+      - apiGroups: [tsunaro.io]
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: [tailnetaccessrequests/status]
+  validations:
+    - expression: >-
+        request.userInfo.username in {{ $writers | toJson }} ||
+        (request.operation == 'UPDATE' && has(oldObject.metadata.deletionTimestamp))
+      message: TailnetGrant and request approvals are written by the console or a ServiceAccount listed in admissionPolicy.serviceAccounts
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "tailnet-operator.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name | quote }}
+  validationActions: [Deny]
+{{- end }}

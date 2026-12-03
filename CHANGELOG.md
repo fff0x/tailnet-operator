@@ -37,6 +37,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   with at least one expose in mode `l4`. Without the field nothing changes. The new condition
   `BroadSource=True/Broad` marks an ingress whose `allowFrom` holds `*` or an `autogroup:` that
   the allowlist admits; the console overview shows "Broad source" for it.
+- Chart: `admissionPolicy.enabled` renders a `ValidatingAdmissionPolicy` with its binding. Only
+  the console's ServiceAccount and the ServiceAccounts in `admissionPolicy.serviceAccounts` may
+  then create or update a `TailnetGrant` and update the status of a `TailnetAccessRequest`.
+  Deleting stays with RBAC. Off by default; needs Kubernetes 1.30 or later.
 
 ### Changed
 

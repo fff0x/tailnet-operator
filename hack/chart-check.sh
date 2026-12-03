@@ -15,6 +15,18 @@ for version in 1.31.0 1.36.0; do
     --set monitoring.rules.enabled=true --set monitoring.dashboard.enabled=true |
     kubeconform -kubernetes-version "$version" -strict -ignore-missing-schemas -summary
 done
+# The admission policy without a writer would refuse every grant: the chart must not render it.
+if out=$(helm template tailnet-operator "$chart" --namespace chart-test --set admissionPolicy.enabled=true 2>&1); then
+  echo 'admissionPolicy.enabled=true without a writer rendered' >&2
+  exit 1
+elif [[ "$out" != *'admissionPolicy.enabled=true needs a writer'* ]]; then
+  echo "unexpected failure for admissionPolicy without a writer: $out" >&2
+  exit 1
+fi
+helm template tailnet-operator "$chart" --namespace chart-test --kube-version 1.31.0 --set admissionPolicy.enabled=true \
+  --set 'admissionPolicy.serviceAccounts[0].namespace=flux-system' --set 'admissionPolicy.serviceAccounts[0].name=kustomize-controller' \
+  --show-only templates/admission-policy.yaml |
+  kubeconform -kubernetes-version 1.31.0 -strict -summary
 # Missing Prometheus/Grafana schemas are deliberately skipped; contract tests inspect these templates.
 # This gate does not prove CRD admission, live scraping or Grafana import.
 for source in deploy/crds/*.yaml; do

@@ -35,6 +35,31 @@ to the port. It does not give a login: the database credentials stay with the ap
 `ingressSourceAllowlist` and the allowlist of a spoke. Do not delegate write access to this
 cluster-scoped kind to tenants ([Security model](../explanation/security-model.md#trust-model)).
 
+## Restrict who writes grants
+
+RBAC decides who may write a `TailnetGrant`, and `cluster-admin` may. With the chart value
+`admissionPolicy.enabled: true` the API server also checks the identity: only the console's
+ServiceAccount and the ServiceAccounts in `admissionPolicy.serviceAccounts` may create or update a
+grant and update the status of a `TailnetAccessRequest`. Everyone else gets "TailnetGrant and
+request approvals are written by the console or a ServiceAccount listed in
+admissionPolicy.serviceAccounts".
+
+```yaml
+admissionPolicy:
+  enabled: true
+  serviceAccounts:
+    - {namespace: flux-system, name: kustomize-controller}   # grants from Git
+```
+
+- Grants then come from the console or from Git through a listed ServiceAccount. `kubectl apply`
+  by a person is refused, also for `cluster-admin`.
+- Deleting stays with RBAC: whoever may delete a grant can still revoke it.
+- The chart refuses to render the policy without a writer (no console and an empty list).
+- The policy needs Kubernetes 1.30 or later.
+- A person who may write admission policies can remove this one. To leave it in an emergency,
+  delete the `ValidatingAdmissionPolicyBinding` `<name>-grant-writers`; the next Helm upgrade
+  restores it.
+
 ## Targets
 
 A grant has exactly one target: a tag or a list of prefixes.

@@ -117,6 +117,8 @@ See [compatibility](../../docs/reference/compatibility.md#http-extension-compati
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| admissionPolicy.enabled | bool | `false` | Render a ValidatingAdmissionPolicy with its binding (`validationActions: [Deny]`): only the console's ServiceAccount (with `console.enabled`) and the ServiceAccounts in `admissionPolicy.serviceAccounts` may create or update a TailnetGrant and update the status of a TailnetAccessRequest. Everyone else is refused, cluster-admin included. Deleting stays with RBAC. Needs Kubernetes 1.30 or later and at least one writer. To leave the policy in an emergency, delete the binding `<name>-grant-writers`. |
+| admissionPolicy.serviceAccounts | list | `[]` | ServiceAccounts that may write TailnetGrants besides the console, each as `{namespace, name}`: for example the ServiceAccount a GitOps controller applies with. |
 | agent.imagePullSecrets | list | `[]` | Default agent pull-secret names, e.g. [dockerconfig]. Tailnet.spec.proxy.imagePullSecrets overrides these. Secrets must exist in each agent namespace. |
 | agent.resources | object | `{"limits":{"memory":"128Mi"},"requests":{"cpu":"10m","memory":"32Mi"}}` | Default agent resource block, below CR spec.resources and Tailnet.spec.proxy.resources (no per-key merging). Set null to disable chart defaults; {} does not clear Helm defaults. Changes restart agents that inherit them. Tenant LimitRanges must admit these values. |
 | agentImage.digest | string | `""` | Agent digest. An entirely empty agentImage inherits the complete operator image, including its digest. |
