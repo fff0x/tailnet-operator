@@ -116,6 +116,12 @@ func (s *Server) grantOptions(ctx context.Context) ([]grantTailnet, error) {
 				Label: "site " + st.Name + " (" + shown + ")", Site: ps})
 		}
 		slices.SortFunc(gt.Targets, func(a, b grantTarget) int { return strings.Compare(a.Key, b.Key) })
+		// Every port once and ascending, whatever the source: two HTTP exposes share 443, and the
+		// rules of a spoke tag write a port with and without "tcp:".
+		for i := range gt.Targets {
+			slices.Sort(gt.Targets[i].Ports)
+			gt.Targets[i].Ports = slices.Compact(gt.Targets[i].Ports)
+		}
 		for _, u := range data.Users {
 			// The CRD takes a reference with exactly one "@" and no space, of at most 512 bytes.
 			if u.ProviderID == "" || strings.ContainsAny(u.ProviderID, "@ \t\r\n") || len(u.ProviderID) >= 512 {

@@ -12,6 +12,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   nothing for the grant and reports `Ready=False/SourceNotAllowed`. Apply the CRDs before use;
   revoke such grants before a rollback ([Compatibility](docs/reference/compatibility.md)).
 
+### Fixed
+
+- Console: the port list of a target names every TCP port once, in ascending order. Before, an
+  ingress with two HTTP exposes listed 443 twice, and a spoke tag listed a port once for each
+  way the live rules write it.
+
 ## [0.29.1] - 2026-12-02
 
 ### Changed

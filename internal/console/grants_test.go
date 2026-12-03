@@ -111,7 +111,7 @@ func TestGrantOptions(t *testing.T) {
 	for _, tg := range opts[0].Targets {
 		byKey[tg.Key] = tg
 	}
-	if in := byKey["lab/ingress/apps/wiki"]; in.Tag != "tag:wiki" || !slices.Equal(in.Ports, []int32{443, 22}) {
+	if in := byKey["lab/ingress/apps/wiki"]; in.Tag != "tag:wiki" || !slices.Equal(in.Ports, []int32{22, 443}) {
 		t.Errorf("ingress target %+v", in)
 	}
 	if sp := byKey["lab/spoke/tag:db-zeta-1"]; sp.Tag != "tag:db-zeta-1" || !slices.Equal(sp.Ports, []int32{5432}) {
