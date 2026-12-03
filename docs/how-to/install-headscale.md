@@ -110,6 +110,7 @@ not a version string; `spec.headscale.version` is an optional hint for diagnosti
 | `SplitDNS=True/Configured` | An agent's netmap shows `dns.nameservers.split.<zone>` → the gateway LoadBalancer IP |
 | `SplitDNS=False/Missing` / `Mismatch` | The zone is absent from the netmap, or resolves elsewhere; Headscale has no DNS API, so edit `dns.nameservers.split` by hand |
 | `SplitDNS=Unknown/CannotVerify` | No `TailnetGateway` binds this Tailnet, or no agent is online to observe the netmap |
+| `NodeExpiry=False/NoExpiry` | At least one user node (a node without tags) never expires; the message has the counts. A warning only: nothing else depends on it. Headscale 0.29 sets no expiry unless `node.expiry` is set in its configuration; `headscale nodes expire -i <id>` ends an existing node |
 | `UsersUnique=False/Duplicate` | Two Headscale users share a name (`status.userConflicts`, IDs in the message); Headscale rejects every policy write until one is removed (`headscale users destroy -i <id>`) |
 
 The split-DNS hint is the literal zone after the last placeholder label of `dns.ingressNameTemplate`:

@@ -30,6 +30,9 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   `policy.routeApprovers` stays required. A hub accepts a spoke fragment that declares a tag with
   an empty owner list. Set owners again before a rollback
   ([Compatibility](docs/reference/compatibility.md)).
+- `Tailnet` condition `NodeExpiry`: `False/NoExpiry` when a node without tags never expires. Such
+  a device keeps the access of its person until somebody deletes it. The condition is a warning
+  only and carries counts, no names.
 
 ### Changed
 

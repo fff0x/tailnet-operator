@@ -196,7 +196,7 @@ func (m *Metrics) deleteSpokes(tailnet string) {
 
 func conditionType(s string) string {
 	switch s {
-	case "Ready", "ApiKeyValid", "ApiReachable", "PolicyMode", "HeadscaleCompatible", "SplitDNS", "UsersUnique", "PolicyRendered", "PolicyApplied", "SpokesReady", "TagKnown", "Registered", "ServiceConflict", "RoutesGranted", "TargetsReachable", "BackendsReachable", "PolicyGranted", "TLSReady", "TLSCleanup", "RouteConflict", "UnmanagedOverlap", "Advertised", "Approved",
+	case "Ready", "ApiKeyValid", "ApiReachable", "PolicyMode", "HeadscaleCompatible", "SplitDNS", "UsersUnique", "NodeExpiry", "PolicyRendered", "PolicyApplied", "SpokesReady", "TagKnown", "Registered", "ServiceConflict", "RoutesGranted", "TargetsReachable", "BackendsReachable", "PolicyGranted", "TLSReady", "TLSCleanup", "RouteConflict", "UnmanagedOverlap", "Advertised", "Approved",
 		"RoutesInSync", "DNSReady", "StaleNodes", "ClusterDNSForward", "WorkloadCurrent", "ServiceReady":
 		return s
 	default:
@@ -205,7 +205,7 @@ func conditionType(s string) string {
 }
 func reason(s string) string {
 	switch s {
-	case "Error", "Unreachable", "Unhealthy", "Reachable", "Rejected", "Valid", "CannotVerify", "Database", "File", "ProbeFailed", "Unique", "Duplicate", "Incompatible", "Compatible", "NoTailnet", "NoAPIKey", "InvalidTag", "InvalidHostname", "InvalidDNSName", "PolicyUnreadable", "Unknown", "PolicyPending", "TagUnknown", "Known", "AuthKey", "Apply", "ListNodes", "Conflict", "NotRegistered", "Registered", "AllGranted", "RoutesMissing", "AllReachable", "NotReady", "Ready", "PolicyDenied", "Granted", "BaseMissing", "BaseInvalid", "PolicyEmpty", "Rendered", "DryRun", "PolicyModeFile", "InSync", "PolicyRejected", "ApplyFailed", "Applied", "Present", "NotAdvertised", "NotApproved", "NoGrant", "Configured", "Missing", "Mismatch",
+	case "Error", "Unreachable", "Unhealthy", "Reachable", "Rejected", "Valid", "CannotVerify", "Database", "File", "ProbeFailed", "Unique", "Duplicate", "Set", "NoExpiry", "Incompatible", "Compatible", "NoTailnet", "NoAPIKey", "InvalidTag", "InvalidHostname", "InvalidDNSName", "PolicyUnreadable", "Unknown", "PolicyPending", "TagUnknown", "Known", "AuthKey", "Apply", "ListNodes", "Conflict", "NotRegistered", "Registered", "AllGranted", "RoutesMissing", "AllReachable", "NotReady", "Ready", "PolicyDenied", "Granted", "BaseMissing", "BaseInvalid", "PolicyEmpty", "Rendered", "DryRun", "PolicyModeFile", "InSync", "PolicyRejected", "ApplyFailed", "Applied", "Present", "NotAdvertised", "NotApproved", "NoGrant", "Configured", "Missing", "Mismatch",
 		"TLSReady", "TLSConfigurationMissing", "TLSConfigurationInvalid", "TLSInvalidDNSName", "BridgeNameDenied",
 		"TLSSecretMissing", "TLSSecretInvalid", "TLSSecretConflict", "TLSSecretForbidden", "TLSSecretUnavailable",
 		"TLSCertificateInvalid", "TLSCertificateNotYetValid", "TLSCertificateExpired", "TLSCertificatePending",

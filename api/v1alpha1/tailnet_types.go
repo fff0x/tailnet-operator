@@ -395,7 +395,7 @@ type TailnetStatus struct {
 	// +optional
 	UserConflicts int32 `json:"userConflicts,omitempty"`
 	// Conditions: ApiReachable, ApiKeyValid, HeadscaleCompatible, PolicyMode, SplitDNS,
-	// UsersUnique, PolicyRendered, PolicyApplied, SpokesReady (only with policy.spokes).
+	// UsersUnique, NodeExpiry, PolicyRendered, PolicyApplied, SpokesReady (only with policy.spokes).
 	// +optional
 	// +listType=map
 	// +listMapKey=type

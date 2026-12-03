@@ -90,7 +90,7 @@ TailnetStatus is the observed state of the control server binding.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `apiKeyExpiresAt` | string | no | Expiry of the current working API key, drives the ApiKeyValid condition and its metric. Format `date-time`. |
-| `conditions[]` | []object | no | Conditions: ApiReachable, ApiKeyValid, HeadscaleCompatible, PolicyMode, SplitDNS, UsersUnique, PolicyRendered, PolicyApplied, SpokesReady (only with policy.spokes). |
+| `conditions[]` | []object | no | Conditions: ApiReachable, ApiKeyValid, HeadscaleCompatible, PolicyMode, SplitDNS, UsersUnique, NodeExpiry, PolicyRendered, PolicyApplied, SpokesReady (only with policy.spokes). |
 | `conditions[].lastTransitionTime` | string | yes | lastTransitionTime is the last time the condition transitioned from one status to another. This should be when the underlying condition changed. If that is not known, then using the time when the API field changed is acceptable. Format `date-time`. |
 | `conditions[].message` | string | yes | message is a human readable message indicating details about the transition. This may be an empty string. Max length 32768. |
 | `conditions[].observedGeneration` | integer | no | observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance. Range ≥ 0. Format `int64`. |

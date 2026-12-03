@@ -29,6 +29,8 @@ func TestPreflight(t *testing.T) {
 					waitCondition(t, ctx, name, "HeadscaleCompatible", status, reason)
 					waitCondition(t, ctx, name, "ApiReachable", metav1.ConditionTrue, "Reachable")
 					waitCondition(t, ctx, name, "SplitDNS", metav1.ConditionUnknown, "CannotVerify")
+					// The real node list is readable and holds no user node without expiry.
+					waitCondition(t, ctx, name, "NodeExpiry", metav1.ConditionTrue, "Set")
 					if mode == "database" {
 						waitCondition(t, ctx, name, "PolicyMode", metav1.ConditionTrue, "Database")
 					} else {

@@ -81,6 +81,37 @@ func userConditions(ctx context.Context, hs *headscale.Client, tn *tnv1.Tailnet)
 			len(names), strings.Join(ids, ",")))
 }
 
+// nodeExpiryCondition warns about user nodes that never expire. A user node is a node without tags;
+// a tagged node has no expiry by design. A person's device without expiry stays in the tailnet
+// with that person's rights until somebody deletes it, also after the person has left. The
+// condition is a warning only, and its message carries counts, never a node or user name.
+func nodeExpiryCondition(ctx context.Context, hs *headscale.Client, tn *tnv1.Tailnet) {
+	nodes, err := hs.ListNodes(ctx)
+	if err != nil {
+		setCond(&tn.Status.Conditions, tn.Generation, "NodeExpiry", metav1.ConditionUnknown, "CannotVerify",
+			"could not list Headscale nodes; check API reachability, key validity and Headscale logs")
+		return
+	}
+	users, never := 0, 0
+	for _, n := range nodes {
+		if len(n.Tags) > 0 {
+			continue
+		}
+		users++
+		if n.Expiry == nil || n.Expiry.IsZero() {
+			never++
+		}
+	}
+	if never == 0 {
+		setCond(&tn.Status.Conditions, tn.Generation, "NodeExpiry", metav1.ConditionTrue, "Set",
+			fmt.Sprintf("%d user node(s), each with an expiry", users))
+		return
+	}
+	setCond(&tn.Status.Conditions, tn.Generation, "NodeExpiry", metav1.ConditionFalse, "NoExpiry",
+		fmt.Sprintf("%d of %d user nodes have no expiry: such a device keeps its access until it is deleted; set node.expiry in the Headscale configuration and expire the existing nodes",
+			never, users))
+}
+
 // duplicateUsers returns the shared names (count only matters to callers) and the sorted IDs of
 // every user involved in a collision. Comparison is exact: Headscale matches tokens literally.
 func duplicateUsers(users []headscale.User) (names []string, ids []string) {

@@ -95,6 +95,8 @@ func TestTailnetReconcilePreflight(t *testing.T) {
 					_, _ = w.Write([]byte(`{"databaseConnectivity":` + tc.dbHealth + `}`))
 				case "/api/v1/user":
 					_, _ = w.Write([]byte(`{"users":[{"id":"1","name":"ops@example.test"}]}`))
+				case "/api/v1/node":
+					_, _ = w.Write([]byte(`{"nodes":[{"id":"1","name":"laptop"}]}`))
 				default:
 					t.Errorf("unexpected endpoint %s", req.URL.Path)
 					http.NotFound(w, req)
@@ -119,7 +121,7 @@ func TestTailnetReconcilePreflight(t *testing.T) {
 				t.Fatal(err)
 			}
 			for typ, want := range map[string]string{"PolicyMode": tc.modeReason, "HeadscaleCompatible": tc.compatibility,
-				"ApiKeyValid": "Valid", "ApiReachable": tc.reachable, "SplitDNS": "CannotVerify", "UsersUnique": "Unique"} {
+				"ApiKeyValid": "Valid", "ApiReachable": tc.reachable, "SplitDNS": "CannotVerify", "UsersUnique": "Unique", "NodeExpiry": "NoExpiry"} {
 				if got := condReason(tn.Status.Conditions, typ); got != want {
 					t.Errorf("%s=%s, want %s", typ, got, want)
 				}
@@ -129,8 +131,8 @@ func TestTailnetReconcilePreflight(t *testing.T) {
 					t.Errorf("%s called %d times", path, n)
 				}
 			}
-			if len(calls) != 6 {
-				t.Fatalf("expected health + key validity + three probes + user list; got %v", calls)
+			if len(calls) != 7 {
+				t.Fatalf("expected health + key validity + three probes + user list + node list; got %v", calls)
 			}
 		})
 	}

@@ -48,13 +48,15 @@ func New(baseURL, token string, observers ...Observer) *Client {
 
 // Node is the subset of a Headscale node the operator reads.
 type Node struct {
-	ID              string       `json:"id"`
-	MachineKey      string       `json:"machineKey"`
-	NodeKey         string       `json:"nodeKey"`
-	Name            string       `json:"name"`
-	GivenName       string       `json:"givenName"`
-	Online          bool         `json:"online"`
-	LastSeen        *time.Time   `json:"lastSeen"`
+	ID         string     `json:"id"`
+	MachineKey string     `json:"machineKey"`
+	NodeKey    string     `json:"nodeKey"`
+	Name       string     `json:"name"`
+	GivenName  string     `json:"givenName"`
+	Online     bool       `json:"online"`
+	LastSeen   *time.Time `json:"lastSeen"`
+	// Expiry is nil or the zero time for a node that never expires.
+	Expiry          *time.Time   `json:"expiry"`
 	IPAddresses     []string     `json:"ipAddresses"`
 	AvailableRoutes []string     `json:"availableRoutes"`
 	ApprovedRoutes  []string     `json:"approvedRoutes"`
