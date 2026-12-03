@@ -2,9 +2,10 @@
 // bar at the bottom of the window and fades the table's hidden edges. In the audit log it marks
 // the rows of the grant under the pointer. On the overview it adds tooltips to the map and reloads
 // the live parts periodically, each section on its own. On Grants and Requests it only checks:
-// when the list changed, a notice asks to reload, and the rows never move under the pointer.
-// Without the module the map keeps its native <title> tooltips, a table keeps its own scrollbar
-// and every page shows the state when it loaded. A check fetches the same server-rendered,
+// when the list changed, a notice asks to reload, and the rows never move under the pointer. On
+// the grant form it filters the people.
+// Without the module the map keeps its native <title> tooltips, a table keeps its own scrollbar,
+// every page shows the state when it loaded and the grant form lists all people. A check fetches the same server-rendered,
 // escaped page; it never runs its scripts.
 
 const root = document.querySelector("[data-poll]");
@@ -156,6 +157,35 @@ function mark(row) {
 }
 document.addEventListener("pointerover", (e) => mark(e.target.closest?.(rowSelector) ?? null));
 document.documentElement.addEventListener("pointerleave", () => mark(null));
+
+// The filter over a list of the grant form shows the entries whose text has every word typed,
+// whatever the case and the accents, and every ticked entry: a recipient that the form sends is
+// never hidden. The texts are read once; an entry changes only when its visibility does.
+// ponytail: every person is in the page and is compared on each input. That holds for some
+// thousand people; beyond, let the server search and send the matches.
+const fold = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+for (const box of document.querySelectorAll("[data-filter]")) {
+  const field = box.querySelector("input");
+  const count = box.querySelector("[data-filter-count]");
+  const list = document.getElementById(box.dataset.filter);
+  if (!field || !list) continue;
+  const entries = [...list.children].map((el) => ({ el, text: fold(el.textContent), tick: el.querySelector("input") }));
+  const apply = () => {
+    const words = fold(field.value).split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const { el, text, tick } of entries) {
+      const hide = !tick?.checked && !words.every((w) => text.includes(w));
+      if (el.hidden !== hide) el.hidden = hide;
+      if (!hide) shown++;
+    }
+    if (count) count.textContent = words.length ? `${shown} of ${entries.length} shown` : "";
+  };
+  field.addEventListener("input", apply);
+  // Enter in the filter would send the form.
+  field.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
+  box.hidden = false;
+  apply();
+}
 
 function say(text) {
   if (status) status.textContent = text;

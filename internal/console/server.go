@@ -84,7 +84,7 @@ func New(cfg Config, reader client.Reader, writer client.Client, log logr.Logger
 		return nil, err
 	}
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"overview", "access", "message", "grants", "grant_new", "audit", "requests", "spoke", "gateway"} {
+	for _, name := range []string{"overview", "access", "message", "grants", "grant_new", "grant_confirm", "audit", "requests", "spoke", "gateway"} {
 		files := []string{"assets/layout.html", "assets/" + name + ".html"}
 		if name == "overview" {
 			files = append(files, "assets/map.html")

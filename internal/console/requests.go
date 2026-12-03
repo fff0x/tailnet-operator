@@ -54,6 +54,16 @@ func userOptions(opts []grantTailnet, ref string) []grantTailnet {
 	return out
 }
 
+// simpleOptions keeps the simple targets, or with simple false the others: a target stands in
+// one mode of the request form.
+func simpleOptions(opts []grantTailnet, simple bool) []grantTailnet {
+	out := slices.Clone(opts)
+	for i := range out {
+		out[i].Targets = slices.DeleteFunc(slices.Clone(out[i].Targets), func(t grantTarget) bool { return t.Simple() != simple })
+	}
+	return out
+}
+
 // approvalsNeeded is 2 for a user's request under four-eyes approval, else 1; fourEyes is the
 // setting when the decision is made.
 func approvalsNeeded(spec tnv1.TailnetAccessRequestSpec, fourEyes bool) int {
@@ -411,8 +421,17 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 	s.render(w, http.StatusOK, "requests", page{Title: "Requests", Session: sess, Body: body})
 }
 
-func (s *Server) requestForm(sess *session) grantNewBody {
-	return grantNewBody{Path: "/requests", Self: true, FourEyes: s.fourEyes, Admin: sess.Role == roleAdmin, Durations: grantDurations}
+// requestForm is the request form in the mode asked for: simple unless mode is "advanced". The
+// simple form lists the simple targets and the advanced form the others, so a target of the
+// other mode is not chosen. The mode only decides what the form shows; requestCreate checks a
+// request of either mode alike.
+func (s *Server) requestForm(sess *session, mode string, opts []grantTailnet) grantNewBody {
+	body := grantNewBody{Path: "/requests", Self: true, Simple: mode != "advanced", FourEyes: s.fourEyes, Admin: sess.Role == roleAdmin,
+		Tailnets: simpleOptions(opts, mode != "advanced"), Durations: grantDurations}
+	if !body.Simple {
+		body.Form.Mode = "advanced"
+	}
+	return body
 }
 
 func (s *Server) requestNewPage(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -421,9 +440,12 @@ func (s *Server) requestNewPage(w http.ResponseWriter, r *http.Request, sess *se
 		s.message(w, r, http.StatusServiceUnavailable, "Requests unavailable", "The console cannot read the cluster state right now.")
 		return
 	}
-	body := s.requestForm(sess)
-	body.Tailnets = userOptions(opts, identityOf(sess)+"@")
-	s.prefill(&body, r.URL.Query().Get("target"))
+	body := s.requestForm(sess, r.URL.Query().Get("mode"), userOptions(opts, identityOf(sess)+"@"))
+	target := r.URL.Query().Get("target")
+	if _, tg := findTarget(body.Tailnets, target); tg == nil {
+		target = "" // a target of the other mode, or none
+	}
+	s.prefill(&body, target)
 	s.render(w, http.StatusOK, "grant_new", page{Title: "New request", Session: sess, Body: body})
 }
 
@@ -443,9 +465,10 @@ func (s *Server) requestCreate(w http.ResponseWriter, r *http.Request, sess *ses
 	f.Sources = []string{me + "@"}
 	spec, errs := buildGrantSpec(f, opts, s.now())
 	if len(errs) > 0 {
-		body := s.requestForm(sess)
-		body.Tailnets, body.Form, body.Errors = opts, f, errs
-		body.Tailnet, body.Target = findTarget(opts, f.Target)
+		body := s.requestForm(sess, f.Mode, opts)
+		f.Mode = body.Form.Mode
+		body.Form, body.Errors = f, errs
+		body.choose()
 		s.render(w, http.StatusBadRequest, "grant_new", page{Title: "New request", Session: sess, Body: body})
 		return
 	}

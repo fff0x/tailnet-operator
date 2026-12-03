@@ -183,8 +183,8 @@ func TestRequestRules(t *testing.T) {
 			t.Errorf("%s on %+v: applied %v", tc.req.Name, tc.g, got)
 		}
 	}
-	opts := []grantTailnet{{Name: "a", Recipients: []grantRecipient{{"u@", "U"}, {"group:x", "group:x"}}}, {Name: "b", Recipients: []grantRecipient{{"v@", "V"}}}}
-	if got := userOptions(opts, "u@"); len(got) != 1 || got[0].Name != "a" || !slices.Equal(got[0].Recipients, []grantRecipient{{"u@", "U"}}) {
+	opts := []grantTailnet{{Name: "a", Recipients: []grantRecipient{{"u@", "U", "person"}, {"group:x", "group:x", "group"}}}, {Name: "b", Recipients: []grantRecipient{{"v@", "V", "person"}}}}
+	if got := userOptions(opts, "u@"); len(got) != 1 || got[0].Name != "a" || !slices.Equal(got[0].Recipients, []grantRecipient{{"u@", "U", "person"}}) {
 		t.Errorf("user options %+v", got)
 	}
 	g := &tnv1.TailnetGrant{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{managedByLabel: managedBy}},
@@ -596,5 +596,63 @@ func TestConsoleMetrics(t *testing.T) {
 	<-done
 	if out := scrape(); !strings.Contains(out, "tailnet_console_audit_chain_breaks 1") {
 		t.Fatalf("break not counted:\n%s", out)
+	}
+}
+
+// A grant for everyone and the requests: a user's request names the user alone, a user's request
+// for everyone is not approved, and under four-eyes approval the confirmed grant of an admin is a
+// request that needs the Tailnet's permission when it is approved.
+func TestRequestsForEveryone(t *testing.T) {
+	c := newRequestConsole(t, false)
+	c.permitEveryone(t, true)
+	uma, ada, bea := c.as(t, "uma", false), c.as(t, "ada", true), c.as(t, "bea", true)
+	form := url.Values{"target": wikiForm["target"], "ports": wikiForm["ports"], "duration": wikiForm["duration"], "sources": {everyone}}
+	c.expect(t, "user request", c.post(t, "/requests", uma, form), http.StatusSeeOther)
+	own := c.latest(t)
+	if !slices.Equal(own.Spec.Sources, []string{c.id("uma") + "@"}) {
+		t.Fatalf("user request names %q", own.Spec.Sources)
+	}
+	// The request form offers everyone to nobody, not to an admin either.
+	for _, who := range [][]*http.Cookie{uma, ada} {
+		if strings.Contains(c.page(t, "/requests/new?mode=advanced&target=lab/ingress/apps/wiki", who), everyone) {
+			t.Error("request form offers everyone")
+		}
+	}
+	// A user's request for everyone, as kubectl could write it, is not approved.
+	forged := own.Spec
+	forged.Sources = []string{everyone}
+	if err := c.writer.Create(context.Background(), &tnv1.TailnetAccessRequest{ObjectMeta: metav1.ObjectMeta{Name: "request-forged"}, Spec: forged}); err != nil {
+		t.Fatal(err)
+	}
+	c.expect(t, "user request for everyone", c.post(t, "/requests/request-forged/approve", ada, nil), http.StatusConflict)
+	if len(c.consoleGrants(t)) != 0 {
+		t.Fatal("grant for everyone from a user's request")
+	}
+
+	// Four-eyes approval: the first POST asks, the confirmed one makes a request, another admin approves it.
+	c.fourEyes = true
+	resp := c.post(t, "/grants", ada, form)
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "Request grant for everyone") || len(c.requests(t)) != 2 {
+		t.Fatalf("confirmation page: %d, %d requests", resp.StatusCode, len(c.requests(t)))
+	}
+	form.Set("confirm", "yes")
+	c.expect(t, "confirmed", c.post(t, "/grants", ada, form), http.StatusSeeOther)
+	req := c.latest(t, own.Name, "request-forged")
+	if req.Spec.RequestedAs != requestedAsAdmin || !slices.Equal(req.Spec.Sources, []string{everyone}) || len(c.consoleGrants(t)) != 0 {
+		t.Fatalf("admin request %+v", req.Spec)
+	}
+	contains(t, "request list", c.page(t, "/requests", bea), []string{`Everyone signed in<span class="target__name">autogroup:member</span>`}, nil)
+	c.expect(t, "approval", c.post(t, "/requests/"+req.Name+"/approve", bea, nil), http.StatusSeeOther)
+	if gs := c.consoleGrants(t); len(gs) != 1 || !slices.Equal(gs[0].Spec.Sources, []string{everyone}) {
+		t.Fatalf("grants %+v", gs)
+	}
+	// The permission taken back before the approval: the request is no longer valid.
+	c.expect(t, "second request", c.post(t, "/grants", ada, form), http.StatusSeeOther)
+	late := c.latest(t, own.Name, "request-forged", req.Name)
+	c.permitEveryone(t, false)
+	c.expect(t, "approval without permission", c.post(t, "/requests/"+late.Name+"/approve", bea, nil), http.StatusConflict)
+	if r := c.request(t, late.Name); r.Status.Phase != "" || len(c.consoleGrants(t)) != 1 {
+		t.Fatalf("approved without permission: %+v", r.Status)
 	}
 }

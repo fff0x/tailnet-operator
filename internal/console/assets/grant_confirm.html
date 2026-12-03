@@ -1,0 +1,29 @@
+{{define "content"}}
+<h1>Confirm the grant for everyone</h1>
+<p class="notice notice--bad">This grant applies to every person who is signed in to the tailnet, now and later. A person keeps the access while their devices stay registered in Headscale. The grant bypasses the allowFrom of the ingress and the allowlist of a spoke.</p>
+{{if .Body.Target.Site}}<p class="notice">No agent stands in front of a site host. A connection that is open when the grant expires or is revoked stays open; only new connections are refused.</p>{{end}}
+<section class="panel">
+  <h2>The grant</h2>
+  <dl class="facts">
+    <dt>Tailnet</dt><dd><code>{{.Body.Grant.Tailnet}}</code></dd>
+    <dt>Target</dt><dd>{{.Body.Target.Label}}</dd>
+    <dt>Addresses</dt><dd>{{template "list" .Body.Grant.Target}}</dd>
+    <dt>Ports</dt><dd>{{template "list" .Body.Grant.Ports}}</dd>
+    <dt>Recipients</dt><dd>{{range .Body.Grant.Recipients}}<div>{{template "detail" .}}</div>{{end}}</dd>
+    <dt>Duration</dt><dd>{{.Body.Duration}}</dd>
+    <dt>Description</dt><dd>{{with .Body.Grant.Description}}{{.}}{{else}}<span class="muted">—</span>{{end}}</dd>
+  </dl>
+  {{if .Body.FourEyes}}<p class="notice">Four-eyes approval is on: this makes a request that another admin approves.</p>{{end}}
+  <form method="post" action="/grants" class="form">
+    <input type="hidden" name="confirm" value="yes">
+    <input type="hidden" name="target" value="{{.Body.Form.Target}}">
+    {{range .Body.Form.Picked}}<input type="hidden" name="ports" value="{{.}}">{{end}}
+    <input type="hidden" name="more_ports" value="{{.Body.Form.More}}">
+    <input type="hidden" name="prefixes" value="{{.Body.Form.Prefixes}}">
+    {{range .Body.Form.Sources}}<input type="hidden" name="sources" value="{{.}}">{{end}}
+    <input type="hidden" name="duration" value="{{.Body.Form.Duration}}">
+    <input type="hidden" name="description" value="{{.Body.Form.Description}}">
+    <p><button type="submit" class="button button--brand">{{if .Body.FourEyes}}Request grant for everyone{{else}}Create grant for everyone{{end}}</button> <a href="/grants">Cancel</a></p>
+  </form>
+</section>
+{{end}}

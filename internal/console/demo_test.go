@@ -45,6 +45,14 @@ func demoGateways(op *httptest.Server) {
 		switch {
 		case r.Method == http.MethodPost:
 			w.WriteHeader(http.StatusNoContent)
+		// The Tailnet "edge" has the people of "lab", an empty policy and no node.
+		case r.URL.Path == "/v1/tailnets/edge/users":
+			r.URL.Path = "/v1/tailnets/lab/users"
+			inner.ServeHTTP(w, r)
+		case r.URL.Path == "/v1/tailnets/edge/policy":
+			_, _ = w.Write([]byte(`{"policy":"{}"}`))
+		case r.URL.Path == "/v1/tailnets/edge/nodes":
+			_, _ = w.Write([]byte(`{"nodes":[]}`))
 		case r.URL.Path == "/v1/tailnets/lab/gateways":
 			_ = json.NewEncoder(w).Encode(gateways)
 		case r.URL.Path == "/v1/tailnets/lab/spokes/alpha/fragment":
@@ -66,7 +74,8 @@ func demoGateways(op *httptest.Server) {
 // changes its state every 15 seconds; the overview also shows a stale gateway and a spoke
 // fragment waiting for a release. Grant management is on with four-eyes approval, observation
 // every minute and a retention of 30 days; its audit
-// log lives in a temporary directory that the test removes when it stops. "?as=admin2" and
+// log lives in a temporary directory that the test removes when it stops. The Tailnet "lab"
+// permits grants for everyone, the Tailnet "edge" does not; both know 5,000 people. "?as=admin2" and
 // "?as=user" switch to the second admin Bob and the user Carol, "?as=admin" back. Stop with Ctrl-C.
 func TestDemo(t *testing.T) {
 	addr := os.Getenv("CONSOLE_DEMO")
@@ -74,6 +83,21 @@ func TestDemo(t *testing.T) {
 		t.Skip("CONSOLE_DEMO not set")
 	}
 	objs := sampleObjects()
+	objs[0].(*tnv1.Tailnet).Spec.Policy.GrantSourceAllowlist = []string{everyone}
+	// Two HTTP exposes share port 443: the forms list it once.
+	objs = append(objs, &tnv1.TailnetIngress{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "tools"},
+		Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"},
+			Exposes: []tnv1.Expose{{Name: "app", Mode: "http", Port: 443}, {Name: "pgweb", Mode: "http", Port: 443}, {Name: "ssh", Port: 22}}},
+		Status: tnv1.TailnetIngressStatus{Tag: "tag:tools", Hosts: []string{"tools.tail.example", "pgweb.tail.example"},
+			Conditions: []metav1.Condition{cond("Ready", "True", "Ready")}}})
+	// A second Tailnet that writes its policy and does not permit grants for everyone.
+	objs = append(objs, &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "edge"},
+		Spec:   tnv1.TailnetSpec{Server: "https://hs-edge.example", Policy: tnv1.PolicySpec{BaseConfigMap: "base", Mode: "Apply"}},
+		Status: tnv1.TailnetStatus{Version: "0.29.6", Conditions: []metav1.Condition{cond("PolicyApplied", "True", "Applied")}}},
+		&tnv1.TailnetIngress{ObjectMeta: metav1.ObjectMeta{Namespace: "edge", Name: "portal"},
+			Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "edge"}, Exposes: []tnv1.Expose{{Name: "web", Mode: "http", Port: 443}}},
+			Status: tnv1.TailnetIngressStatus{Tag: "tag:portal", Hosts: []string{"portal.edge.example"},
+				Conditions: []metav1.Condition{cond("Ready", "True", "Ready")}}})
 	for i := range 14 { // more than a list of the map shows one by one
 		status := "True"
 		if i == 13 {
@@ -105,9 +129,14 @@ func TestDemo(t *testing.T) {
 	people := []headscale.User{{ID: "1", Name: "Alice.Example@example.com", DisplayName: "Alice Example", ProviderID: c.idp.srv.URL + "/" + testSubject},
 		{ID: "2", Name: "bob", DisplayName: "Bob Example", ProviderID: c.id("bob")}, {ID: "3", Name: "carol", DisplayName: "Carol Example", ProviderID: c.id("carol")},
 		{ID: "4", Name: "dave"}}
-	for i := range 12 { // more recipients than the list of the grant form shows at once
-		name := fmt.Sprintf("staff-%02d", i)
-		people = append(people, headscale.User{ID: fmt.Sprint(10 + i), Name: name, DisplayName: "Staff " + name[6:], ProviderID: c.id(name)})
+	// As many people as a large company has: the grant form filters them.
+	first := []string{"Anna", "Björn", "Chloé", "Deniz", "Élodie", "Finn", "Greta", "Hüseyin", "Ines", "Jörg",
+		"Katarzyna", "Lars", "Merve", "Noël", "Øyvind", "Paula", "Quentin", "Rosa", "Søren", "Zoë"}
+	last := []string{"Müller", "Schmidt", "Yılmaz", "Dubois", "Kowalski", "Nguyen", "García", "Åkesson", "Weiß", "O'Brien"}
+	for i := range 5000 {
+		name := fmt.Sprintf("staff-%04d", i)
+		people = append(people, headscale.User{ID: fmt.Sprint(10 + i), Name: name, DisplayName: first[i%len(first)] + " " + last[i/len(first)%len(last)],
+			Email: name + "@example.com", ProviderID: c.id(name)})
 	}
 	users, _ := json.Marshal(people)
 	alice := c.idp.srv.URL + "/" + testSubject + "@"

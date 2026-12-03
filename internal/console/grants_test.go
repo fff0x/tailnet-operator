@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -111,22 +112,23 @@ func TestGrantOptions(t *testing.T) {
 	for _, tg := range opts[0].Targets {
 		byKey[tg.Key] = tg
 	}
-	if in := byKey["lab/ingress/apps/wiki"]; in.Tag != "tag:wiki" || !slices.Equal(in.Ports, []int32{22, 443}) {
+	if in := byKey["lab/ingress/apps/wiki"]; in.Tag != "tag:wiki" || !slices.Equal(in.Ports, []int32{22, 443}) || !in.Simple() ||
+		in.Kind != "Ingress" || in.Name != "apps/wiki" || !slices.Equal(in.Address, []string{"wiki.tail.example"}) || in.Exposes[443] != "web" {
 		t.Errorf("ingress target %+v", in)
 	}
-	if sp := byKey["lab/spoke/tag:db-zeta-1"]; sp.Tag != "tag:db-zeta-1" || !slices.Equal(sp.Ports, []int32{5432}) {
+	if sp := byKey["lab/spoke/tag:db-zeta-1"]; sp.Tag != "tag:db-zeta-1" || !slices.Equal(sp.Ports, []int32{5432}) || !sp.Simple() || !slices.Equal(sp.Address, []string{"tag:db-zeta-1"}) {
 		t.Errorf("spoke target %+v", sp)
 	}
-	if st := byKey["lab/site/office"]; st.Tag != "" || !slices.Equal(st.Site, []string{"10.20.0.0/16"}) || st.Ports != nil {
+	if st := byKey["lab/site/office"]; st.Tag != "" || !slices.Equal(st.Site, []string{"10.20.0.0/16"}) || st.Ports != nil || st.Simple() {
 		t.Errorf("site target %+v", st)
 	}
 	if len(byKey) != 3 {
 		t.Errorf("targets %v", opts[0].Targets)
 	}
-	if want := []grantRecipient{{aliceRef, "Alice A · alice@example.com"}, {"group:staff", "group:staff"}}; !slices.Equal(opts[0].Recipients, want) {
+	if want := []grantRecipient{{aliceRef, "Alice A · alice@example.com", "person"}, {"group:staff", "group:staff", "group"}}; !slices.Equal(opts[0].Recipients, want) || !opts[0].EveryoneOff {
 		t.Errorf("recipients %+v", opts[0].Recipients)
 	}
-	// The label is the text of an option and of a heading: a long site names its first three prefixes.
+	// The label is the text of a heading: a long site names its first three prefixes.
 	hosts := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "hosts"}, Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"},
 		Prefixes: []tnv1.GatewayPrefix{"10.9.0.1/32", "10.9.0.2/32", "10.9.0.3/32", "10.9.0.4/32", "10.9.0.5/32"}}}
 	if err := c.reader.(client.Client).Create(context.Background(), hosts); err != nil {
@@ -354,4 +356,269 @@ func TestLiveNoticeIgnoresClock(t *testing.T) {
 	if livePart(t, later) == livePart(t, page()) {
 		t.Errorf("an extension left the live part unchanged")
 	}
+}
+
+// permitEveryone sets whether the Tailnet lab permits a grant for everyone.
+func (c *testConsole) permitEveryone(t *testing.T, on bool) {
+	t.Helper()
+	var tn tnv1.Tailnet
+	if err := c.writer.Get(context.Background(), client.ObjectKey{Name: "lab"}, &tn); err != nil {
+		t.Fatal(err)
+	}
+	tn.Spec.Policy.GrantSourceAllowlist = nil
+	if on {
+		tn.Spec.Policy.GrantSourceAllowlist = []string{everyone}
+	}
+	if err := c.writer.Update(context.Background(), &tn); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// contains reports what of wants html lacks and what of absent it shows.
+func contains(t *testing.T, what, html string, wants, absent []string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(html, w) {
+			t.Errorf("%s lacks %q", what, w)
+		}
+	}
+	for _, a := range absent {
+		if strings.Contains(html, a) {
+			t.Errorf("%s shows %q", what, a)
+		}
+	}
+}
+
+// A target lists every TCP port once and ascending, whatever names it.
+func TestGrantTargetPorts(t *testing.T) {
+	c := newGrantConsole(t)
+	tools := &tnv1.TailnetIngress{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "tools"},
+		Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"},
+			Exposes: []tnv1.Expose{{Name: "app", Mode: "http", Port: 443}, {Name: "ssh", Port: 22}, {Name: "pgweb", Mode: "http", Port: 443}}},
+		Status: tnv1.TailnetIngressStatus{Tag: "tag:tools"}}
+	if err := c.writer.Create(context.Background(), tools); err != nil {
+		t.Fatal(err)
+	}
+	// Two rules name the port of the spoke tag, one with and one without the protocol.
+	op, _, _ := fakeOperator(t, `[]`, `"{\"grants\":[{\"src\":[\"group:staff\"],\"dst\":[\"tag:db-zeta-1\"],\"ip\":[\"tcp:5432\",\"80\"]},`+
+		`{\"src\":[\"group:staff\"],\"dst\":[\"tag:db-zeta-1\"],\"ip\":[\"5432\"]}]}"`)
+	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
+	opts, err := c.grantOptions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, in := findTarget(opts, "lab/ingress/apps/tools")
+	if in == nil || !slices.Equal(in.Ports, []int32{22, 443}) || in.Exposes[443] != "app, pgweb" || in.PortText() != "22, 443" {
+		t.Errorf("ingress target %+v", in)
+	}
+	if _, sp := findTarget(opts, "lab/spoke/tag:db-zeta-1"); sp == nil || !slices.Equal(sp.Ports, []int32{80, 5432}) {
+		t.Errorf("spoke target %+v", sp)
+	}
+	html := c.page(t, "/grants/new?target=lab/ingress/apps/tools", c.admin(t))
+	if strings.Count(html, `name="ports" value="443"`) != 1 || !strings.Contains(html, "443 · app, pgweb") {
+		t.Errorf("form does not list port 443 once with its exposes")
+	}
+}
+
+// A grant for everyone: offered only where the Tailnet permits it, alone, and written only after
+// a confirmation.
+func TestGrantForEveryone(t *testing.T) {
+	c := newGrantConsole(t)
+	admin := c.admin(t)
+	const wiki = "/grants/new?target=lab/ingress/apps/wiki"
+	form := url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"22", "443"}, "sources": {everyone}, "duration": {"8h"}}
+	// Without the permission the form names the field, and the server refuses the recipient.
+	contains(t, "form without permission", c.page(t, wiki, admin),
+		[]string{"Grants for everyone are off for this tailnet.", "<code>policy.grantSourceAllowlist</code>"}, []string{`value="autogroup:member"`})
+	resp := c.post(t, "/grants", admin, form)
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "Choose recipients from the list.") {
+		t.Fatalf("without permission: %d", resp.StatusCode)
+	}
+
+	c.permitEveryone(t, true)
+	opts, err := c.grantOptions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (grantRecipient{everyone, "Everyone signed in to the tailnet", "everyone"}); opts[0].Recipients[0] != want || opts[0].EveryoneOff {
+		t.Fatalf("recipients %+v", opts[0].Recipients)
+	}
+	for _, target := range []string{"lab/ingress/apps/wiki", "lab/spoke/tag:db-zeta-1", "lab/site/office"} {
+		contains(t, target, c.page(t, "/grants/new?target="+target, admin),
+			[]string{`name="sources" value="autogroup:member"> Everyone signed in to the tailnet`}, []string{"Grants for everyone are off"})
+	}
+	// Everyone stands alone.
+	mixed := url.Values{"target": form["target"], "ports": form["ports"], "sources": {everyone, aliceRef}, "duration": form["duration"]}
+	resp = c.post(t, "/grants", admin, mixed)
+	body, _ = io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "choose it alone") {
+		t.Errorf("everyone with another recipient: %d", resp.StatusCode)
+	}
+
+	// The first POST only asks; nothing is recorded and nothing is written.
+	resp = c.post(t, "/grants", admin, form)
+	body, _ = io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("confirmation page: %d", resp.StatusCode)
+	}
+	contains(t, "confirmation page", string(body), []string{"Confirm the grant for everyone", "This grant applies to every person who is signed in to the tailnet, now and later.",
+		`Everyone signed in<span class="target__name">autogroup:member</span>`, "<code>tag:wiki</code>", "<code>tcp:22</code>", "<code>tcp:443</code>", "8 hours",
+		`name="confirm" value="yes"`, `name="ports" value="22"`, `name="sources" value="autogroup:member"`, "Create grant for everyone"},
+		[]string{"No agent stands in front of a site host."})
+	writePreview(t, "grant-confirm.html", string(body))
+	if st := c.audit.state(context.Background()); len(c.consoleGrants(t)) != 0 || len(st.Entries) != 0 {
+		t.Fatalf("unconfirmed: %d grants, audit %q", len(c.consoleGrants(t)), actions(st))
+	}
+	form.Set("confirm", "yes")
+	if resp := c.post(t, "/grants", admin, form); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("confirmed: %d", resp.StatusCode)
+	}
+	gs := c.consoleGrants(t)
+	if len(gs) != 1 || !slices.Equal(gs[0].Spec.Sources, []string{everyone}) || !slices.Equal(gs[0].Spec.Ports, []int32{22, 443}) {
+		t.Fatalf("grants %+v", gs)
+	}
+	if got := actions(c.audit.state(context.Background())); !slices.Equal(got, []string{"grant.create"}) {
+		t.Errorf("audit %q", got)
+	}
+	contains(t, "grant list", c.page(t, "/grants", admin), []string{`Everyone signed in<span class="target__name">autogroup:member</span>`}, nil)
+
+	// A site target: the confirmation page carries the note on open connections.
+	site := url.Values{"target": {"lab/site/office"}, "prefixes": {"10.20.30.5"}, "ports": {"3389"}, "sources": {everyone}, "duration": {"1h"}}
+	body, _ = io.ReadAll(c.post(t, "/grants", admin, site).Body)
+	contains(t, "confirmation page of a site", string(body), []string{"No agent stands in front of a site host.", "<code>10.20.30.5/32</code>"}, nil)
+	if len(c.consoleGrants(t)) != 1 {
+		t.Error("unconfirmed site grant written")
+	}
+}
+
+// manyPorts is the live policy of TestGrantForms: tag:api-zeta-2 has one port, tag:many-zeta-3
+// has 17, and tag:db-zeta-1 (a node's tag) has no rule.
+func manyPorts() string {
+	var many []string
+	for p := range 17 {
+		many = append(many, `\"tcp:`+strconv.Itoa(9000+p)+`\"`)
+	}
+	return `"{\"grants\":[{\"src\":[\"group:staff\"],\"dst\":[\"tag:api-zeta-2\"],\"ip\":[\"tcp:8443\"]},` +
+		`{\"src\":[\"group:staff\"],\"dst\":[\"tag:many-zeta-3\"],\"ip\":[` + strings.Join(many, ",") + `]}]}"`
+}
+
+// The forms: known ports stand in a list to tick, a target stands in one mode of the request
+// form, and only the advanced request offers a site.
+func TestGrantForms(t *testing.T) {
+	c := newRequestConsole(t, false)
+	op, _, _ := fakeOperator(t, `[{"id":"1","name":"uma","displayName":"Uma Example","providerId":"`+c.id("uma")+`"}]`, manyPorts())
+	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
+	uma, ada := c.as(t, "uma", false), c.as(t, "ada", true)
+	const siteNote = "No agent stands in front of a site host."
+	const keeps = "A grant has at most 16 ports; it keeps this list and does not follow the target."
+	const module = `<script type="module" src="/static/console.js"></script>`
+	for _, tc := range []struct {
+		name, path    string
+		who           []*http.Cookie
+		wants, absent []string
+	}{
+		{"simple targets", "/requests/new", uma,
+			[]string{`href="/requests/new?target=lab%2Fingress%2Fapps%2Fwiki"`, "<code>tag:api-zeta-2</code>", "<code>tag:many-zeta-3</code>",
+				`href="/requests/new?mode=advanced">Advanced request</a>. For a host in a site network or a target without known ports.`},
+			[]string{"office", "tag:db-zeta-1", "2. Access to"}},
+		{"simple form", "/requests/new?target=lab/ingress/apps/wiki", uma,
+			[]string{`type="checkbox" name="ports" value="22" checked> 22 · ssh`, `type="checkbox" name="ports" value="443" checked> 443 · web`,
+				`name="mode" value=""`, `href="/requests/new?mode=advanced">Advanced request</a>`, "Recipient: Uma Example (you)"},
+			[]string{`type="hidden" name="ports"`, `id="ports"`, "more_ports", `name="prefixes"`, siteNote, "Tick at most", keeps, "people-filter"}},
+		{"simple form, 17 ports", "/requests/new?target=lab/spoke/tag:many-zeta-3", uma,
+			[]string{`type="checkbox" name="ports" value="9000"> 9000`, `value="9016"> 9016`, "Tick at most 16 ports."}, []string{" checked", `id="ports"`}},
+		// A target of the other mode is not chosen, without an error.
+		{"simple form, site", "/requests/new?target=lab/site/office", uma, []string{"Advanced request"}, []string{"2. Access to", "Choose a target from the list.", "office"}},
+		{"simple form, no port", "/requests/new?target=lab/spoke/tag:db-zeta-1", uma, nil, []string{"2. Access to"}},
+		{"advanced targets", "/requests/new?mode=advanced", uma,
+			[]string{"<code>office</code>", "<code>tag:db-zeta-1</code>", "not known", `href="/requests/new?mode=advanced&amp;target=lab%2Fsite%2Foffice"`,
+				`href="/requests/new">Simple request</a>. For an ingress or a spoke target with known ports.`},
+			[]string{"apps/wiki", "tag:api-zeta-2", "tag:many-zeta-3"}},
+		{"advanced form, known ports", "/requests/new?mode=advanced&target=lab/ingress/apps/wiki", uma, nil, []string{"2. Access to", "Choose a target from the list."}},
+		{"advanced form, site", "/requests/new?mode=advanced&target=lab/site/office", uma,
+			[]string{`name="prefixes" value="10.20.0.0/16"`, `id="ports" name="ports" value=""`, siteNote, `name="mode" value="advanced"`}, []string{`type="checkbox"`}},
+		{"advanced form, no port", "/requests/new?mode=advanced&target=lab/spoke/tag:db-zeta-1", uma,
+			[]string{`id="ports" name="ports" value=""`, "The target has no known port."}, []string{`type="checkbox"`}},
+		{"admin form", "/grants/new?target=lab/ingress/apps/wiki&people=um", ada,
+			[]string{`type="checkbox" name="ports" value="443" checked> 443 · web`, `id="more_ports" name="more_ports" value=""`,
+				"Comma-separated. Ports that the target does not list. " + keeps, ">Everyone</h3>", ">Groups</h3>", ">People</h3>",
+				`<div class="filter" data-filter="people" hidden>`, `<input id="people-filter" name="people" type="search" autocomplete="off" value="um">`, `<div class="choices" id="people">`},
+			[]string{siteNote, `name="mode"`, "Advanced request", "Tick at most", "At most 16. The grant keeps"}},
+		{"admin form, site", "/grants/new?target=lab/site/office", ada, []string{siteNote, `name="prefixes"`}, nil},
+		{"admin form, 17 ports", "/grants/new?target=lab/spoke/tag:many-zeta-3", ada,
+			[]string{`value="9000"> 9000`, "more_ports", "Tick at most 16 ports."}, []string{`value="9000" checked`}},
+	} {
+		html := c.page(t, tc.path, tc.who)
+		contains(t, tc.name, html, tc.wants, tc.absent)
+		// The page module is the only script; without it the forms work as they are sent.
+		if strings.Count(html, "<script") != 1 || !strings.Contains(html, module) {
+			t.Errorf("%s: scripts other than the page module", tc.name)
+		}
+		writePreview(t, "form-"+strings.NewReplacer(" ", "-", ",", "").Replace(tc.name)+".html", html)
+	}
+	// An error shows the form of the mode that was sent.
+	resp := c.post(t, "/requests", uma, url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"0"}, "duration": {"8h"}})
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("simple request with a wrong port: %d", resp.StatusCode)
+	}
+	contains(t, "error in the simple form", string(body), []string{`type="checkbox" name="ports" value="22"> 22 · ssh`, "is not a TCP port", `name="mode" value=""`}, nil)
+	resp = c.post(t, "/requests", uma, url.Values{"target": {"lab/site/office"}, "mode": {"advanced"}, "prefixes": {"10.99.0.1"}, "ports": {"22"}, "duration": {"8h"}})
+	body, _ = io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("advanced request outside the site: %d", resp.StatusCode)
+	}
+	contains(t, "error in the advanced form", string(body), []string{"outside the site", `name="mode" value="advanced"`, `name="prefixes" value="10.99.0.1"`, `value="22"`}, nil)
+	// A port that is not ticked is not in the request.
+	c.expect(t, "request without port 22", c.post(t, "/requests", uma,
+		url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"443"}, "duration": {"8h"}}), http.StatusSeeOther)
+	if req := c.latest(t); !slices.Equal(req.Spec.Ports, []int32{443}) {
+		t.Errorf("request %+v", req.Spec)
+	}
+	// The mode decides what the form shows, not what the server accepts: a site request passes
+	// without the mode.
+	c.expect(t, "site request", c.post(t, "/requests", uma,
+		url.Values{"target": {"lab/site/office"}, "prefixes": {"10.20.30.5"}, "ports": {"3389"}, "duration": {"1h"}}), http.StatusSeeOther)
+	// The admin's form merges the ticked ports and the other ports.
+	c.expect(t, "admin grant", c.post(t, "/grants", ada, url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"443"}, "more_ports": {"8080, 22"},
+		"sources": {c.id("uma") + "@"}, "duration": {"8h"}}), http.StatusSeeOther)
+	if gs := c.consoleGrants(t); len(gs) != 1 || !slices.Equal(gs[0].Spec.Ports, []int32{22, 443, 8080}) {
+		t.Errorf("admin grant %+v", gs)
+	}
+}
+
+// The grant form carries 5,000 people: every person is in the page to tick, with the filter
+// above them.
+func TestGrantFormManyPeople(t *testing.T) {
+	c := newGrantConsole(t)
+	op, _, _ := fakeOperator(t, manyPeople(5000), `"{}"`)
+	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
+	html := c.page(t, "/grants/new?target=lab/ingress/apps/wiki", c.admin(t))
+	if n := strings.Count(html, `name="sources" value="https://id.example/`); n != 5000 {
+		t.Errorf("%d people in the form", n)
+	}
+	if !strings.Contains(html, `data-filter="people" hidden>`) || len(html) > 2<<20 {
+		t.Errorf("no filter, or a page of %d bytes", len(html))
+	}
+}
+
+// manyPeople is the user list of a Headscale with n people who signed in with the identity
+// provider; person 4321 of 5000 is "Zoë Müller-4321".
+func manyPeople(n int) string {
+	var b strings.Builder
+	b.WriteString("[")
+	for i := range n {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		name := "Staff " + strconv.Itoa(i)
+		if i == 4321 {
+			name = "Zoë Müller-4321"
+		}
+		b.WriteString(`{"id":"` + strconv.Itoa(i+1) + `","name":"u` + strconv.Itoa(i) + `","displayName":"` + name + `","email":"u` + strconv.Itoa(i) +
+			`@example.com","providerId":"https://id.example/` + strconv.Itoa(100000+i) + `"}`)
+	}
+	b.WriteString("]")
+	return b.String()
 }

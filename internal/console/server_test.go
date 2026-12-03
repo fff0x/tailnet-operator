@@ -40,8 +40,8 @@ func TestStaticAssetsAndHealth(t *testing.T) {
 }
 
 // The page module is the only script, it is loaded by every page with a table (the overview,
-// Grants, Requests, My access and the audit log), and the CSP admits no other source. The forms
-// never load it.
+// Grants, Requests, My access, the audit log and the two forms), and the CSP admits no other
+// source.
 func TestScriptOnPagesWithTables(t *testing.T) {
 	if !strings.Contains(contentSecurityPolicy, "script-src 'self';") || strings.Contains(contentSecurityPolicy, "unsafe") {
 		t.Fatalf("CSP %q", contentSecurityPolicy)
@@ -50,7 +50,7 @@ func TestScriptOnPagesWithTables(t *testing.T) {
 	admin := c.admin(t)
 	const tag = `<script type="module" src="/static/console.js"></script>`
 	for path, want := range map[string]bool{"/": true, "/grants": true, "/requests": true,
-		"/access": true, "/grants/new": false, "/requests/new": false, "/audit": true} {
+		"/access": true, "/grants/new": true, "/requests/new": true, "/audit": true} {
 		body, _ := io.ReadAll(c.do(t, http.MethodGet, path, admin).Body)
 		if strings.Contains(string(body), tag) != want || strings.Count(string(body), "<script") != map[bool]int{true: 1}[want] {
 			t.Errorf("%s: script present = %t, want %t", path, !want, want)
@@ -136,11 +136,13 @@ func TestGrantPagesEscapeAndLog(t *testing.T) {
 	}
 	c.post(t, "/grants", admin, url.Values{"target": {"lab/site/office"}, "prefixes": {"10.99.0.0/24"}, "ports": {"x"}, "duration": {"1h"}})
 	pages := map[string][]string{
-		"/grants":     {`Alice A<span class="target__name">` + aliceRef + "</span>", "&lt;img src=x", "from-git", "Git or kubectl", "Revoke", "24h 00m"},
-		"/grants/new": {"ingress apps/wiki (tag:wiki)", "spoke zeta tag:db-zeta-1", "site office (10.20.0.0/16)"},
-		"/grants/new?target=lab/ingress/apps/wiki": {`name="ports" value="22, 443"`, "Alice A · alice@example.com", "group:staff"},
-		"/grants/new?target=lab/site/office":       {`name="prefixes" value="10.20.0.0/16"`},
-		"/audit":                                   {"intact", "grant.create", testName, "&lt;img src=x", ` data-grant="console-`},
+		"/grants": {`Alice A<span class="target__name">` + aliceRef + "</span>", "&lt;img src=x", "from-git", "Git or kubectl", "Revoke", "24h 00m"},
+		"/grants/new": {"<code>apps/wiki</code>", "<code>wiki.tail.example</code>", "22, 443", "<code>tag:db-zeta-1</code>", "<code>10.20.0.0/16</code>",
+			`href="/grants/new?target=lab%2Fsite%2Foffice"`},
+		"/grants/new?target=lab/ingress/apps/wiki": {`name="ports" value="443" checked> 443 · web`, "Alice A · alice@example.com", "group:staff",
+			"Choose another target"},
+		"/grants/new?target=lab/site/office": {`name="prefixes" value="10.20.0.0/16"`, `id="ports" name="ports" value=""`},
+		"/audit":                             {"intact", "grant.create", testName, "&lt;img src=x", ` data-grant="console-`},
 	}
 	for path, wants := range pages {
 		resp := c.do(t, http.MethodGet, path, admin)

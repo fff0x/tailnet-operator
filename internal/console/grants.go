@@ -26,6 +26,9 @@ const (
 	managedByLabel = "app.kubernetes.io/managed-by"
 	managedBy      = "tailnet-console"
 	maxListItems   = 16 // sources, ports and prefixes, as the CRD allows
+	// everyone is the one recipient that is not a person or a group: every person signed in to
+	// the tailnet. A Tailnet must permit it in policy.grantSourceAllowlist.
+	everyone = "autogroup:member"
 )
 
 // grantDurations are the only lifetimes the console offers; 0 is permanent.
@@ -38,22 +41,52 @@ var grantDurations = []struct {
 }
 
 // grantTarget is one destination a grant may name: an ingress, a spoke tag or addresses inside a
-// site. Key is the form value.
+// site. Key is the form value. Kind, Name and Address are the columns of the target table.
 type grantTarget struct {
 	Key, Tailnet, Label string
-	Tag                 string   // ingress or spoke tag; empty for a site
-	Site                []string // the site's prefixes, within which the grant's prefixes must lie
-	Ports               []int32  // the target's current ports, the form's default
+	Kind, Name          string
+	Address             []string         // an ingress's hosts, else the tag or the site's prefixes
+	Tag                 string           // ingress or spoke tag; empty for a site
+	Site                []string         // the site's prefixes, within which the grant's prefixes must lie
+	Ports               []int32          // the target's current ports, each once and ascending
+	Exposes             map[int32]string // an ingress's expose names by port
 }
 
-type grantRecipient struct{ Value, Label string }
+// Simple tells whether a request for the target needs nothing typed: a tag with known ports,
+// which the form lists to tick. A site needs addresses, and a target without known ports needs
+// ports; the advanced request offers those.
+func (t grantTarget) Simple() bool { return t.Tag != "" && len(t.Ports) > 0 }
+
+// PortText lists the target's ports for a table cell and a sentence.
+func (t grantTarget) PortText() string {
+	var out []string
+	for _, p := range t.Ports {
+		out = append(out, strconv.Itoa(int(p)))
+	}
+	return strings.Join(out, ", ")
+}
+
+// grantRecipient is one source a grant may name. Kind is "everyone", "group" or "person".
+type grantRecipient struct{ Value, Label, Kind string }
 
 // grantTailnet is what a grant on one policy-owning Tailnet may name.
 type grantTailnet struct {
-	Name       string
-	Targets    []grantTarget
-	Recipients []grantRecipient
-	Problem    bool // the console API gave no users or policy: no recipients, no spoke tags
+	Name        string
+	Targets     []grantTarget
+	Recipients  []grantRecipient
+	Problem     bool // the console API gave no users or policy: no recipients, no spoke tags
+	EveryoneOff bool // the Tailnet's policy.grantSourceAllowlist does not permit a grant for everyone
+}
+
+// Of lists the recipients of one kind, for the blocks of the form.
+func (gt grantTailnet) Of(kind string) []grantRecipient {
+	var out []grantRecipient
+	for _, r := range gt.Recipients {
+		if r.Kind == kind {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // grantOptions lists every Tailnet that owns its policy with its targets and recipients. The form
@@ -90,15 +123,26 @@ func (s *Server) grantOptions(ctx context.Context) ([]grantTailnet, error) {
 			}
 			hubTags[in.Status.Tag] = true
 			var ports []int32
+			names := map[int32]string{}
 			for _, e := range in.Spec.Exposes {
 				ports = append(ports, e.Port)
+				if names[e.Port] != "" {
+					names[e.Port] += ", "
+				}
+				names[e.Port] += e.Name
+			}
+			address := in.Status.Hosts
+			if len(address) == 0 {
+				address = []string{in.Status.Tag}
 			}
 			gt.Targets = append(gt.Targets, grantTarget{Key: tn.Name + "/ingress/" + in.Namespace + "/" + in.Name, Tailnet: tn.Name,
-				Label: "ingress " + in.Namespace + "/" + in.Name + " (" + in.Status.Tag + ")", Tag: in.Status.Tag, Ports: ports})
+				Label: "ingress " + in.Namespace + "/" + in.Name + " (" + in.Status.Tag + ")", Tag: in.Status.Tag, Ports: ports, Exposes: names,
+				Kind: "Ingress", Name: in.Namespace + "/" + in.Name, Address: address})
 		}
 		for _, st := range spokeTags(tn, hubTags, data, rules) {
 			gt.Targets = append(gt.Targets, grantTarget{Key: tn.Name + "/spoke/" + st.tag, Tailnet: tn.Name,
-				Label: "spoke " + st.spoke + " " + st.tag, Tag: st.tag, Ports: tcpPortNumbers(st.ports)})
+				Label: "spoke " + st.spoke + " " + st.tag, Tag: st.tag, Ports: tcpPortNumbers(st.ports),
+				Kind: "Spoke", Name: st.spoke, Address: []string{st.tag}})
 		}
 		for _, st := range sites.Items {
 			if st.Spec.TailnetRef.Name != tn.Name || len(st.Spec.Prefixes) == 0 {
@@ -113,7 +157,7 @@ func (s *Server) grantOptions(ctx context.Context) ([]grantTailnet, error) {
 				shown = strings.Join(ps[:3], ", ") + " and " + strconv.Itoa(len(ps)-3) + " more"
 			}
 			gt.Targets = append(gt.Targets, grantTarget{Key: tn.Name + "/site/" + st.Name, Tailnet: tn.Name,
-				Label: "site " + st.Name + " (" + shown + ")", Site: ps})
+				Label: "site " + st.Name + " (" + shown + ")", Site: ps, Kind: "Site", Name: st.Name, Address: []string{shown}})
 		}
 		slices.SortFunc(gt.Targets, func(a, b grantTarget) int { return strings.Compare(a.Key, b.Key) })
 		// Every port once and ascending, whatever the source: two HTTP exposes share 443, and the
@@ -131,7 +175,7 @@ func (s *Server) grantOptions(ctx context.Context) ([]grantTailnet, error) {
 			if u.Email != "" {
 				label += " · " + u.Email
 			}
-			gt.Recipients = append(gt.Recipients, grantRecipient{Value: u.ProviderID + "@", Label: label})
+			gt.Recipients = append(gt.Recipients, grantRecipient{Value: u.ProviderID + "@", Label: label, Kind: "person"})
 		}
 		slices.SortFunc(gt.Recipients, func(a, b grantRecipient) int { return strings.Compare(a.Label, b.Label) })
 		var names []string
@@ -140,7 +184,13 @@ func (s *Server) grantOptions(ctx context.Context) ([]grantTailnet, error) {
 		}
 		slices.Sort(names)
 		for _, g := range names {
-			gt.Recipients = append(gt.Recipients, grantRecipient{Value: g, Label: g})
+			gt.Recipients = append(gt.Recipients, grantRecipient{Value: g, Label: g, Kind: "group"})
+		}
+		// Everyone comes first, and only where the Tailnet permits it. Without the directory the
+		// form offers no recipient at all.
+		gt.EveryoneOff = !slices.Contains(tn.Spec.Policy.GrantSourceAllowlist, everyone)
+		if !gt.EveryoneOff && !gt.Problem {
+			gt.Recipients = slices.Insert(gt.Recipients, 0, grantRecipient{Value: everyone, Label: "Everyone signed in to the tailnet", Kind: "everyone"})
 		}
 		out = append(out, gt)
 	}
@@ -170,14 +220,18 @@ func findTarget(opts []grantTailnet, key string) (*grantTailnet, *grantTarget) {
 	return nil, nil
 }
 
-// grantForm is a submitted or prefilled form; the page shows it again with its errors.
+// grantForm is a submitted or prefilled form; the page shows it again with its errors. Ports is
+// every port the form sent: Picked, the ticked or hidden ones, and More, the text field.
 type grantForm struct {
 	Target      string
 	Ports       string
+	Picked      []string
+	More        string
 	Prefixes    string
 	Sources     []string
 	Duration    string
 	Description string
+	Mode        string // "advanced" for the full request form
 }
 
 func durationOf(v string) (time.Duration, bool) {
@@ -229,6 +283,9 @@ func buildGrantSpec(f grantForm, opts []grantTailnet, now time.Time) (tnv1.Tailn
 	slices.Sort(spec.Sources)
 	if len(spec.Sources) == 0 || len(spec.Sources) > maxListItems {
 		errs = append(errs, fmt.Sprintf("Choose 1 to %d recipients.", maxListItems))
+	}
+	if len(spec.Sources) > 1 && slices.Contains(spec.Sources, everyone) {
+		errs = append(errs, "Everyone signed in to the tailnet includes every other recipient: choose it alone.")
 	}
 	d, ok := durationOf(f.Duration)
 	switch {
@@ -392,9 +449,12 @@ func expiryOf(at *metav1.Time, now time.Time) detailed {
 	return detailed{remaining(at.Sub(now)), at.UTC().Format("2006-01-02 15:04 UTC")}
 }
 
-// recipientOf names a person from names, the persons by provider identifier; a group or an
-// unknown reference stands as it is.
+// recipientOf names a person from names, the persons by provider identifier, and everyone in
+// words; a group or an unknown reference stands as it is.
 func recipientOf(src string, names map[string]string) detailed {
+	if src == everyone {
+		return detailed{"Everyone signed in", src}
+	}
 	if n := names[strings.TrimSuffix(src, "@")]; n != "" {
 		return detailed{n, src}
 	}
@@ -458,41 +518,99 @@ func (s *Server) grantsPage(w http.ResponseWriter, r *http.Request, sess *sessio
 		Body: grantsBody{Rows: rows, Durations: grantDurations, FourEyes: s.fourEyes}})
 }
 
+// portChoice is one known port of the target in the form's list.
+type portChoice struct {
+	Value, Names string
+	Checked      bool
+}
+
 // grantNewBody serves the grant form at Path ("/grants") and the request form ("/requests"),
-// whose only recipient is the signed-in person (Self).
+// whose only recipient is the signed-in person (Self). Simple is the request form that lists the
+// simple targets; the advanced one lists the others. People is the filter over the people of
+// the grant form as the page starts with it.
 type grantNewBody struct {
 	Path      string
 	Self      bool
+	Simple    bool
 	FourEyes  bool
 	Admin     bool
 	Tailnets  []grantTailnet
 	Tailnet   *grantTailnet
 	Target    *grantTarget
+	Ports     []portChoice
+	People    string
 	Form      grantForm
 	Errors    []string
 	Durations any
+}
+
+// Switch is the address of the request form in the other mode. No target stays chosen: a target
+// stands in one mode only.
+func (body grantNewBody) Switch() string {
+	body.Simple = !body.Simple
+	return body.Link("")
+}
+
+// Link is the address of the form in its mode, with target chosen.
+func (body grantNewBody) Link(target string) string {
+	q := url.Values{}
+	if body.Self && !body.Simple {
+		q.Set("mode", "advanced")
+	}
+	if target != "" {
+		q.Set("target", target)
+	}
+	if len(q) == 0 {
+		return body.Path + "/new"
+	}
+	return body.Path + "/new?" + q.Encode()
 }
 
 func (s *Server) grantForm() grantNewBody {
 	return grantNewBody{Path: "/grants", FourEyes: s.fourEyes, Admin: true, Durations: grantDurations}
 }
 
-// prefill fills the second step for the chosen target with its ports and site.
+// choose sets the target the form names and its port list: a port is ticked when the form
+// carries it.
+func (body *grantNewBody) choose() {
+	body.Tailnet, body.Target = findTarget(body.Tailnets, body.Form.Target)
+	if body.Target == nil {
+		return
+	}
+	for _, p := range body.Target.Ports {
+		v := strconv.Itoa(int(p))
+		body.Ports = append(body.Ports, portChoice{Value: v, Names: body.Target.Exposes[p], Checked: slices.Contains(body.Form.Picked, v)})
+	}
+}
+
+// prefill fills the second step for the chosen target: all its ports when a grant can hold
+// them, none of more than 16, and its site.
 func (s *Server) prefill(body *grantNewBody, target string) {
-	body.Form = grantForm{Target: target, Duration: "8h"}
+	body.Form.Target, body.Form.Duration = target, "8h"
 	if target == "" {
 		return
 	}
-	body.Tailnet, body.Target = findTarget(body.Tailnets, target)
-	if body.Target == nil {
+	_, tg := findTarget(body.Tailnets, target)
+	if tg == nil {
 		body.Errors = []string{"Choose a target from the list."}
 		return
 	}
-	var ports []string
-	for _, p := range body.Target.Ports {
-		ports = append(ports, strconv.Itoa(int(p)))
+	if len(tg.Ports) <= maxListItems {
+		for _, p := range tg.Ports {
+			body.Form.Picked = append(body.Form.Picked, strconv.Itoa(int(p)))
+		}
 	}
-	body.Form.Ports, body.Form.Prefixes = strings.Join(ports, ", "), strings.Join(body.Target.Site, ", ")
+	body.Form.Prefixes = strings.Join(tg.Site, ", ")
+	body.choose()
+}
+
+// peopleFilter is what the filter over the people starts with: the form's own value, cut to a
+// length no name needs.
+func peopleFilter(v string) string {
+	if r := []rune(v); len(r) > 100 {
+		return string(r[:100])
+	}
+	return v
 }
 
 func (s *Server) grantNewPage(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -503,6 +621,7 @@ func (s *Server) grantNewPage(w http.ResponseWriter, r *http.Request, sess *sess
 	}
 	body := s.grantForm()
 	body.Tailnets = opts
+	body.People = peopleFilter(r.URL.Query().Get("people"))
 	s.prefill(&body, r.URL.Query().Get("target"))
 	s.render(w, http.StatusOK, "grant_new", page{Title: "New grant", Session: sess, Body: body})
 }
@@ -513,11 +632,29 @@ func (s *Server) readGrantForm(w http.ResponseWriter, r *http.Request) (grantFor
 		s.message(w, r, http.StatusBadRequest, "Invalid form", "The form could not be read.")
 		return grantForm{}, false
 	}
-	return grantForm{Target: r.PostForm.Get("target"), Ports: r.PostForm.Get("ports"), Prefixes: r.PostForm.Get("prefixes"),
-		Sources: r.PostForm["sources"], Duration: r.PostForm.Get("duration"), Description: r.PostForm.Get("description")}, true
+	f := grantForm{Target: r.PostForm.Get("target"), Picked: r.PostForm["ports"], More: r.PostForm.Get("more_ports"),
+		Prefixes: r.PostForm.Get("prefixes"), Sources: r.PostForm["sources"], Duration: r.PostForm.Get("duration"),
+		Description: r.PostForm.Get("description"), Mode: r.PostForm.Get("mode")}
+	ports := slices.Clone(f.Picked)
+	if f.More != "" {
+		ports = append(ports, f.More)
+	}
+	f.Ports = strings.Join(ports, ", ")
+	return f, true
 }
 
-// grantCreate creates the grant, or with four-eyes approval asks another admin for it.
+// grantConfirmBody is the page that asks an admin to confirm a grant for everyone.
+type grantConfirmBody struct {
+	Form     grantForm
+	Target   *grantTarget
+	Grant    grantRow
+	Duration string
+	FourEyes bool
+}
+
+// grantCreate creates the grant, or with four-eyes approval asks another admin for it. A grant
+// for everyone is written only after the admin confirmed it on a second page: without
+// "confirm=yes" nothing is recorded and nothing is written.
 func (s *Server) grantCreate(w http.ResponseWriter, r *http.Request, sess *session) {
 	f, ok := s.readGrantForm(w, r)
 	if !ok {
@@ -531,9 +668,15 @@ func (s *Server) grantCreate(w http.ResponseWriter, r *http.Request, sess *sessi
 	spec, errs := buildGrantSpec(f, opts, s.now())
 	if len(errs) > 0 {
 		body := s.grantForm()
-		body.Tailnets, body.Form, body.Errors = opts, f, errs
-		body.Tailnet, body.Target = findTarget(opts, f.Target)
+		body.Tailnets, body.Form, body.Errors, body.People = opts, f, errs, peopleFilter(r.PostForm.Get("people"))
+		body.choose()
 		s.render(w, http.StatusBadRequest, "grant_new", page{Title: "New grant", Session: sess, Body: body})
+		return
+	}
+	if slices.Contains(spec.Sources, everyone) && r.PostForm.Get("confirm") != "yes" {
+		_, target := findTarget(opts, f.Target)
+		s.render(w, http.StatusOK, "grant_confirm", page{Title: "New grant", Session: sess, Body: grantConfirmBody{Form: f, Target: target,
+			Grant: grantRowOf(&tnv1.TailnetGrant{Spec: spec}, nil, s.now()), Duration: durationLabel(f.Duration), FourEyes: s.fourEyes}})
 		return
 	}
 	if s.fourEyes {

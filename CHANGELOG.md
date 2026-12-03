@@ -11,6 +11,24 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   the policy lists the source in the new field `policy.grantSourceAllowlist`. Otherwise it renders
   nothing for the grant and reports `Ready=False/SourceNotAllowed`. Apply the CRDs before use;
   revoke such grants before a rollback ([Compatibility](docs/reference/compatibility.md)).
+- Console: **New grant** offers the recipient "Everyone signed in to the tailnet" for a Tailnet
+  that permits it. A confirmation page shows the grant and a warning before anything is written.
+  The lists show the recipient as "Everyone signed in".
+- Console: **New request** has a simple and an advanced mode. The simple request lists the
+  ingresses and spoke tags with known ports; the person can untick ports. The advanced request
+  lists the sites and the targets without known ports; only there can a person ask for a host
+  inside a site.
+- Console: **New grant** filters the people of the recipient list by the words typed. A ticked
+  person stays in view. The form is built for about 5,000 people; without JavaScript it lists
+  every person.
+
+### Changed
+
+- Console: the grant form and the request form show the targets in a table with address and
+  ports, the known ports as a list to tick with the names of the exposes, and the recipients in
+  the blocks **Everyone**, **Groups** and **People**.
+- Console: for a site target, the forms and the confirmation page say that a connection that is
+  open at the expiry or the revocation stays open.
 
 ### Fixed
 

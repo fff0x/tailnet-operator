@@ -1,3 +1,5 @@
+{{define "target"}}<td>{{.Kind}}<span class="target__name"><code>{{.Name}}</code></span></td><td class="wrap">{{template "list" .Address}}</td><td>{{with .PortText}}{{.}}{{else}}<span class="muted">not known</span>{{end}}</td>{{end}}
+{{define "site"}}<p class="notice">No agent stands in front of a site host. A connection that is open when the grant expires or is revoked stays open; only new connections are refused.</p>{{end}}
 {{define "content"}}
 <h1>{{.Title}}</h1>
 {{if .Body.Self}}
@@ -10,15 +12,30 @@
 {{with .Body.Errors}}<div class="notice notice--bad form__errors" role="alert"><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
 <section class="panel">
   <h2>1. Target</h2>
-  <form method="get" action="{{.Body.Path}}/new" class="form">
-    <label for="target">Tailnet and target</label>
-    <select id="target" name="target" required>
-      <option value="">Choose a target</option>
-      {{range .Body.Tailnets}}<optgroup label="{{.Name}}">{{range .Targets}}<option value="{{.Key}}"{{if eq .Key $.Body.Form.Target}} selected{{end}}>{{.Label}}</option>{{else}}<option disabled>no target</option>{{end}}</optgroup>{{end}}
-    </select>
-    {{if not .Body.Tailnets}}<p class="muted">{{if .Body.Self}}No tailnet that writes its policy knows you: sign in to the tailnet with the identity provider first.{{else}}No Tailnet writes its policy: a grant needs policy mode DryRun or Apply and a base ConfigMap.{{end}}</p>{{end}}
-    <p><button type="submit" class="button">Continue</button></p>
-  </form>
+  {{with .Body.Target}}
+  <div class="scroll"><table>
+    <thead><tr><th>Target</th><th>Address</th><th>TCP ports</th><th>Tailnet</th></tr></thead>
+    <tbody><tr>{{template "target" .}}<td><code>{{.Tailnet}}</code></td></tr></tbody>
+  </table></div>
+  <p><a href="{{$.Body.Link ""}}">Choose another target</a></p>
+  {{else}}
+  {{range .Body.Tailnets}}
+  <h3>Tailnet <code>{{.Name}}</code></h3>
+  {{with .Targets}}
+  <div class="scroll"><table>
+    <thead><tr><th>Target</th><th>Address</th><th>TCP ports</th><th><span class="visually-hidden">Choose</span></th></tr></thead>
+    <tbody>{{range .}}<tr>{{template "target" .}}<td><a class="button" href="{{$.Body.Link .Key}}">Choose<span class="visually-hidden"> {{.Label}}</span></a></td></tr>{{end}}</tbody>
+  </table></div>
+  {{else}}<p class="muted">{{if $.Body.Simple}}No target with known ports.{{else if $.Body.Self}}No site and no target without known ports.{{else}}No target.{{end}}</p>{{end}}
+  {{else}}
+  <p class="muted">{{if .Body.Self}}No tailnet that writes its policy knows you: sign in to the tailnet with the identity provider first.{{else}}No Tailnet writes its policy: a grant needs policy mode DryRun or Apply and a base ConfigMap.{{end}}</p>
+  {{end}}
+  {{end}}
+  {{if .Body.Self}}{{if .Body.Simple}}
+  <p class="form__hint"><a href="{{.Body.Switch}}">Advanced request</a>. For a host in a site network or a target without known ports.</p>
+  {{else}}
+  <p class="form__hint"><a href="{{.Body.Switch}}">Simple request</a>. For an ingress or a spoke target with known ports.</p>
+  {{end}}{{end}}
 </section>
 {{with .Body.Target}}
 <section class="panel">
@@ -26,20 +43,54 @@
   {{if $.Body.Tailnet.Problem}}<p class="notice notice--bad">The operator cannot provide this tailnet's users or policy right now: no recipient can be chosen.</p>{{end}}
   <form method="post" action="{{$.Body.Path}}" class="form">
     <input type="hidden" name="target" value="{{.Key}}">
+    {{if $.Body.Self}}<input type="hidden" name="mode" value="{{$.Body.Form.Mode}}">{{end}}
     {{if .Site}}
     <label for="prefixes">Addresses or prefixes inside the site</label>
     <input id="prefixes" name="prefixes" value="{{$.Body.Form.Prefixes}}" required>
     <p class="form__hint">Comma-separated, within {{range $i, $p := .Site}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}.</p>
+    {{template "site"}}
     {{end}}
+    {{if $.Body.Ports}}
+    <fieldset>
+      <legend>TCP ports</legend>
+      <div class="choices">{{range $.Body.Ports}}<label class="check"><input type="checkbox" name="ports" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Value}}{{with .Names}} · {{.}}{{end}}</label>{{end}}</div>
+      {{if gt (len $.Body.Ports) 16}}<p class="form__hint">Tick at most 16 ports.</p>{{end}}
+    </fieldset>
+    {{if not $.Body.Self}}
+    <label for="more_ports">Other ports</label>
+    <input id="more_ports" name="more_ports" value="{{$.Body.Form.More}}">
+    <p class="form__hint">Comma-separated. Ports that the target does not list. A grant has at most 16 ports; it keeps this list and does not follow the target.</p>
+    {{end}}
+    {{else}}
     <label for="ports">TCP ports</label>
     <input id="ports" name="ports" value="{{$.Body.Form.Ports}}" required>
-    <p class="form__hint">Comma-separated, at most 16. Prefilled with the target's current ports; the grant keeps this list.</p>
+    <p class="form__hint">Comma-separated, at most 16. The target has no known port.</p>
+    {{end}}
     {{if $.Body.Self}}
     <p>Recipient: {{range $.Body.Tailnet.Recipients}}{{.Label}}{{end}} (you)</p>
     {{else}}
     <fieldset>
       <legend>Recipients</legend>
-      <div class="choices">{{range $i, $r := $.Body.Tailnet.Recipients}}<label class="check"><input type="checkbox" name="sources" value="{{$r.Value}}"{{range $.Body.Form.Sources}}{{if eq . $r.Value}} checked{{end}}{{end}}> {{$r.Label}}</label>{{else}}<p class="muted">No user with an identity-provider sign-in and no group in the live policy.</p>{{end}}</div>
+      {{if not $.Body.Tailnet.Problem}}
+      <h3 class="form__block">Everyone</h3>
+      {{range $r := $.Body.Tailnet.Of "everyone"}}
+      <div class="choices"><label class="check"><input type="checkbox" name="sources" value="{{$r.Value}}"{{range $.Body.Form.Sources}}{{if eq . $r.Value}} checked{{end}}{{end}}> {{$r.Label}} <span class="badge">predefined</span></label></div>
+      <p class="form__hint">Every person who is signed in to the tailnet, now and later (<code>{{$r.Value}}</code>). Choose it alone. A page asks you to confirm before the grant is made.</p>
+      {{else}}
+      <p class="form__hint">Grants for everyone are off for this tailnet. An administrator turns them on with <code>policy.grantSourceAllowlist</code> on the Tailnet.</p>
+      {{end}}
+      {{end}}
+      <h3 class="form__block">Groups</h3>
+      <div class="choices">{{range $r := $.Body.Tailnet.Of "group"}}<label class="check"><input type="checkbox" name="sources" value="{{$r.Value}}"{{range $.Body.Form.Sources}}{{if eq . $r.Value}} checked{{end}}{{end}}> {{$r.Label}}</label>{{else}}<p class="muted">No group in the live policy.</p>{{end}}</div>
+      <h3 class="form__block">People</h3>
+      {{if $.Body.Tailnet.Of "person"}}
+      <div class="filter" data-filter="people" hidden>
+        <label for="people-filter">Filter people</label>
+        <input id="people-filter" name="people" type="search" autocomplete="off" value="{{$.Body.People}}">
+        <p class="form__hint" data-filter-count aria-live="polite"></p>
+      </div>
+      {{end}}
+      <div class="choices" id="people">{{range $r := $.Body.Tailnet.Of "person"}}<label class="check"><input type="checkbox" name="sources" value="{{$r.Value}}"{{range $.Body.Form.Sources}}{{if eq . $r.Value}} checked{{end}}{{end}}> {{$r.Label}}</label>{{else}}<p class="muted">No user with an identity-provider sign-in.</p>{{end}}</div>
       <p class="form__hint">People who never signed in to the tailnet with the identity provider cannot be chosen.</p>
     </fieldset>
     {{end}}
@@ -52,3 +103,4 @@
 </section>
 {{end}}
 {{end}}
+{{define "scripts"}}<script type="module" src="/static/console.js"></script>{{end}}

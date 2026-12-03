@@ -15,16 +15,31 @@ changes only the grants it created, which carry the label
 
 **New grant** has two steps and works without JavaScript:
 
-1. Choose a target. The list holds, for every Tailnet that writes its policy (mode `DryRun` or
-   `Apply` with a base ConfigMap), its TailnetIngresses with a `status.tag`, its spoke tags as the
-   [map](use.md#map) assigns them, and its TailnetSites.
-2. Ports are prefilled with the target's current ports (an ingress's `exposes`, the TCP ports of
-   the live rules for a spoke tag) and stored as a fixed list; a later change of the target does
-   not change the grant. For a site, give addresses or masked prefixes inside the site's
-   prefixes; an address becomes a `/32` or `/128`. Recipients are Headscale users with a provider
-   identifier, stored as `<providerId>@`, and the groups of the live policy. A user who never
-   signed in to the tailnet with the identity provider cannot be chosen. The duration is 1 hour,
-   8 hours, 24 hours, 7 days, 30 days or permanent, counted from now.
+1. Choose a target. A table for every Tailnet that writes its policy (mode `DryRun` or `Apply`
+   with a base ConfigMap) lists its TailnetIngresses with a `status.tag`, its spoke tags as the
+   [map](use.md#map) assigns them, and its TailnetSites. Each row shows the address (the hosts of
+   an ingress, else the tag or the prefixes) and the known TCP ports.
+2. Fill in the grant:
+   - **Ports.** The known ports of the target stand in a list to tick: an ingress's `exposes` with
+     their names, the TCP ports of the live rules for a spoke tag. Each port stands once, in
+     ascending order. With 1 to 16 known ports all are ticked; with more than 16 none is. **Other
+     ports** takes ports that the target does not list. A target without known ports has one
+     port field. The grant stores the ports as a fixed list; a later change of the target does
+     not change the grant.
+   - **Addresses.** For a site, give addresses or masked prefixes inside the site's prefixes; an
+     address becomes a `/32` or `/128`. The form says that a connection to a site host that is
+     open at the expiry or the revocation stays open
+     ([Grants § Expiry](../how-to/grants.md#expiry)).
+   - **Recipients** stand in three blocks. **Everyone** holds one predefined recipient,
+     "Everyone signed in to the tailnet" (`autogroup:member`), see
+     [Grants for everyone](#grants-for-everyone). **Groups** holds the groups of the live policy.
+     **People** holds the Headscale users with a provider identifier, stored as `<providerId>@`.
+     A user who never signed in to the tailnet with the identity provider cannot be chosen.
+     The field **Filter people** shows the persons whose name or e-mail address contains every
+     word typed, whatever the case and the accents. A ticked person always stays in view. The
+     filter needs JavaScript; without it the block lists every person. The form is built for
+     about 5,000 people in a tailnet.
+   - **Duration.** 1 hour, 8 hours, 24 hours, 7 days, 30 days or permanent, counted from now.
 
 The server checks every field again against the same lists. The grant is named `console-` plus ten
 random characters. **Extend** sets a new `expiresAt` from now with the same durations; on an
@@ -39,6 +54,22 @@ With `fourEyes`, **Create grant** and **Extend** make a request instead (the but
 **Request grant**), which another admin approves on **Requests**; **Revoke** still acts at once. A
 notice on the page says so.
 
+### Grants for everyone
+
+The recipient "Everyone signed in to the tailnet" is offered only for a Tailnet whose
+`policy.grantSourceAllowlist` contains `autogroup:member`
+([Grants § Sources](../how-to/grants.md#sources)). Without it the block **Everyone** names that
+field, and the server refuses the recipient. Only **New grant** offers it; a request never does.
+
+- The recipient stands alone: the server refuses a grant that names it together with a group or a
+  person.
+- The form first leads to a confirmation page with the target, the ports, the duration and a
+  warning. Until the admin confirms, the console writes no grant, no request and no audit entry.
+- With `fourEyes`, the confirmed grant becomes a request that another admin approves. The
+  approval shows no second confirmation page. It fails with "Request no longer valid" (409) when
+  the Tailnet no longer permits the recipient.
+- The lists show the recipient as "Everyone signed in" with `autogroup:member` below it.
+
 A user revokes a console grant that names them alone on **Requests**; it acts at once, also with
 `fourEyes`, and the audit log names the user. Any other grant answers "Not your grant" (403).
 
@@ -47,10 +78,20 @@ A user revokes a console grant that names them alone on **Requests**; it acts at
 **Requests** shows a user their own requests and the console grants that name them alone, and an
 admin every request. A request asks for a new grant or for a new expiry of a console grant.
 
-1. **New request** has the steps of **New grant**, with one difference: the only recipient is the
-   person who asks, as `<providerId>@`. The list holds only Tailnets whose Headscale knows that
-   person by the provider identifier (see [My access](use.md#my-access)); whoever never signed in to the
-   tailnet with the identity provider is offered nothing.
+1. **New request** has the two steps of **New grant**. The only recipient is the person who asks,
+   as `<providerId>@`. The tables hold only Tailnets whose Headscale knows that person by the
+   provider identifier (see [My access](use.md#my-access)); whoever never signed in to the
+   tailnet with the identity provider is offered nothing. The form has two modes, and a target
+   stands in one of them:
+   - The **simple request** lists the ingresses and spoke tags with known ports. The ports stand
+     in a list to tick, as in **New grant**: all ticked with 1 to 16 ports, none with more. The
+     person can untick ports but not add any.
+   - The **advanced request** (`/requests/new?mode=advanced`) lists the sites and the targets
+     without known ports. A site has the address field and the note on open connections; the
+     ports go into a port field.
+
+   The mode decides what the form shows. The server checks a request of either mode in the same
+   way.
 2. **Ask to extend** and **Revoke** are offered for console grants whose `sources` are exactly the
    person's own reference. Admins extend on **Grants**.
 3. A request needs approvals by admins other than the requester:

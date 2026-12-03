@@ -2,6 +2,8 @@ package console
 
 import (
 	"context"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,7 +25,8 @@ import (
 // picks up a change after its first load and keeps its sections open, an ended session replaces
 // the map by a notice, and a table wider than a narrow window gets the sticky bar.
 // Grants stays quiet while only the time left moves; Requests shows the notice and the new count
-// but keeps its rows. Set CONSOLE_BROWSER to a Chromium binary to run it.
+// but keeps its rows. The grant form filters 5,000 people by the words in its filter field and
+// keeps a ticked person in view. Set CONSOLE_BROWSER to a Chromium binary to run it.
 func TestBrowserLive(t *testing.T) {
 	browser := os.Getenv("CONSOLE_BROWSER")
 	if browser == "" {
@@ -31,6 +34,9 @@ func TestBrowserLive(t *testing.T) {
 	}
 	type check struct {
 		path        string
+		query       string     // after the path
+		post        url.Values // the page is the answer to this form sent to /grants, not to a GET
+		still       bool       // the page does not fetch itself again
 		keepSession bool
 		window      string // --window-size, default the browser's
 		setup       func(t *testing.T) (*testConsole, []*http.Cookie)
@@ -112,6 +118,29 @@ func TestBrowserLive(t *testing.T) {
 			}
 		}},
 	}
+	// The filter: words in any case and without accents, and the ticked person whatever the words.
+	people := func(t *testing.T) (*testConsole, []*http.Cookie) {
+		c := newGrantConsole(t)
+		op, _, _ := fakeOperator(t, manyPeople(5000), `"{}"`)
+		c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
+		return c, c.admin(t)
+	}
+	const hiddenPerson = `<label class="check" hidden=""><input type="checkbox" name="sources"`
+	checks["people filter"] = check{path: "/grants/new", query: "?target=lab/ingress/apps/wiki&people=MULLER+zoe", still: true, setup: people,
+		verify: func(t *testing.T, _ *testConsole, dom string) {
+			if !strings.Contains(dom, `<div class="filter" data-filter="people">`) || !strings.Contains(dom, ">1 of 5000 shown</p>") ||
+				strings.Count(dom, hiddenPerson) != 4999 || !strings.Contains(dom, `<label class="check"><input type="checkbox" name="sources" value="https://id.example/104321@"> Zoë Müller-4321`) {
+				t.Errorf("filter: %d people hidden", strings.Count(dom, hiddenPerson))
+			}
+		}}
+	checks["people filter keeps the ticked"] = check{path: "/grants/new", still: true, setup: people,
+		post: url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"0"}, "sources": {"https://id.example/100007@"}, "duration": {"8h"}, "people": {"müller"}},
+		verify: func(t *testing.T, _ *testConsole, dom string) {
+			if !strings.Contains(dom, ">2 of 5000 shown</p>") || strings.Count(dom, hiddenPerson) != 4998 ||
+				!strings.Contains(dom, `<label class="check"><input type="checkbox" name="sources" value="https://id.example/100007@" checked=""> Staff 7 `) {
+				t.Errorf("ticked person: %d people hidden", strings.Count(dom, hiddenPerson))
+			}
+		}}
 	for name, tc := range checks {
 		t.Run(name, func(t *testing.T) {
 			c, cookies := tc.setup(t)
@@ -123,6 +152,13 @@ func TestBrowserLive(t *testing.T) {
 					for _, ck := range cookies {
 						r.AddCookie(ck)
 					}
+				}
+				if r.URL.Path == tc.path && tc.post != nil {
+					resp := c.post(t, "/grants", cookies, tc.post)
+					maps.Copy(w.Header(), resp.Header)
+					w.WriteHeader(resp.StatusCode)
+					_, _ = io.Copy(w, resp.Body)
+					return
 				}
 				c.h.ServeHTTP(w, r)
 				if r.URL.Path == tc.path && pages.Load() == 1 && tc.change != nil {
@@ -136,11 +172,11 @@ func TestBrowserLive(t *testing.T) {
 			if tc.window != "" {
 				args = append(args, "--window-size="+tc.window)
 			}
-			out, err := exec.CommandContext(ctx, browser, append(args, srv.URL+tc.path)...).Output()
+			out, err := exec.CommandContext(ctx, browser, append(args, srv.URL+tc.path+tc.query)...).Output()
 			if err != nil {
 				t.Fatalf("browser: %v", err)
 			}
-			if pages.Load() < 2 {
+			if pages.Load() < 2 && !tc.still {
 				t.Fatalf("the module did not poll: %d page loads\n%s", pages.Load(), out)
 			}
 			tc.verify(t, c, string(out))

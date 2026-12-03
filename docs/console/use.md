@@ -66,6 +66,9 @@ In the **Audit log** the script marks every row of the grant under the pointer, 
 one grant stands out: its requests, approvals, creation, extensions and end. It marks the rows of
 the page shown, not those of older pages.
 
+On **New grant** the script filters the people of the recipient list
+([Manage grants and requests](access-management.md#grants)).
+
 On the overview, **Grants** and **Requests** the script fetches the page again every 10 seconds;
 it pauses while the browser tab is hidden. The line under the heading shows the time of the last
 check, or that the console is unreachable and the page shows the last state.
@@ -83,7 +86,7 @@ When the session has expired, the script stops and shows a notice with a sign-in
 overview in place of the map and the tables, on **Grants** and **Requests** above the lists, which
 stay. Without JavaScript every page works as before: it shows the state of its load, every
 section stays foldable, and a wide table has its own scrollbar at its end. **New grant** and
-**New request** load no script.
+**New request** work in full; **New grant** then lists every person without the filter.
 
 The Content Security Policy allows scripts and fetches from the console's own origin only
 (`script-src 'self'; connect-src 'self'`), and no inline script or style.
