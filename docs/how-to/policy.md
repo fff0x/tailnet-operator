@@ -12,9 +12,9 @@ to Headscale.
 
 | From | Into | Entry |
 | --- | --- | --- |
-| every egress/ingress tag | `tagOwners` | `tag: policy.tagOwners` (base entry wins if present) |
+| every egress/ingress tag | `tagOwners` | `tag: policy.tagOwners`, or `tag: []` without owners (base entry wins if present) |
 | every egress target with an IP address | `autoApprovers.routes` | `/32: policy.routeApprovers` (merged into an existing list) |
-| every `TailnetGateway` tag of this Tailnet | `tagOwners` | `tag: policy.tagOwners` (base entry wins if present) |
+| every `TailnetGateway` tag of this Tailnet | `tagOwners` | `tag: policy.tagOwners`, or `tag: []` without owners (base entry wins if present) |
 | every route of a `TailnetGateway` of this Tailnet (LAN, `tailnetLBCIDR`, egress host routes) | `autoApprovers.routes` | `prefix: the gateway's own spec.tags` (merged into an existing list) |
 | every egress, per port | `grants` | `{src: [tag], dst: [/32…], ip: ["tcp:port"]}` |
 | every ingress with `allowFrom` | `grants` | `{src: allowFrom, dst: [tag], ip: ["tcp:port"…]}` — only if every source matches `ingressSourceAllowlist` |
@@ -59,11 +59,17 @@ spec:
   policy:
     baseConfigMap: headscale-policy         # key "policy"
     mode: DryRun                            # render only
-    tagOwners: [group:operator]
     routeApprovers: [tag:fabric]
     ingressSourceAllowlist: ["group:*"]     # what tenants may put into allowFrom
     # grantSourceAllowlist: ["autogroup:member"]   # permit a TailnetGrant for everyone signed in
+    # tagOwners: [group:operator]           # only for devices registered with --advertise-tags
 ```
+
+Leave `policy.tagOwners` empty unless people register devices with `--advertise-tags`. The operator
+registers every node with a pre-auth key from the API, and such a key can carry a tag that has no
+owner. Without owners each generated tag is declared as `"tag:x": []`. With an owner, every member
+of that group can give one of its own devices the tag of an egress, an ingress or a gateway, and
+that device then has the grants and the route approvals of the tag.
 
 ```sh
 kubectl describe tailnet corp | grep -A1 Policy
@@ -231,7 +237,6 @@ kind: Tailnet
 spec:
   policy:
     mode: Export                 # render only this cluster's generated entries
-    tagOwners: [group:operator]  # the owner stamped on the exported tags
     routeApprovers: [tag:fabric]
     ingressSourceAllowlist: ["group:*"]
 ```
@@ -268,13 +273,12 @@ spec:
     baseConfigMap: headscale-policy
     mode: Apply
     fragmentConfigMaps: [spoke-corp-fragment]   # key "policy", operator namespace
-    tagOwners: [group:operator]
     routeApprovers: [tag:fabric]
 ```
 
 The hub renders base → its own CRs → fragments; base and hub entries win, fragments only add. A
 spoke may only add `tagOwners`, `autoApprovers.routes` and `grants`, and only within the hub's
-limits: tag owners from the hub's `policy.tagOwners`, route approvers from its own tags or
+limits: no tag owner or tag owners from the hub's `policy.tagOwners`, route approvers from its own tags or
 `policy.routeApprovers`, grant sources from its own tags or `policy.ingressSourceAllowlist`, grant
 destinations that are its own tags or canonical CIDRs, `tcp:<port>` only, and no route or
 destination inside `spec.reservedNetworks`. A fragment that carries any other block (`acls`,

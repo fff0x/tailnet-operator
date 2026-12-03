@@ -79,9 +79,11 @@ func ValidateFragment(frag []byte, r FragmentRules) error {
 			if !r.BaseTags[tag] && !Allowed(tag, r.TagPatterns) {
 				return fmt.Errorf("%w: tagOwners[%q] does not match the spoke's tag patterns", ErrFragment, tag)
 			}
+			// An empty list declares the tag without a human owner: only a pre-auth key from the
+			// API can carry it. That needs no owner on the hub.
 			vals := strs(owners[tag])
-			if len(vals) == 0 || len(vals) != len(arr(owners[tag])) {
-				return fmt.Errorf("%w: tagOwners[%q] must be a non-empty list of aliases", ErrFragment, tag)
+			if _, list := owners[tag].([]any); !list || len(vals) != len(arr(owners[tag])) {
+				return fmt.Errorf("%w: tagOwners[%q] must be a list of aliases", ErrFragment, tag)
 			}
 			for _, o := range vals {
 				if !contains(r.TagOwners, o) {

@@ -73,7 +73,7 @@ type DNSSpec struct {
 // grant per (egress, port) or ingress — and writes the union with PUT /api/v1/policy. Base entries always win
 // over generated ones; the operator never removes anything from the base.
 // Exactly one operator may run in Apply mode against a control server.
-// +kubebuilder:validation:XValidation:rule="!((has(self.baseConfigMap) && size(self.baseConfigMap) > 0) || (has(self.mode) && self.mode == 'Export')) || (has(self.tagOwners) && size(self.tagOwners) > 0 && has(self.routeApprovers) && size(self.routeApprovers) > 0)",message="policy.tagOwners and policy.routeApprovers are required when baseConfigMap is set or mode is Export"
+// +kubebuilder:validation:XValidation:rule="!((has(self.baseConfigMap) && size(self.baseConfigMap) > 0) || (has(self.mode) && self.mode == 'Export')) || (has(self.routeApprovers) && size(self.routeApprovers) > 0)",message="policy.routeApprovers is required when baseConfigMap is set or mode is Export"
 // +kubebuilder:validation:XValidation:rule="!(has(self.mode) && self.mode == 'Export') || ((!has(self.baseConfigMap) || size(self.baseConfigMap) == 0) && (!has(self.fragmentConfigMaps) || size(self.fragmentConfigMaps) == 0))",message="mode Export is a spoke: leave baseConfigMap and fragmentConfigMaps empty"
 // +kubebuilder:validation:XValidation:rule="!has(self.fragmentConfigMaps) || size(self.fragmentConfigMaps) == 0 || (has(self.baseConfigMap) && size(self.baseConfigMap) > 0)",message="policy.fragmentConfigMaps requires baseConfigMap"
 // +kubebuilder:validation:XValidation:rule="!has(self.spokes) || size(self.spokes) == 0 || ((has(self.baseConfigMap) && size(self.baseConfigMap) > 0) && (!has(self.mode) || self.mode != 'Export'))",message="policy.spokes requires baseConfigMap and is not allowed in mode Export"
@@ -116,7 +116,10 @@ type PolicySpec struct {
 	// +listType=map
 	// +listMapKey=name
 	Spokes []SpokeRef `json:"spokes,omitempty"`
-	// Owners of the generated tags (tagOwners value), e.g. ["group:operator"]. Required when on.
+	// Owners of the generated tags (tagOwners value), e.g. ["group:operator"]. Empty → each
+	// generated tag is declared with no owner: only a pre-auth key from the API can carry it, which
+	// is how the operator registers every node. Set owners only when people register devices with
+	// `--advertise-tags`.
 	// +optional
 	TagOwners []string `json:"tagOwners,omitempty"`
 	// Approvers for the generated autoApprovers.routes entries (one /32 per egress target), i.e.

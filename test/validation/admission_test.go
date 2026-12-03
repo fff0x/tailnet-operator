@@ -317,6 +317,28 @@ func TestAdmission(t *testing.T) {
 				t.Fatalf("grantSourceAllowlist=%v: accepted=%v, want %v: %v", tc.list, err == nil, tc.ok, err)
 			}
 		}
+		// With a base or in mode Export, routeApprovers is required and tagOwners is not: a tag
+		// without an owner is declared and can be carried by a pre-auth key from the API only.
+		for _, mode := range []string{"Apply", "Export"} {
+			for _, tc := range []struct {
+				drop string
+				ok   bool
+			}{{"tagOwners", true}, {"routeApprovers", false}} {
+				obj := templates["tailnet"].DeepCopy()
+				pol := obj.Object["spec"].(map[string]any)["policy"].(map[string]any)
+				pol["mode"] = mode
+				if mode == "Export" {
+					delete(pol, "baseConfigMap")
+				}
+				if _, set := pol[tc.drop]; !set {
+					t.Fatalf("template lacks policy.%s", tc.drop)
+				}
+				delete(pol, tc.drop)
+				if err := c.Create(ctx, obj, client.DryRunAll); (err == nil) != tc.ok || (err != nil && !apierrors.IsInvalid(err)) {
+					t.Fatalf("mode %s without %s: accepted=%v, want %v: %v", mode, tc.drop, err == nil, tc.ok, err)
+				}
+			}
+		}
 		// driftCheckInterval is a duration from 30s to 1h, both ends included.
 		for _, tc := range []struct {
 			interval string

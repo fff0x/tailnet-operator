@@ -80,7 +80,8 @@ func TestValidateFragmentRejects(t *testing.T) {
 		{"tag outside the spoke's patterns", `{"tagOwners": {"tag:ingress-prod-1-k8s": ["group:operator"]}}`, "does not match the spoke's tag patterns"},
 		{"non-tag owner key", `{"tagOwners": {"group:evil": ["group:operator"]}}`, "is not a tag"},
 		{"owner outside the hub's tagOwners", `{"tagOwners": {"tag:ingress-prod-2-x": ["autogroup:member"]}}`, "is not in the hub's tagOwners"},
-		{"empty owner list", `{"tagOwners": {"tag:ingress-prod-2-x": []}}`, "non-empty list"},
+		{"owner not a list", `{"tagOwners": {"tag:ingress-prod-2-x": "group:operator"}}`, "must be a list of aliases"},
+		{"owner not a string", `{"tagOwners": {"tag:ingress-prod-2-x": [1]}}`, "must be a list of aliases"},
 		{"autoApprovers.exitNode", `{"autoApprovers": {"exitNode": ["tag:ingress-prod-2-x"]}}`, "autoApprovers.exitNode is not allowed"},
 		{"default route", `{"autoApprovers": {"routes": {"0.0.0.0/0": ["tag:fabric"]}}}`, "default route"},
 		{"reserved overlap route", `{"autoApprovers": {"routes": {"100.64.8.0/22": ["tag:fabric"]}}}`, "overlaps reserved network 100.64.0.0/16"},
@@ -121,6 +122,34 @@ func TestValidateFragmentRejects(t *testing.T) {
 
 // Without containment a host route anywhere is fine, a subnet route only needs to avoid reserved
 // space — the Git review is the gate for fragmentConfigMaps.
+// The rule: a fragment tag with an empty owner list is always valid, whether the hub names owners
+// or not. A non-empty list must lie completely in the hub's tagOwners.
+func TestValidateFragmentTagWithoutOwner(t *testing.T) {
+	empty := `{"tagOwners": {"tag:ingress-prod-2-x": []}}`
+	owned := `{"tagOwners": {"tag:ingress-prod-2-x": ["group:operator"]}}`
+	with, without := spokeRules(), spokeRules()
+	without.TagOwners = nil
+	for name, tc := range map[string]struct {
+		doc   string
+		rules FragmentRules
+		ok    bool
+	}{
+		"empty list, hub with owners":    {empty, with, true},
+		"empty list, hub without owners": {empty, without, true},
+		"owner, hub with that owner":     {owned, with, true},
+		"owner, hub without owners":      {owned, without, false},
+	} {
+		if err := ValidateFragment([]byte(tc.doc), tc.rules); (err == nil) != tc.ok {
+			t.Errorf("%s: accepted=%v, want %v: %v", name, err == nil, tc.ok, err)
+		}
+	}
+	// A tag declared without an owner is still a fragment tag: it may be a grant target.
+	grant := `{"tagOwners": {"tag:ingress-prod-2-x": []}, "grants": [{"src": ["group:operator"], "dst": ["tag:ingress-prod-2-x"], "ip": ["tcp:443"]}]}`
+	if err := ValidateFragment([]byte(grant), without); err != nil {
+		t.Fatalf("grant to an ownerless fragment tag rejected: %v", err)
+	}
+}
+
 func TestValidateFragmentContainmentIsPerRules(t *testing.T) {
 	doc := `{"autoApprovers": {"routes": {"203.0.113.0/24": ["tag:fabric"]}}}`
 	r := spokeRules()

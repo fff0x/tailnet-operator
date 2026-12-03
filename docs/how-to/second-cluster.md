@@ -59,7 +59,8 @@ Spoke `Tailnet`:
 spec:
   policy:
     mode: Export
-    tagOwners: ["group:operator"]          # owner stamped on the exported tags
+    # tagOwners: ["group:operator"]        # only for devices registered with --advertise-tags;
+    #                                      # must then lie in the hub's policy.tagOwners
     routeApprovers: ["tag:fabric"]         # who may approve the /32s of this cluster's egress targets
     ingressSourceAllowlist: ["group:*"]    # same list as the hub, or allowFrom is rendered as Denied
 ```

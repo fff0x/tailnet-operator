@@ -20,6 +20,16 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## Security settings (v0.30.0)
+
+Every new field is optional, and an upgrade changes no rendered policy and restarts no agent or
+gateway. Apply the CRDs before you use one of the fields.
+
+- `policy.tagOwners` may be empty. **Before a rollback to v0.29.x, set `policy.tagOwners` again:**
+  the CRDs of v0.29.x refuse a `Tailnet` with a base or in mode `Export` that names no owner, and
+  an older hub refuses a spoke fragment that declares a tag with an empty owner list.
+- `policy.driftCheckInterval` is new. An older operator ignores it and compares every 5 minutes.
+
 ## Grants for everyone (v0.30.0)
 
 Three CRDs change: `tailnets` gains the optional field `policy.grantSourceAllowlist`, and

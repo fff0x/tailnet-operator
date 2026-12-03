@@ -155,6 +155,49 @@ func TestPolicyDrift(t *testing.T) {
 	}
 }
 
+// The rule: policy.tagOwners may be empty. The operator then declares each generated tag with an
+// empty owner list, and the real Headscale accepts that policy: the tag exists, and only a
+// pre-auth key from the API can carry it.
+func TestPolicyTagWithoutOwner(t *testing.T) {
+	ctx := testContext(t)
+	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	name := createTailnet(t, ctx, hs)
+	enablePolicy(t, ctx, name, policyBase("accept", "192.0.2.1:443"), "Apply")
+	waitApplied(t, ctx, name, "192.0.2.1:443", hs)
+	updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) { tn.Spec.Policy.TagOwners = nil })
+	eg := &tnv1.TailnetEgress{
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-eg", Namespace: namespace},
+		Spec: tnv1.TailnetEgressSpec{
+			TailnetRef: tnv1.TailnetRef{Name: name}, Tag: "tag:e2e-no-owner",
+			ConsumerNamespaces: []string{namespace},
+			Targets:            []tnv1.Target{{Name: name + "-target", Address: "192.0.2.7", Port: 443}},
+		},
+	}
+	if err := kube.Create(ctx, eg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = client.IgnoreNotFound(kube.Delete(cleanup, eg))
+	})
+	eventually(t, ctx, "live policy with the ownerless tag", func() bool {
+		var doc struct {
+			TagOwners map[string]any `json:"tagOwners"`
+		}
+		if err := json.Unmarshal([]byte(livePolicy(t, ctx, hs)), &doc); err != nil {
+			t.Fatal(err)
+		}
+		owners, list := doc.TagOwners["tag:e2e-no-owner"].([]any)
+		return list && len(owners) == 0
+	})
+	eventually(t, ctx, "policy applied", func() bool {
+		tn := getTailnet(t, ctx, name)
+		return conditionMatches(tn, "PolicyApplied", metav1.ConditionTrue, "Applied") ||
+			conditionMatches(tn, "PolicyApplied", metav1.ConditionTrue, "InSync")
+	})
+}
+
 func TestPolicyLifecycle(t *testing.T) {
 	for _, version := range versions {
 		t.Run(version, func(t *testing.T) {

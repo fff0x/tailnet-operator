@@ -25,6 +25,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   `tailnet_policy_drift_overwritten_total`. The new alert `TailnetPolicyDrift` fires when the
   counter rose in the last 60 minutes. The new field `policy.driftCheckInterval` (30 s to 1 h,
   default 5 min) sets how often the operator compares the live policy with its render.
+- `policy.tagOwners` may be empty. The operator then declares each generated tag with no owner:
+  only a pre-auth key from the API can carry the tag, and no person can give it to a device.
+  `policy.routeApprovers` stays required. A hub accepts a spoke fragment that declares a tag with
+  an empty owner list. Set owners again before a rollback
+  ([Compatibility](docs/reference/compatibility.md)).
 
 ### Changed
 

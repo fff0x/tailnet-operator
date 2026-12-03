@@ -111,6 +111,43 @@ func TestRender(t *testing.T) {
 	}
 }
 
+// The rule: without policy.tagOwners every generated tag is declared with an empty owner list
+// (not null, not missing), in the full render and in a fragment. A tag the base declares keeps the
+// owners of the base.
+func TestRenderWithoutTagOwners(t *testing.T) {
+	// owners returns the owner list of a tag; ok is false for a missing tag and for null.
+	owners := func(out []byte, tag string) (list []any, ok bool) {
+		var doc struct {
+			TagOwners map[string]any `json:"tagOwners"`
+		}
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatal(err)
+		}
+		list, ok = doc.TagOwners[tag].([]any)
+		return list, ok
+	}
+	in := inputs
+	in.TagOwners = nil
+	out, _, err := Render([]byte(base), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tag, want := range map[string]int{"tag:egress-billing-dev": 0, "tag:ingress-shop": 0, "tag:egress-legacy": 1, "tag:fabric": 1} {
+		if got, ok := owners(out, tag); !ok || len(got) != want {
+			t.Errorf("%s owners = %v (list %v), want %d entries", tag, got, ok, want)
+		}
+	}
+	spoke := spokeInputs
+	spoke.TagOwners = nil
+	frag, _, err := RenderFragment(spoke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := owners(frag, "tag:egress-spoke-db"); !ok || len(got) != 0 {
+		t.Errorf("fragment tag owners = %v (list %v), want an empty list", got, ok)
+	}
+}
+
 func TestRenderGuards(t *testing.T) {
 	if _, _, err := Render([]byte(`{"tagOwners": {}}`), inputs); !errors.Is(err, ErrEmpty) {
 		t.Fatalf("empty base: %v", err)
