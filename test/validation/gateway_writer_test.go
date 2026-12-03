@@ -134,7 +134,7 @@ func TestGatewayFreshWriter(t *testing.T) {
 		server := httptest.NewServer(f.hs)
 		t.Cleanup(server.Close)
 		gatewayWriterMust(t, admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}), "create writer namespace")
-		f.tn = &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: tnv1.TailnetSpec{Server: "https://headscale.example", APIURL: server.URL, APISecretRef: tnv1.SecretKeyRef{Name: "bootstrap"}, APIKeyLifetime: metav1.Duration{Duration: 24 * time.Hour}, DNS: tnv1.DNSSpec{HostsConfigMap: "hosts"}}}
+		f.tn = &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: tnv1.TailnetSpec{Server: "https://headscale.example", APIURL: server.URL, APISecretRef: &tnv1.SecretKeyRef{Name: "bootstrap"}, APIKeyLifetime: metav1.Duration{Duration: 24 * time.Hour}, DNS: tnv1.DNSSpec{HostsConfigMap: "hosts"}}}
 		gatewayWriterMust(t, admin.Create(ctx, f.tn), "admit writer Tailnet")
 		gatewayWriterMust(t, admin.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-apikey", Namespace: name}, Data: map[string][]byte{"apiKey": []byte("synthetic-working-token")}}), "create synthetic working API key")
 		gatewayWriterMust(t, admin.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "hosts", Namespace: name, Labels: map[string]string{"app.kubernetes.io/managed-by": "tailnet-operator", "tsunaro.io/role": "dns-hosts"}, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(f.tn, tnv1.GroupVersion.WithKind("Tailnet"))}}, Data: map[string]string{"hosts": "100.64.0.19 app.prod.example.internal\n"}}), "create Tailnet-owned hosts snapshot")

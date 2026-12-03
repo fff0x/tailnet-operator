@@ -6,6 +6,12 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/broker"
 )
 
 // apiCondition, gatewayRow, fragmentDiff and fragmentState mirror the answers of the operator's
@@ -256,9 +262,164 @@ func (s *Server) gatewayRestart(w http.ResponseWriter, r *http.Request, sess *se
 	}
 }
 
+// spokeAccess is what the hub holds about the key a spoke asks it for tokens with. A spoke with
+// spec.hub holds no Headscale API key; the hub carries out its calls once an admin approved the
+// key. The fields hold fingerprints, except Key.
+type spokeAccess struct {
+	Published string // the key the spoke publishes now; empty for a spoke without spec.hub
+	Approved  string // the key the admins approved
+	Waiting   string // the published key, while the spoke asked with it and it is not approved
+	Since     string
+	Key       string // the waiting key itself; the approve form carries it
+	First     bool   // one admin approved the waiting key, a second must
+	Current   bool   // the approved key is the published one: the hub issues tokens
+}
+
+func spokeAccessOf(tn *tnv1.Tailnet, spoke string) spokeAccess {
+	var published string
+	for _, st := range tn.Status.Spokes {
+		if st.Name == spoke {
+			published = st.HubKey
+		}
+	}
+	k := broker.ParseState(tn.Annotations[broker.Annotation])[spoke]
+	a := spokeAccess{Published: broker.KeyID(published), Approved: broker.KeyID(k.Approved),
+		Current: published != "" && k.Approved == published}
+	// A request with a key the spoke no longer publishes is moot: the hub issues a token only
+	// for the published key.
+	if published != "" && k.Requested == published && !a.Current {
+		a.Waiting, a.Key, a.First = a.Published, published, k.First == published
+		if k.RequestedAt != nil {
+			a.Since = k.RequestedAt.UTC().Format("2006-01-02 15:04 UTC")
+		}
+	}
+	return a
+}
+
+const (
+	actionAccessApprove  = "spoke.access.approve"
+	actionAccessWithdraw = "spoke.access.withdraw"
+)
+
+// firstApprover is the admin who gave the first of two approvals for this key of the spoke, as
+// a provider identifier; empty when the log holds none that still stands. A withdrawal, an
+// approval that took effect and an approval of another key each end a first approval, and so
+// does the failure that follows an attempt.
+func firstApprover(entries []auditEntry, tailnet, spoke, fingerprint string) string {
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e.Tailnet != tailnet || e.Details["spoke"] != spoke {
+			continue
+		}
+		switch e.Action {
+		case actionFailed:
+			if a := e.Details["action"]; a == actionAccessApprove || a == actionAccessWithdraw {
+				i-- // the attempt directly before it changed nothing
+			}
+		case actionAccessWithdraw:
+			return ""
+		case actionAccessApprove:
+			if e.Details["step"] != "first" || e.Details["key"] != fingerprint || e.Actor == nil {
+				return ""
+			}
+			return providerID(e.Actor.Issuer, e.Actor.Subject)
+		}
+	}
+	return ""
+}
+
+// spokeTailnet reads the Tailnet a spoke page names and answers the request itself when it
+// cannot.
+func (s *Server) spokeTailnet(w http.ResponseWriter, r *http.Request) *tnv1.Tailnet {
+	var tn tnv1.Tailnet
+	if err := s.reader.Get(r.Context(), client.ObjectKey{Name: r.PathValue("tailnet")}, &tn); err != nil {
+		if apierrors.IsNotFound(err) {
+			s.message(w, r, http.StatusNotFound, "No such spoke", "The Tailnet has no spoke of that name.")
+			return nil
+		}
+		s.log.Info("tailnet read failed", "tailnet", r.PathValue("tailnet"))
+		s.message(w, r, http.StatusServiceUnavailable, "Spoke unavailable", "The console cannot read the cluster state right now.")
+		return nil
+	}
+	return &tn
+}
+
+// spokeAccessApprove approves the key a spoke asks with. The approval is for the key the page
+// showed: a spoke that publishes another key meanwhile waits again. With four-eyes approval the
+// first admin is recorded and a second, different admin makes the approval take effect.
+func (s *Server) spokeAccessApprove(w http.ResponseWriter, r *http.Request, sess *session) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if r.ParseForm() != nil {
+		s.message(w, r, http.StatusBadRequest, "Invalid form", "The form could not be read.")
+		return
+	}
+	tn := s.spokeTailnet(w, r)
+	if tn == nil {
+		return
+	}
+	spoke := r.PathValue("spoke")
+	acc := spokeAccessOf(tn, spoke)
+	if acc.Key == "" || r.PostForm.Get("key") != acc.Key {
+		s.message(w, r, http.StatusConflict, "Changed meanwhile",
+			"The spoke asks with another key than the page showed, or nothing waits for an approval. Reload the page.")
+		return
+	}
+	step := "final"
+	if s.fourEyes {
+		st := s.audit.state(r.Context())
+		if st.Err != nil {
+			s.log.Error(st.Err, "audit check failed")
+			s.message(w, r, http.StatusServiceUnavailable, "Change refused", "The console cannot read its audit log, so it cannot tell who approved first.")
+			return
+		}
+		first := ""
+		if acc.First {
+			first = firstApprover(st.Entries, tn.Name, spoke, acc.Waiting)
+		}
+		switch first {
+		case "":
+			step = "first"
+		case providerID(sess.Issuer, sess.Subject):
+			s.message(w, r, http.StatusConflict, "Second admin needed", "You gave the first approval. Another admin must give the second.")
+			return
+		}
+	}
+	e := auditEntry{Action: actionAccessApprove, Actor: actorOf(sess), Tailnet: tn.Name,
+		Details: map[string]any{"spoke": spoke, "key": acc.Waiting, "step": step}}
+	path := "spokes/" + url.PathEscape(spoke) + "/key"
+	if s.change(w, r, e, func() error {
+		return s.dir.post(r.Context(), tn.Name, path, map[string]string{"key": acc.Key, "step": step})
+	}) {
+		http.Redirect(w, r, spokeLink(tn.Name, spoke), http.StatusSeeOther)
+	}
+}
+
+// spokeAccessWithdraw takes the approval back. The hub checks it on every call of the spoke, so
+// the spoke's token is refused from the next call on.
+func (s *Server) spokeAccessWithdraw(w http.ResponseWriter, r *http.Request, sess *session) {
+	tn := s.spokeTailnet(w, r)
+	if tn == nil {
+		return
+	}
+	spoke := r.PathValue("spoke")
+	acc := spokeAccessOf(tn, spoke)
+	if acc.Approved == "" && !acc.First {
+		s.message(w, r, http.StatusConflict, "Nothing to withdraw", "The spoke has no approval. Reload the page.")
+		return
+	}
+	e := auditEntry{Action: actionAccessWithdraw, Actor: actorOf(sess), Tailnet: tn.Name,
+		Details: map[string]any{"spoke": spoke, "key": or(acc.Approved, acc.Waiting)}}
+	path := "spokes/" + url.PathEscape(spoke) + "/key"
+	if s.change(w, r, e, func() error { return s.dir.remove(r.Context(), tn.Name, path) }) {
+		http.Redirect(w, r, spokeLink(tn.Name, spoke), http.StatusSeeOther)
+	}
+}
+
 // spokeBody is one spoke's fragment state with its diff and what the log knows about it.
 type spokeBody struct {
 	Tailnet, Spoke string
+	Access         spokeAccess
+	FourEyes       bool
 	Approval       string
 	Fetched        string
 	Approved       string
@@ -281,10 +442,15 @@ func (s *Server) spokePage(w http.ResponseWriter, r *http.Request, sess *session
 		s.message(w, r, http.StatusServiceUnavailable, "Spoke unavailable", "The console cannot read the spoke's fragment right now.")
 		return
 	}
+	tn := s.spokeTailnet(w, r)
+	if tn == nil {
+		return
+	}
 	// The history holds the releases made in the console and every change the console observed, a
 	// release with kubectl among them.
 	key := spokeKey(tailnet, spoke)
-	body := spokeBody{Tailnet: tailnet, Spoke: spoke, Approval: st.Approval, Fetched: st.FetchedHash,
+	body := spokeBody{Tailnet: tailnet, Spoke: spoke, Access: spokeAccessOf(tn, spoke), FourEyes: s.fourEyes,
+		Approval: st.Approval, Fetched: st.FetchedHash,
 		Approved: st.ApprovedHash, Pending: st.PendingHash, Added: st.Diff.added(), Removed: st.Diff.removed(),
 		Diff: st.Diff.groups(), Audit: auditLink("spoke", key),
 		History: s.history(r.Context(), func(row auditRow) bool { return row.Spoke == key })}

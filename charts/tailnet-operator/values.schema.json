@@ -55,6 +55,13 @@
     "gateway": {"type": "object", "additionalProperties": false, "required": ["ciliumEgressPolicy"], "properties": {
       "ciliumEgressPolicy": {"type": "boolean"}
     }},
+    "broker": {"type": "object", "additionalProperties": false, "required": ["enabled", "httpRoute"], "properties": {
+      "enabled": {"type": "boolean"},
+      "httpRoute": {"type": "object", "additionalProperties": false, "required": ["parentRefs", "hostnames"], "properties": {
+        "parentRefs": {"type": "array", "maxItems": 8, "items": {"type": "object", "required": ["name"]}},
+        "hostnames": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 253}}
+      }}
+    }},
     "admissionPolicy": {"type": "object", "additionalProperties": false, "required": ["enabled", "serviceAccounts"], "properties": {
       "enabled": {"type": "boolean"},
       "serviceAccounts": {"type": "array", "maxItems": 32, "items": {"type": "object", "additionalProperties": false, "required": ["namespace", "name"], "properties": {
@@ -114,7 +121,7 @@
         "folder": {"type": "string", "minLength": 1}, "allowCrossNamespaceImport": {"type": "boolean"}, "datasourceName": {"type": "string", "minLength": 1}
       }}
     }},
-    "networkPolicy": {"type": "object", "additionalProperties": false, "required": ["enabled", "provider", "cilium", "kubeAPICIDRs", "kubeAPIPorts", "headscaleCIDRs", "headscalePorts", "spokePeers", "spokeCIDRs", "spokePorts", "dnsPeers", "metricsPeers"], "properties": {
+    "networkPolicy": {"type": "object", "additionalProperties": false, "required": ["enabled", "provider", "cilium", "kubeAPICIDRs", "kubeAPIPorts", "headscaleCIDRs", "headscalePorts", "spokePeers", "spokeCIDRs", "spokePorts", "dnsPeers", "metricsPeers", "brokerPeers"], "properties": {
       "enabled": {"type": "boolean"},
       "provider": {"enum": ["kubernetes", "cilium"]},
       "cilium": {"type": "object", "additionalProperties": false, "required": ["headscalePeers"], "properties": {"headscalePeers": {"$ref": "#/definitions/peers"}}},
@@ -126,7 +133,8 @@
       "spokeCIDRs": {"$ref": "#/definitions/cidrs"},
       "spokePorts": {"$ref": "#/definitions/ports"},
       "dnsPeers": {"$ref": "#/definitions/peers"},
-      "metricsPeers": {"$ref": "#/definitions/peers"}
+      "metricsPeers": {"$ref": "#/definitions/peers"},
+      "brokerPeers": {"$ref": "#/definitions/peers"}
     }}
   },
   "allOf": [{

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -20,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/broker"
 	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
@@ -220,14 +222,17 @@ func TestConsoleAPIGateways(t *testing.T) {
 	}
 }
 
-// Without actions the console API only reads: the two write paths do not exist, and no gateway is
+// Without actions the console API only reads: the write paths do not exist, and no gateway is
 // restartable.
 func TestConsoleAPIWithoutActions(t *testing.T) {
 	h, _ := consoleSpokeFixture(t, nil, false)
-	for _, path := range []string{"/v1/tailnets/corp/spokes/prod-2/approve", "/v1/tailnets/corp/gateways/hub-gw/restart"} {
+	for _, path := range []string{"/v1/tailnets/corp/spokes/prod-2/approve", "/v1/tailnets/corp/gateways/hub-gw/restart", "/v1/tailnets/corp/spokes/prod-2/key"} {
 		if code := consoleJSON(t, h, http.MethodPost, path, `{"hash":"newhash"}`, nil); code != http.StatusNotFound {
 			t.Errorf("POST %s: %d", path, code)
 		}
+	}
+	if code := consoleJSON(t, h, http.MethodDelete, "/v1/tailnets/corp/spokes/prod-2/key", "", nil); code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
+		t.Errorf("DELETE key: %d", code)
 	}
 	var body struct {
 		Gateways []ConsoleGateway `json:"gateways"`
@@ -306,6 +311,71 @@ func TestConsoleAPIApproveSpoke(t *testing.T) {
 	}
 	if code := consoleJSON(t, h, http.MethodPost, "/v1/tailnets/corp/spokes/nobody/approve", `{"hash":"newhash"}`, nil); code != http.StatusNotFound {
 		t.Errorf("unknown spoke: %d", code)
+	}
+}
+
+// An approval covers the key the spoke asked with and no other. A first approval approves nothing
+// yet; the final one does; a withdrawal ends it.
+func TestConsoleAPISpokeKey(t *testing.T) {
+	h, c := consoleSpokeFixture(t, nil, true)
+	ctx := context.Background()
+	record := func() broker.KeyState {
+		t.Helper()
+		var tn tnv1.Tailnet
+		if err := c.Get(ctx, types.NamespacedName{Name: "corp"}, &tn); err != nil {
+			t.Fatal(err)
+		}
+		return broker.ParseState(tn.Annotations[broker.Annotation])["prod-2"]
+	}
+	const path = "/v1/tailnets/corp/spokes/prod-2/key"
+	if code := consoleJSON(t, h, http.MethodPost, path, `{"key":"key-a","step":"final"}`, nil); code != http.StatusConflict {
+		t.Errorf("approval of a key nobody asked with: %d", code)
+	}
+	if code := consoleJSON(t, h, http.MethodDelete, path, "", nil); code != http.StatusConflict {
+		t.Errorf("withdrawal without an approval: %d", code)
+	}
+	var tn tnv1.Tailnet
+	if err := c.Get(ctx, types.NamespacedName{Name: "corp"}, &tn); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeSpokeKeys(ctx, c, &tn, func(s broker.State) bool { return s.Request("prod-2", "key-a", time.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path, body string
+		want       int
+	}{
+		{path, `{"key":"key-b","step":"final"}`, http.StatusConflict},
+		{path, `{"key":"key-a"}`, http.StatusBadRequest},
+		{path, `{"key":"key-a","step":"both"}`, http.StatusBadRequest},
+		{path, "not json", http.StatusBadRequest},
+		{"/v1/tailnets/corp/spokes/nobody/key", `{"key":"key-a","step":"final"}`, http.StatusNotFound},
+		{"/v1/tailnets/absent/spokes/prod-2/key", `{"key":"key-a","step":"final"}`, http.StatusNotFound},
+	} {
+		if code := consoleJSON(t, h, http.MethodPost, tc.path, tc.body, nil); code != tc.want {
+			t.Errorf("POST %s %s: %d, want %d", tc.path, tc.body, code, tc.want)
+		}
+	}
+	if got := record(); got.Approved != "" || got.First != "" {
+		t.Fatalf("a refused approval changed the record: %+v", got)
+	}
+	if code := consoleJSON(t, h, http.MethodPost, path, `{"key":"key-a","step":"first"}`, nil); code != http.StatusNoContent {
+		t.Fatalf("first approval: %d", code)
+	}
+	if got := record(); got.Approved != "" || got.First != "key-a" || got.Requested != "key-a" {
+		t.Fatalf("after the first approval: %+v", got)
+	}
+	if code := consoleJSON(t, h, http.MethodPost, path, `{"key":"key-a","step":"final"}`, nil); code != http.StatusNoContent {
+		t.Fatalf("final approval: %d", code)
+	}
+	if got := record(); got.Approved != "key-a" || got.Requested != "" || got.First != "" {
+		t.Fatalf("after the final approval: %+v", got)
+	}
+	if code := consoleJSON(t, h, http.MethodDelete, path, "", nil); code != http.StatusNoContent {
+		t.Fatalf("withdrawal: %d", code)
+	}
+	if got := record(); got.Approved != "" {
+		t.Fatalf("after the withdrawal: %+v", got)
 	}
 }
 

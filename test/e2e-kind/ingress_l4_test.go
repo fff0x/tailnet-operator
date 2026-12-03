@@ -240,7 +240,7 @@ func TestIngressL4(t *testing.T) {
 	x.create(policy)
 	tn = &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "fixture"}, Spec: tnv1.TailnetSpec{
 		Server: "https://fixture-headscale.tailnet-system.svc:8443", APIURL: "https://fixture-headscale.tailnet-system.svc:8443",
-		APISecretRef: tnv1.SecretKeyRef{Name: "headscale-bootstrap", Key: "apiKey"}, APIKeyLifetime: metav1.Duration{Duration: time.Hour}, AuthKeyLifetime: metav1.Duration{Duration: time.Hour},
+		APISecretRef: &tnv1.SecretKeyRef{Name: "headscale-bootstrap", Key: "apiKey"}, APIKeyLifetime: metav1.Duration{Duration: time.Hour}, AuthKeyLifetime: metav1.Duration{Duration: time.Hour},
 		Proxy: tnv1.ProxySpec{ProbeInterval: metav1.Duration{Duration: 2 * time.Second}}, DNS: tnv1.DNSSpec{IngressNameTemplate: "{name}.fixture.test"},
 		Policy: tnv1.PolicySpec{BaseConfigMap: policy.Name, Mode: "Apply", TagOwners: []string{httpFixtureUser + "@"}, RouteApprovers: []string{httpFixtureUser + "@"}, IngressSourceAllowlist: []string{"group:*"}},
 	}}

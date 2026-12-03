@@ -49,10 +49,7 @@ func workingSecretName(tn string) string { return tn + "-apikey" }
 // apiKeyFor resolves the current working API key for a Tailnet, minting or rotating as needed, and
 // returns the key plus its expiry. It is the single entry point both reconcilers use.
 func (r *TailnetReconciler) apiKeyFor(ctx context.Context, tn *tnv1.Tailnet) (string, time.Time, error) {
-	apiURL := tn.Spec.APIURL
-	if apiURL == "" {
-		apiURL = tn.Spec.Server
-	}
+	apiURL := apiEndpoint(tn)
 	lifetime := tn.Spec.APIKeyLifetime.Duration
 	if lifetime == 0 {
 		lifetime = 720 * time.Hour
@@ -73,7 +70,8 @@ func (r *TailnetReconciler) apiKeyFor(ctx context.Context, tn *tnv1.Tailnet) (st
 		curExpiry time.Time
 		curPrefix string
 	)
-	if haveCur {
+	// A token of a hub, left from a time with spec.hub, is no API key: start from the bootstrap key.
+	if haveCur && cur.Annotations[annHub] == "" {
 		curKey = string(cur.Data[apiKeyData])
 		curPrefix = headscale.PrefixOf(curKey)
 		if s := cur.Annotations[annExpiresAt]; s != "" {
@@ -147,17 +145,21 @@ func (r *TailnetReconciler) mintAndVerify(ctx context.Context, apiURL, authKey s
 }
 
 func (r *TailnetReconciler) bootstrapKey(ctx context.Context, tn *tnv1.Tailnet) (string, error) {
-	var s corev1.Secret
-	if err := r.Get(ctx, types.NamespacedName{Namespace: r.OperatorNamespace, Name: tn.Spec.APISecretRef.Name}, &s); err != nil {
-		return "", fmt.Errorf("read bootstrap secret %s: %w", tn.Spec.APISecretRef.Name, err)
+	ref := tn.Spec.APISecretRef
+	if ref == nil {
+		return "", errors.New("spec.apiSecretRef is not set")
 	}
-	key := tn.Spec.APISecretRef.Key
+	var s corev1.Secret
+	if err := r.Get(ctx, types.NamespacedName{Namespace: r.OperatorNamespace, Name: ref.Name}, &s); err != nil {
+		return "", fmt.Errorf("read bootstrap secret %s: %w", ref.Name, err)
+	}
+	key := ref.Key
 	if key == "" {
 		key = "apiKey"
 	}
 	v := string(s.Data[key])
 	if v == "" {
-		return "", fmt.Errorf("bootstrap secret %s has no key %q", tn.Spec.APISecretRef.Name, key)
+		return "", fmt.Errorf("bootstrap secret %s has no key %q", ref.Name, key)
 	}
 	return v, nil
 }
@@ -194,10 +196,10 @@ func (r *TailnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	apiURL := tn.Spec.APIURL
-	if apiURL == "" {
-		apiURL = tn.Spec.Server
+	if tn.Spec.Hub != nil {
+		return r.reconcileViaHub(ctx, &tn)
 	}
+	apiURL := apiEndpoint(&tn)
 
 	key, exp, err := r.apiKeyFor(ctx, &tn)
 	if err != nil {

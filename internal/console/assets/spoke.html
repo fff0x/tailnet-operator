@@ -28,6 +28,31 @@
 {{end}}
 </section>
 
+{{with .Body.Access}}{{if or .Published .Approved}}
+<section class="panel">
+  <h2>Access to the control server</h2>
+  <p class="lede">This spoke holds no API key of the control server. The hub carries out its calls for its own tags, once an admin has approved the key the spoke asks with. Compare the fingerprint with <code>status.conditions</code> of the spoke's Tailnet before you approve.</p>
+  <dl class="facts">
+    <dt>Published</dt><dd>{{if .Published}}<code>{{.Published}}</code>{{else}}none{{end}}</dd>
+    <dt>Approved</dt><dd>{{if .Approved}}<code>{{.Approved}}</code>{{if not .Current}} <span class="badge" title="The spoke publishes another key; the hub issues no token for the approved one">not in use</span>{{end}}{{else}}—{{end}}</dd>
+    <dt>Waiting</dt><dd>{{if .Waiting}}<code>{{.Waiting}}</code> since {{or .Since "—"}}{{if .First}}; one admin has approved{{end}}{{else}}nothing{{end}}</dd>
+  </dl>
+  {{if .Waiting}}
+  {{if $.Body.FourEyes}}<p class="notice">Two different admins must approve. {{if .First}}One has; the approval takes effect with the second.{{else}}Yours is the first.{{end}}</p>{{end}}
+  <form method="post" action="/spokes/{{$.Body.Tailnet}}/{{$.Body.Spoke}}/access/approve">
+    <input type="hidden" name="key" value="{{.Key}}">
+    <button type="submit" class="button button--brand">Approve this key</button>
+  </form>
+  {{end}}
+  {{if or .Approved .First}}
+  <form method="post" action="/spokes/{{$.Body.Tailnet}}/{{$.Body.Spoke}}/access/withdraw">
+    <button type="submit" class="button">Withdraw the approval</button>
+  </form>
+  <p class="muted">A withdrawal takes effect with the spoke's next call. Nodes the spoke registered and pre-auth keys it was issued stay; remove them at the control server if the spoke is not trusted any more.</p>
+  {{end}}
+</section>
+{{end}}{{end}}
+
 <section class="panel">
   <h2>History</h2>
   <p class="lede">From the <a href="{{.Body.Audit}}">audit log</a>: what the console released and what it observed, a release made with kubectl among it.</p>

@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/broker"
 	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
@@ -45,6 +46,7 @@ type spokeAPI struct {
 	srv      *httptest.Server
 	body     atomic.Pointer[string]
 	routers  atomic.Pointer[string] // data key routers; absent while nil
+	hubKey   atomic.Pointer[string] // data key hubKey; absent while nil
 	code     atomic.Int32
 	sawToken atomic.Bool
 }
@@ -73,6 +75,9 @@ func newSpokeAPI(t *testing.T, body string) *spokeAPI {
 		data := map[string]string{policyKey: *s.body.Load()}
 		if r := s.routers.Load(); r != nil {
 			data[routersKey] = *r
+		}
+		if k := s.hubKey.Load(); k != nil {
+			data[hubKeyField] = *k
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
 			"metadata": map[string]any{"name": "prod-2-policy-fragment", "namespace": "tailnet-system"},
@@ -265,6 +270,35 @@ func TestSpokeAutoMerges(t *testing.T) {
 		if e := <-h.events.Events; strings.Contains(e, "Spoke") {
 			t.Fatalf("unexpected spoke event: %s", e)
 		}
+	}
+}
+
+// The hub publishes the key a spoke proves itself with: what the spoke's fragment ConfigMap holds
+// under hubKey, as long as that is a key. A spoke the hub cannot read keeps the key it had.
+func TestSpokeHubKey(t *testing.T) {
+	api := newSpokeAPI(t, prod2V1)
+	h := newSpokeHarness(t, api, "Auto", "")
+	if got := h.spoke(h.reconcile()).HubKey; got != "" {
+		t.Fatalf("hubKey = %q for a spoke that publishes none", got)
+	}
+	seed, err := broker.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := broker.PublicKey(seed)
+	api.hubKey.Store(&key)
+	if got := h.spoke(h.reconcile()).HubKey; got != key {
+		t.Fatalf("hubKey = %q, want %q", got, key)
+	}
+	api.code.Store(500)
+	if got := h.spoke(h.reconcile()).HubKey; got != key {
+		t.Fatalf("hubKey = %q while the spoke is unreachable, want the last one read", got)
+	}
+	api.code.Store(200)
+	junk := "not a key"
+	api.hubKey.Store(&junk)
+	if got := h.spoke(h.reconcile()).HubKey; got != "" {
+		t.Fatalf("hubKey = %q for text that is no key", got)
 	}
 }
 

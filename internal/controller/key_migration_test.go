@@ -46,7 +46,7 @@ func TestTransferredKeysReuseCredentials(t *testing.T) {
 				tn := &tnv1.Tailnet{
 					TypeMeta:   metav1.TypeMeta{APIVersion: migration.APIVersion, Kind: "Tailnet"},
 					ObjectMeta: metav1.ObjectMeta{Name: "corp", UID: "new-tailnet", ResourceVersion: "1"},
-					Spec: tnv1.TailnetSpec{Server: server.URL, APISecretRef: tnv1.SecretKeyRef{Name: "bootstrap"},
+					Spec: tnv1.TailnetSpec{Server: server.URL, APISecretRef: &tnv1.SecretKeyRef{Name: "bootstrap"},
 						APIKeyLifetime: metav1.Duration{Duration: time.Hour}, AuthKeyLifetime: metav1.Duration{Duration: time.Hour}},
 				}
 				eg := &tnv1.TailnetEgress{TypeMeta: metav1.TypeMeta{APIVersion: migration.APIVersion, Kind: "TailnetEgress"},

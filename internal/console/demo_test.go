@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/broker"
 	"tsunaro.io/tailnet-operator/internal/headscale"
 )
 
@@ -43,7 +44,7 @@ func demoGateways(op *httptest.Server) {
 		}}
 	op.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodPost:
+		case r.Method == http.MethodPost, r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 		// The Tailnet "edge" has the people of "lab", an empty policy and no node.
 		case r.URL.Path == "/v1/tailnets/edge/users":
@@ -71,8 +72,8 @@ func demoGateways(op *httptest.Server) {
 // It is not a way to run the console. The data is made up, and this test server puts one session
 // into every request, because a browser does not keep the __Host- cookie over plain HTTP. The
 // session ends after its hour, which shows the notice of the live update. The site "office"
-// changes its state every 15 seconds; the overview also shows a stale gateway and a spoke
-// fragment waiting for a release. Grant management is on with four-eyes approval, observation
+// changes its state every 15 seconds; the overview also shows a stale gateway, a spoke
+// fragment waiting for a release and the key of spoke "zeta" waiting for an approval. Grant management is on with four-eyes approval, observation
 // every minute and a retention of 30 days; its audit
 // log lives in a temporary directory that the test removes when it stops. The Tailnet "lab"
 // permits grants for everyone, the Tailnet "edge" does not; both know 5,000 people. "?as=admin2" and
@@ -83,7 +84,12 @@ func TestDemo(t *testing.T) {
 		t.Skip("CONSOLE_DEMO not set")
 	}
 	objs := sampleObjects()
-	objs[0].(*tnv1.Tailnet).Spec.Policy.GrantSourceAllowlist = []string{everyone}
+	lab := objs[0].(*tnv1.Tailnet)
+	lab.Spec.Policy.GrantSourceAllowlist = []string{everyone}
+	// Spoke zeta holds no API key: it asks the hub with a key that waits for an approval.
+	asked := time.Now().Add(-20 * time.Minute)
+	lab.Status.Spokes[0].HubKey = accessKey
+	lab.Annotations = map[string]string{broker.Annotation: broker.State{"zeta": {Requested: accessKey, RequestedAt: &asked}}.Encode()}
 	// Two HTTP exposes share port 443: the forms list it once.
 	objs = append(objs, &tnv1.TailnetIngress{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "tools"},
 		Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"},

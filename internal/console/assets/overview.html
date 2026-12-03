@@ -4,9 +4,9 @@
 
 <div data-poll="{{.PollMS}}">
 <div data-live>
-{{with .Body.Needs}}{{if .Any}}
+{{with .Body.Needs}}{{if .Count}}
 <section class="panel attention">
-  <h2>Needs attention <span class="count">{{add (len .Gateways) (len .Spokes)}}</span></h2>
+  <h2>Needs attention <span class="count">{{.Count}}</span></h2>
   <div class="scroll"><table>
     <thead><tr><th>Kind</th><th>Name</th><th>Detail</th><th><span class="visually-hidden">Action</span></th></tr></thead>
     <tbody>{{range .Gateways}}<tr>
@@ -18,6 +18,11 @@
       <td>Spoke fragment</td>
       <td><code>{{.Name}}</code><span class="target__name">Tailnet {{.Tailnet}}</span></td>
       <td class="wrap">A changed fragment waits for a release: +{{.Added}} / −{{.Removed}} entries.</td>
+      <td>{{with .Link}}<a class="button" href="{{.}}">Review…</a>{{end}}</td>
+    </tr>{{end}}{{range .Access}}<tr>
+      <td>Spoke access</td>
+      <td><code>{{.Name}}</code><span class="target__name">Tailnet {{.Tailnet}}</span></td>
+      <td class="wrap">The spoke asks to use the control server through this hub with key <code>{{.Access.Waiting}}</code>{{if .Access.First}}; one admin has approved, a second must{{end}}.</td>
       <td>{{with .Link}}<a class="button" href="{{.}}">Review…</a>{{end}}</td>
     </tr>{{end}}</tbody>
   </table></div>

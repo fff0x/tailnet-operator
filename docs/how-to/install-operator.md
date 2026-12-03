@@ -139,6 +139,12 @@ at render time.
 Both providers allow the same four destinations — API server, cluster DNS, Headscale, agent status
 on TCP 9080 in every namespace. Agent pods get their own generated policies regardless of provider.
 
+With `broker.enabled` on a hub, name the Pods of the Gateway that publishes the broker in
+`networkPolicy.brokerPeers`; they reach the operator on TCP 8083. Under `cilium` the operator
+then has an ingress section: the broker for those peers, and metrics and health for everybody.
+A spoke with `spec.hub` reaches the hub's address through the Headscale rule: add the address to
+`networkPolicy.headscaleCIDRs` and its port to `headscalePorts`.
+
 With `console.enabled`, the chart also isolates the console pod for the same provider and requires
 `console.networkPolicy.idpCIDRs`, the addresses of the identity provider. With `provider:
 kubernetes` the operator's policy admits the console on TCP 8082

@@ -58,7 +58,7 @@ func createTailnet(t *testing.T, ctx context.Context, hs *headscaleProcess) stri
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: tnv1.TailnetSpec{
 			Server: "https://headscale.e2e.invalid", APIURL: hs.url,
-			APISecretRef:   tnv1.SecretKeyRef{Name: secret.Name},
+			APISecretRef:   &tnv1.SecretKeyRef{Name: secret.Name},
 			APIKeyLifetime: metav1.Duration{Duration: time.Hour},
 			DNS:            tnv1.DNSSpec{IngressNameTemplate: "{name}.e2e.invalid"},
 		},

@@ -1,7 +1,7 @@
 ---
 title: "Release spoke fragments and restart gateways"
 weight: 35
-description: "The overview names a gateway whose Pod is stale and a spoke fragment waiting for a release; an admin restarts the Pod and releases the fragment from the console, with the diff and the history in the audit log."
+description: "The overview names a gateway whose Pod is stale, a spoke fragment waiting for a release and a spoke waiting for access to the control server; an admin restarts the Pod, releases the fragment and approves the access from the console, with the history in the audit log."
 ---
 
 *A route was added to a `TailnetGateway`, and the gateway keeps reporting it as not advertised; a
@@ -9,13 +9,14 @@ spoke exports a changed fragment, and nobody notices that the hub holds it back.
 
 The overview answers both without `kubectl`: a **Needs attention** block above the panels names
 every gateway whose Pod no longer matches its spec, with the routes it does not advertise yet, and
-every spoke fragment waiting for a release, with how many entries it adds and removes. Both roles
-see this. With `console.accessManagement.enabled` an admin also carries the two changes out, each
-behind a page that asks again and each in the [audit log](reference.md#audit-log) before it
+every spoke fragment waiting for a release, with how many entries it adds and removes, and every
+spoke that waits for access to the control server. Both roles
+see this. With `console.accessManagement.enabled` an admin also carries the changes out, each
+in the [audit log](reference.md#audit-log) before it
 happens. Without access management the console shows the same state and offers nothing; the pages
 do not exist (404).
 
-The operator makes both changes, not the console: the console's own rights stay read-only, and it
+The operator makes these changes, not the console: the console's own rights stay read-only, and it
 asks the operator's console API. The paths exist only while the operator runs with access
 management (`CONSOLE_API_ACTIONS`, set by the chart).
 
@@ -96,6 +97,41 @@ release did nothing; the overview's **Needs attention** block drops the spoke on
 One admin is enough. A spoke is a cluster whose operator the hub already trusts with its policy;
 four-eyes approval covers grants, not fragments.
 
+## Approve a spoke's access to the control server
+
+A spoke with `spec.hub` holds no Headscale API key. The hub carries out the spoke's Headscale
+calls for the spoke's own tags, once an admin approved the key the spoke asks with
+([Second cluster](../how-to/second-cluster.md#2b-a-spoke-without-a-headscale-api-key)). The hub
+needs the chart value `broker.enabled` for this.
+
+The overview lists a waiting spoke under **Needs attention** as **Spoke access**, with the
+fingerprint of its key. The spoke's page shows the section **Access to the control server**:
+
+| Line | Meaning |
+| --- | --- |
+| Published | the fingerprint of the key the spoke publishes now, as the hub last read it |
+| Approved | the fingerprint of the approved key; "not in use" when the spoke publishes another key |
+| Waiting | the fingerprint the spoke asked with, and since when |
+
+**Compare the fingerprint before you approve.** The spoke's `Tailnet` names it in the message of
+its condition `ApiKeyValid`. Whoever can write the spoke's fragment ConfigMap can publish a key
+of their own; the comparison is what tells the two apart.
+
+**Approve this key** approves exactly the key the page showed. A spoke that publishes another key
+meanwhile waits again, and the console answers "Changed meanwhile". With
+`console.accessManagement.fourEyes` two different admins must approve. The first approval is
+recorded and changes nothing; the second makes the approval take effect. The same admin cannot
+give both ("Second admin needed").
+
+**Withdraw the approval** ends the access. The hub checks the approval on every call of the
+spoke, so the spoke's token is refused from the next call on. The nodes the spoke registered and
+the pre-auth keys it got stay; remove them at the control server when the spoke is no longer
+trusted. A withdrawal also drops a first approval that waits for its second.
+
+The hub keeps the record in the annotation `tsunaro.io/spoke-keys` of its `Tailnet`: for each
+spoke the approved key, the key it asked with and when. An approval written into the annotation
+with `kubectl` takes effect and is not in the audit log.
+
 ## History
 
 Once a minute the console compares every spoke's hashes with its log and records what it does not
@@ -127,16 +163,18 @@ gateway.
 | `spoke.approve` | an admin releases a fragment | `spoke`, `hash`, `from`, `added`, `removed`, `diff` (the entries; past 32 KiB the counts only) |
 | `gateway.restart` | an admin restarts a gateway Pod | `gateway`, `cluster`, `podUID`, `reason` |
 | `spoke.observed` | the observation finds a state the log does not know | `spoke`, `change`, `fetchedHash`, `approvedHash`, `pendingHash` |
-| `grant.failed` | the operator refused the change | `action` (`spoke.approve` or `gateway.restart`), `status`, and the `spoke`, or the `gateway` and its `cluster`, of the attempt (from v0.29.1 on) |
+| `spoke.access.approve` | an admin approves the key a spoke asks with | `spoke`, `key` (the fingerprint), `step` (`first`: recorded, a second admin must approve; `final`: in effect) |
+| `spoke.access.withdraw` | an admin withdraws the approval | `spoke`, `key` (the fingerprint) |
+| `grant.failed` | the operator refused the change | `action` (`spoke.approve`, `gateway.restart`, `spoke.access.approve` or `spoke.access.withdraw`), `status`, and the `spoke`, or the `gateway` and its `cluster`, of the attempt (from v0.29.1 on) |
 
 ## Rights
 
-With `console.accessManagement.enabled` the **operator** gains two permissions for these two
+With `console.accessManagement.enabled` the **operator** gains two permissions for these
 paths, and the console gains none:
 
 | Permission | For |
 | --- | --- |
-| `patch` on `tailnets` | writing the approve annotation; the code never patches `spec` |
+| `patch` on `tailnets` | writing the approve annotation and the record of spoke keys; the code never patches `spec`. The chart also grants it with `broker.enabled`, for the record of a spoke's request |
 | `delete` on `pods` in its namespace | deleting the gateway Pod; always with the UID the console saw |
 
 The Pod permission cannot be narrowed to gateways: the chart does not know the gateway names when

@@ -71,11 +71,28 @@ code. Versions and the preflight matrix are in [Compatibility](compatibility.md)
 | The rendered **hosts file is IPv4-only**: an ingress node's tailnet IPv6 address is skipped. | Clients prefer AAAA, and tsnet/netstack agents did not accept tailnet IPv6 in the clusters verified so far; a dead AAAA would cost a connect timeout on every lookup. | Planned as a `Tailnet.spec.dns` switch once IPv6 is verified. |
 | The gateway is IPv4-only (above). | Fresh writer scope. | — |
 
+## Spoke without an API key (`spec.hub`)
+
+| Limit | Why | Workaround or status |
+| --- | --- | --- |
+| The hub's broker must be reachable **without the tailnet**, over HTTPS. | The spoke's first agent needs a pre-auth key from the hub before it can join. | Publish the Service `<name>-broker` the way you publish Headscale (`broker.httpRoute`). |
+| A new spoke, a new key or a new tag of the spoke works **up to `policy.driftCheckInterval` plus one minute late**. | The hub reads the spoke's fragment, and with it the key and the tags, on its own schedule; the spoke asks again every minute. | Shorten `policy.driftCheckInterval` on the hub, or change the hub's `Tailnet` to make it read at once. |
+| Between the Gateway of the hub and the operator the token travels **without TLS**. | The broker speaks plain HTTP inside the cluster, as the console API does; TLS ends at the Gateway. | Limit the peers with `networkPolicy.brokerPeers`; encrypt Pod traffic in the CNI. |
+| A spoke gateway with the default tag `tag:fabric` gets **no pre-auth key**. | The hub issues keys only for tags that match the spoke's `tagPatterns`. | Give the gateway a tag of the spoke ([Second cluster](../how-to/second-cluster.md#2b-a-spoke-without-a-headscale-api-key)). |
+| The spoke reports `PolicyMode`, `HeadscaleCompatible` and `UsersUnique` as `Unknown/ViaHub` and carries no `NodeExpiry`. | These checks need calls the hub does not carry out for a spoke: users, API keys, the policy mode. | Read them on the hub's `Tailnet`. |
+| The spoke **does not detect a hostname** that a node of another cluster already uses. | The hub hides the names of other clusters' nodes. | Put the cluster into the hostname templates ([Second cluster § 1](../how-to/second-cluster.md#1-give-each-cluster-its-own-names)). |
+| A console on such a spoke lists **no users** and names the spoke's own nodes only. | The hub does not answer the user list and hides the names of other clusters' nodes. | Use the hub's console. |
+| A **withdrawal leaves** the spoke's registered nodes and its issued pre-auth keys in place. | The hub checks its own calls, not what the control server already holds. | Delete the nodes and expire the keys at the control server. |
+| The spoke's status shows a withdrawal **up to five minutes late**; its calls fail at once. | The spoke checks its token with a policy read on its reconcile, at least every five minutes. | Read `ApiKeyValid` after the next reconcile, or look at the CR that failed. |
+| While the hub is unreachable the spoke **mints and renews no pre-auth key**. Running agents and gateways are not affected. | Every Headscale call of the spoke goes through the hub. | Run the hub's operator with several replicas; every replica serves the broker. |
+| An approval or a withdrawal written into the annotation `tsunaro.io/spoke-keys` with `kubectl` is **not in the audit log**; four-eyes approval binds the console only. | The API server has no notion of an approval. | Limit `patch` on `tailnets` of the hub. |
+| The broker has **no rate limit**. | Not built. | Limit requests at the Gateway that publishes it. |
+
 ## Console
 
 | Limit | Why | Workaround or status |
 | --- | --- | --- |
-| The console shows Tailnets, spokes, gateways, TailnetIngresses, TailnetSites, the person's own access and, for admins with access management, TailnetGrants; not egresses. It writes only TailnetGrants and TailnetAccessRequests; the two other changes (release a spoke fragment, restart a stale gateway Pod) are carried out by the operator on request. | Not built yet. | `kubectl get` for the other kinds. |
+| The console shows Tailnets, spokes, gateways, TailnetIngresses, TailnetSites, the person's own access and, for admins with access management, TailnetGrants; not egresses. It writes only TailnetGrants and TailnetAccessRequests; the other changes (release a spoke fragment, restart a stale gateway Pod, approve or withdraw a spoke's access to the control server) are carried out by the operator on request. | Not built yet. | `kubectl get` for the other kinds. |
 | The console restarts a gateway Pod only while the gateway reports `PodTemplateStale`, and a spoke's gateways only where that spoke's chart names them in `policy.fragmentReader.restartGateways`. | A general restart button would be a way to interrupt any cluster the hub can reach; the opt-in keeps that decision with the spoke. | Delete the Pod with `kubectl` ([console](../console/spokes-gateways.md)). |
 | The spoke history in the console starts when this version first runs; releases made before that are not in it. | The history is replayed from the audit log, which did not record fragments before. | Older approvals are in the API server's audit log. |
 | Without `fourEyes`, admins create and extend grants alone. With it, a single admin can approve nothing that needs another admin. | Four-eyes is a choice of the installation; the console cannot count admins. | Set `console.accessManagement.fourEyes` with at least two admins in `adminGroup`. |

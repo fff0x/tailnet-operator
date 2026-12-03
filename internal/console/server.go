@@ -134,6 +134,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /requests/{name}/withdraw", s.signedIn(s.decide("withdraw")))
 		mux.HandleFunc("GET /spokes/{tailnet}/{spoke}", s.adminOnly(s.spokePage))
 		mux.HandleFunc("POST /spokes/{tailnet}/{spoke}/approve", s.adminOnly(s.spokeApprove))
+		mux.HandleFunc("POST /spokes/{tailnet}/{spoke}/access/approve", s.adminOnly(s.spokeAccessApprove))
+		mux.HandleFunc("POST /spokes/{tailnet}/{spoke}/access/withdraw", s.adminOnly(s.spokeAccessWithdraw))
 		mux.HandleFunc("GET /gateways/{tailnet}/{name}", s.adminOnly(s.gatewayPage))
 		mux.HandleFunc("POST /gateways/{tailnet}/{name}/restart", s.adminOnly(s.gatewayRestart))
 	}

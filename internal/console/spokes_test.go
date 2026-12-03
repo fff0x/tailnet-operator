@@ -1,6 +1,7 @@
 package console
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/broker"
 )
 
 // spokeOperator answers the console API paths of this feature and records every change the
@@ -50,9 +52,13 @@ func newSpokeOperator(t *testing.T) *spokeOperator {
 	o.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		if r.Method == http.MethodPost {
+		if r.Method == http.MethodPost || r.Method == http.MethodDelete {
 			body, _ := io.ReadAll(r.Body)
-			o.posts = append(o.posts, r.URL.Path+" "+string(body))
+			change := r.URL.Path + " " + string(body)
+			if r.Method == http.MethodDelete {
+				change = "DELETE " + r.URL.Path
+			}
+			o.posts = append(o.posts, change)
 			w.WriteHeader(or2(o.code, http.StatusNoContent))
 			return
 		}
@@ -221,6 +227,188 @@ func TestSpokeApprove(t *testing.T) {
 	if resp := c.do(t, http.MethodGet, "/spokes/lab/zeta", admin); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown spoke: status %d", resp.StatusCode)
 	}
+}
+
+// accessKey and nextKey are keys a spoke publishes for the hub's broker.
+var accessKey, nextKey = broker.PublicKey(bytes.Repeat([]byte{7}, 32)), broker.PublicKey(bytes.Repeat([]byte{8}, 32))
+
+// setAccess gives spoke alpha of Tailnet lab the published key and the hub's record, as the
+// operator would.
+func (c *testConsole) setAccess(t *testing.T, published string, k broker.KeyState) {
+	t.Helper()
+	var tn tnv1.Tailnet
+	if err := c.writer.Get(context.Background(), client.ObjectKey{Name: "lab"}, &tn); err != nil {
+		t.Fatal(err)
+	}
+	tn.Annotations = map[string]string{broker.Annotation: broker.State{"alpha": k}.Encode()}
+	for i := range tn.Status.Spokes {
+		if tn.Status.Spokes[i].Name == "alpha" {
+			tn.Status.Spokes[i].HubKey = published
+		}
+	}
+	if err := c.writer.Update(context.Background(), &tn); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A spoke's key waits under "Needs attention"; an admin approves exactly the key the page showed
+// and withdraws the approval, and both are in the log.
+func TestSpokeAccess(t *testing.T) {
+	c, o := newSpokeConsole(t, true)
+	admin := c.admin(t)
+	user := c.as(t, "carol", false)
+	fingerprint := broker.KeyID(accessKey)
+	// The pages escape "+" in a key and its fingerprint; a browser shows and sends it as it is.
+	shown := func(s string) string { return strings.ReplaceAll(s, "+", "&#43;") }
+
+	// A spoke without spec.hub publishes no key: nothing is offered.
+	if html := c.page(t, "/spokes/lab/alpha", admin); strings.Contains(html, "Access to the control server") {
+		t.Error("a spoke without a key has an access section")
+	}
+	c.expect(t, "nothing waits", c.post(t, "/spokes/lab/alpha/access/approve", admin, url.Values{"key": {accessKey}}), http.StatusConflict)
+	c.expect(t, "nothing approved", c.post(t, "/spokes/lab/alpha/access/withdraw", admin, nil), http.StatusConflict)
+
+	at := time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC)
+	c.setAccess(t, accessKey, broker.KeyState{Requested: accessKey, RequestedAt: &at})
+	for who, cookies := range map[string][]*http.Cookie{"user": user, "admin": admin} {
+		html := c.page(t, "/", cookies)
+		if !strings.Contains(html, "Spoke access") || !strings.Contains(html, shown(fingerprint)) {
+			t.Errorf("%s overview does not name the waiting key", who)
+		}
+	}
+	html := c.page(t, "/spokes/lab/alpha", admin)
+	for _, want := range []string{"Access to the control server", shown(fingerprint), "2027-01-15 08:00 UTC", "Approve this key", `value="` + shown(accessKey) + `"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("spoke page lacks %q", want)
+		}
+	}
+	if strings.Contains(html, "Withdraw the approval") {
+		t.Error("the page offers to withdraw an approval nobody gave")
+	}
+	c.expect(t, "user", c.post(t, "/spokes/lab/alpha/access/approve", user, url.Values{"key": {accessKey}}), http.StatusForbidden)
+	c.expect(t, "another key", c.post(t, "/spokes/lab/alpha/access/approve", admin, url.Values{"key": {nextKey}}), http.StatusConflict)
+	if n := len(o.changes()); n != 0 {
+		t.Fatalf("a refused approval asked the operator: %v", o.changes())
+	}
+	c.expect(t, "approve", c.post(t, "/spokes/lab/alpha/access/approve", admin, url.Values{"key": {accessKey}}), http.StatusSeeOther)
+	if got := o.changes(); len(got) != 1 || got[0] != `/v1/tailnets/lab/spokes/alpha/key {"key":"`+accessKey+`","step":"final"}` {
+		t.Fatalf("operator saw %v", got)
+	}
+	if e := c.lastEntry(t, actionAccessApprove); e.Tailnet != "lab" || e.Details["spoke"] != "alpha" || e.Details["key"] != fingerprint ||
+		e.Details["step"] != "final" || e.Actor == nil {
+		t.Fatalf("audit entry %+v", e)
+	}
+
+	// Approved: nothing waits, the approval can be withdrawn.
+	c.setAccess(t, accessKey, broker.KeyState{Approved: accessKey})
+	if html := c.page(t, "/", admin); strings.Contains(html, "Spoke access") {
+		t.Error("an approved key still needs attention")
+	}
+	html = c.page(t, "/spokes/lab/alpha", admin)
+	if strings.Contains(html, "Approve this key") || !strings.Contains(html, "Withdraw the approval") || strings.Contains(html, "not in use") {
+		t.Error("the page of an approved spoke offers an approval, no withdrawal, or calls the key unused")
+	}
+	// The spoke made a new key: the approved one is out of use, and the new one waits only once
+	// the spoke has asked with it.
+	c.setAccess(t, nextKey, broker.KeyState{Approved: accessKey})
+	if html := c.page(t, "/spokes/lab/alpha", admin); !strings.Contains(html, "not in use") || strings.Contains(html, "Approve this key") {
+		t.Error("a key the spoke has not asked with is offered, or the old one looks in use")
+	}
+	c.setAccess(t, nextKey, broker.KeyState{Approved: accessKey, Requested: nextKey, RequestedAt: &at})
+	if html := c.page(t, "/spokes/lab/alpha", admin); !strings.Contains(html, `value="`+shown(nextKey)+`"`) {
+		t.Error("the new key does not wait")
+	}
+	c.expect(t, "withdraw", c.post(t, "/spokes/lab/alpha/access/withdraw", admin, nil), http.StatusSeeOther)
+	if got := o.changes(); len(got) != 2 || got[1] != "DELETE /v1/tailnets/lab/spokes/alpha/key" {
+		t.Fatalf("operator saw %v", got)
+	}
+	if e := c.lastEntry(t, actionAccessWithdraw); e.Details["spoke"] != "alpha" || e.Details["key"] != fingerprint || e.Actor == nil {
+		t.Fatalf("audit entry %+v", e)
+	}
+	if html := c.page(t, "/spokes/lab/alpha", admin); !strings.Contains(html, actionAccessWithdraw) || !strings.Contains(html, actionAccessApprove) {
+		t.Error("the spoke's history lacks the approval or the withdrawal")
+	}
+	// The operator refusing is a conflict, and the attempt stays in the log.
+	o.code = http.StatusConflict
+	c.expect(t, "operator refuses", c.post(t, "/spokes/lab/alpha/access/approve", admin, url.Values{"key": {nextKey}}), http.StatusConflict)
+	if f := c.lastEntry(t, actionFailed); f.Details["action"] != actionAccessApprove || f.Details["spoke"] != "alpha" {
+		t.Fatalf("failure entry %+v", f)
+	}
+}
+
+// With four-eyes approval a key needs two different admins: the first is recorded, the second
+// makes the approval take effect.
+func TestSpokeAccessFourEyes(t *testing.T) {
+	c, o := newSpokeConsole(t, true)
+	c.fourEyes = true
+	ada, bea := c.as(t, "ada", true), c.as(t, "bea", true)
+	form := url.Values{"key": {accessKey}}
+	approve := func(who []*http.Cookie, status int, step string) {
+		t.Helper()
+		before := len(o.changes())
+		c.expect(t, "approve", c.post(t, "/spokes/lab/alpha/access/approve", who, form), status)
+		got := o.changes()[before:]
+		switch {
+		case step == "" && len(got) != 0:
+			t.Fatalf("a refused approval asked the operator: %v", got)
+		case step != "" && (len(got) != 1 || got[0] != `/v1/tailnets/lab/spokes/alpha/key {"key":"`+accessKey+`","step":"`+step+`"}`):
+			t.Fatalf("operator saw %v, want step %s", got, step)
+		}
+	}
+	waiting, first := broker.KeyState{Requested: accessKey}, broker.KeyState{Requested: accessKey, First: accessKey}
+
+	c.setAccess(t, accessKey, waiting)
+	if html := c.page(t, "/spokes/lab/alpha", ada); !strings.Contains(html, "Yours is the first") {
+		t.Error("the page does not say that two admins must approve")
+	}
+	approve(ada, http.StatusSeeOther, "first")
+	if e := c.lastEntry(t, actionAccessApprove); e.Details["step"] != "first" {
+		t.Fatalf("audit entry %+v", e)
+	}
+	c.setAccess(t, accessKey, first)
+	if html := c.page(t, "/", ada); !strings.Contains(html, "one admin has approved") {
+		t.Error("the overview does not say that one admin has approved")
+	}
+	approve(ada, http.StatusConflict, "")
+	approve(bea, http.StatusSeeOther, "final")
+
+	// A withdrawal ends the first approval: the next one is a first again, also from the other admin.
+	c.setAccess(t, accessKey, first)
+	c.expect(t, "withdraw", c.post(t, "/spokes/lab/alpha/access/withdraw", bea, nil), http.StatusSeeOther)
+	c.setAccess(t, accessKey, waiting)
+	approve(bea, http.StatusSeeOther, "first")
+	c.setAccess(t, accessKey, first)
+	approve(bea, http.StatusConflict, "")
+
+	// A first approval is for one key. For the next key the same admin may be first again.
+	form = url.Values{"key": {nextKey}}
+	c.setAccess(t, nextKey, broker.KeyState{Requested: nextKey})
+	before := len(o.changes())
+	c.expect(t, "next key", c.post(t, "/spokes/lab/alpha/access/approve", bea, form), http.StatusSeeOther)
+	if got := o.changes()[before:]; len(got) != 1 || !strings.HasSuffix(got[0], `"step":"first"}`) {
+		t.Fatalf("operator saw %v", got)
+	}
+	// A record of a first approval that the log does not hold (written with kubectl) counts for
+	// nothing: this admin is the first.
+	c.setAccess(t, accessKey, first)
+	form = url.Values{"key": {accessKey}}
+	approve(ada, http.StatusSeeOther, "first")
+
+	// A first approval the operator refused is none.
+	c.setAccess(t, accessKey, first)
+	c.expect(t, "withdraw", c.post(t, "/spokes/lab/alpha/access/withdraw", ada, nil), http.StatusSeeOther)
+	c.setAccess(t, accessKey, waiting)
+	c.expect(t, "nothing to withdraw", c.post(t, "/spokes/lab/alpha/access/withdraw", ada, nil), http.StatusConflict)
+	o.code = http.StatusBadGateway
+	c.expect(t, "operator fails", c.post(t, "/spokes/lab/alpha/access/approve", ada, form), http.StatusBadGateway)
+	o.code = 0
+	c.setAccess(t, accessKey, first) // as if the record said otherwise
+	approve(bea, http.StatusSeeOther, "first")
+
+	// The hub's record decides whether a first approval stands. Without one in the record, the
+	// one in the log counts for nothing.
+	c.setAccess(t, accessKey, waiting)
+	approve(ada, http.StatusSeeOther, "first")
 }
 
 // A restart asks once more, deletes exactly the Pod the page showed, and is in the log.

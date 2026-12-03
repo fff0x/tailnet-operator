@@ -19,6 +19,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/broker"
 )
 
 // spokeGatewayTimeout bounds one spoke's gateway read. The spokes are read at the same time, so
@@ -80,6 +81,10 @@ type consoleAction struct {
 	Hash    string `json:"hash,omitempty"`
 	Cluster string `json:"cluster,omitempty"`
 	PodUID  string `json:"podUID,omitempty"`
+	// Key is the spoke key an admin saw and approves; Step is "first" for the first of two
+	// admins and "final" for the approval that takes effect.
+	Key  string `json:"key,omitempty"`
+	Step string `json:"step,omitempty"`
 }
 
 // onTailnet resolves the Tailnet named in the path and runs do, which needs no Headscale key. A
@@ -272,6 +277,46 @@ func (a *ConsoleAPI) approveSpoke(ctx context.Context, tn *tnv1.Tailnet, spoke, 
 		}
 		return http.StatusBadGateway
 	}
+	return http.StatusNoContent
+}
+
+// approveSpokeKey approves the key a spoke asked the hub for a token with. It refuses unless the
+// request still names the key the admin saw: a spoke that changed its key meanwhile waits again.
+func (a *ConsoleAPI) approveSpokeKey(ctx context.Context, tn *tnv1.Tailnet, spoke string, act consoleAction) int {
+	if !slices.ContainsFunc(tn.Spec.Policy.Spokes, func(s tnv1.SpokeRef) bool { return s.Name == spoke }) {
+		return http.StatusNotFound
+	}
+	if act.Step != "first" && act.Step != "final" {
+		return http.StatusBadRequest
+	}
+	approved := false
+	err := changeSpokeKeys(ctx, a.Client, tn, func(s broker.State) bool {
+		approved = s.Approve(spoke, act.Key, act.Step == "final")
+		return approved
+	})
+	return a.spokeKeyAnswer(ctx, tn, spoke, "approval", approved, err)
+}
+
+// withdrawSpokeKey takes a spoke's approval back. The broker reads the record on every call, so
+// the spoke's running token ends with the next one.
+func (a *ConsoleAPI) withdrawSpokeKey(ctx context.Context, tn *tnv1.Tailnet, spoke string) int {
+	withdrawn := false
+	err := changeSpokeKeys(ctx, a.Client, tn, func(s broker.State) bool {
+		withdrawn = s.Withdraw(spoke)
+		return withdrawn
+	})
+	return a.spokeKeyAnswer(ctx, tn, spoke, "withdrawal", withdrawn, err)
+}
+
+func (a *ConsoleAPI) spokeKeyAnswer(ctx context.Context, tn *tnv1.Tailnet, spoke, what string, changed bool, err error) int {
+	switch {
+	case err != nil:
+		logf.FromContext(ctx).WithName("console-api").Info("spoke key "+what+" failed", "tailnet", tn.Name, "spoke", spoke)
+		return statusFor(err, http.StatusBadGateway)
+	case !changed:
+		return http.StatusConflict
+	}
+	logf.FromContext(ctx).WithName("console-api").Info("spoke key "+what, "tailnet", tn.Name, "spoke", spoke)
 	return http.StatusNoContent
 }
 

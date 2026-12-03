@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/broker"
 )
 
 // a minimal valid hub base (tagOwners + one grant, so not ErrEmpty).
@@ -100,6 +101,42 @@ func TestPolicyExportSpoke(t *testing.T) {
 	owners := doc["tagOwners"].(map[string]any)
 	if owners["tag:egress-spoke-db"] == nil || owners["tag:ingress-spoke-api"] == nil {
 		t.Fatalf("fragment tagOwners = %v", owners)
+	}
+}
+
+// A spoke with spec.hub publishes the public part of its key next to its fragment; one without
+// publishes none.
+func TestPolicyExportHubKey(t *testing.T) {
+	s := exportScheme(t)
+	for _, hub := range []*tnv1.TailnetHub{nil, {URL: "https://hub.example", Spoke: "edge-1"}} {
+		tn := &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "corp", UID: "spoke-uid"},
+			Spec: tnv1.TailnetSpec{Hub: hub, TagTemplate: "tag:egress-{name}", Policy: tnv1.PolicySpec{Mode: "Export", TagOwners: []string{"group:operator"}}}}
+		c := fake.NewClientBuilder().WithScheme(s).WithObjects(tn).WithStatusSubresource(tn).Build()
+		r := TailnetPolicyReconciler{Client: c, Scheme: s, OperatorNamespace: "operator"}
+		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "corp"}}); err != nil {
+			t.Fatal(err)
+		}
+		var cm corev1.ConfigMap
+		if err := c.Get(context.Background(), types.NamespacedName{Namespace: "operator", Name: "corp-policy-fragment"}, &cm); err != nil {
+			t.Fatal(err)
+		}
+		got, published := cm.Data[hubKeyField]
+		if hub == nil {
+			if published {
+				t.Errorf("a spoke without spec.hub publishes a key: %q", got)
+			}
+			continue
+		}
+		var secret corev1.Secret
+		if err := c.Get(context.Background(), types.NamespacedName{Namespace: "operator", Name: "corp-hubkey"}, &secret); err != nil {
+			t.Fatal(err)
+		}
+		if want := broker.PublicKey(secret.Data[hubKeyData]); want == "" || got != want {
+			t.Errorf("published key %q, want %q", got, want)
+		}
+		if strings.Contains(cm.Data[hubKeyField]+cm.Data[policyKey], string(secret.Data[hubKeyData])) {
+			t.Error("the fragment ConfigMap carries the private part")
+		}
 	}
 }
 
@@ -378,7 +415,7 @@ func TestPublishRenderAdoption(t *testing.T) {
 				Data: map[string]string{policyKey: "# stale"}}
 			c := fake.NewClientBuilder().WithScheme(s).WithObjects(tn, cm).Build()
 			r := TailnetPolicyReconciler{Client: c, Scheme: s, OperatorNamespace: "operator"}
-			conflict, err := r.publishRender(context.Background(), tn, "headscale-policy-rendered", "# new", nil, nil)
+			conflict, err := r.publishRender(context.Background(), tn, "headscale-policy-rendered", "# new", nil, nil, "")
 			if err != nil {
 				t.Fatal(err)
 			}

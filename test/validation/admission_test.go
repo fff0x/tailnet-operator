@@ -482,6 +482,71 @@ func TestAdmission(t *testing.T) {
 		bad = spoke("edge")
 		bad["routeAllowlist"] = []any{"not-a-prefix"}
 		reject(t, withSpokes(bad), "")
+
+		// tokenLifetime is a duration from 5m to 24h, both ends included; the default is 1h.
+		if entry["tokenLifetime"] != "1h" {
+			t.Fatalf("tokenLifetime default: %v", entry["tokenLifetime"])
+		}
+		for _, tc := range []struct {
+			lifetime string
+			ok       bool
+		}{{"5m", true}, {"24h", true}, {"4m59s", false}, {"24h1s", false}, {"soon", false}} {
+			with := spoke("edge")
+			with["tokenLifetime"] = tc.lifetime
+			obj := withSpokes(with)
+			obj.SetName("hub-token-lifetime")
+			if err := c.Create(ctx, obj, client.DryRunAll); (err == nil) != tc.ok {
+				t.Fatalf("tokenLifetime=%s: accepted=%v, want %v: %v", tc.lifetime, err == nil, tc.ok, err)
+			}
+		}
+	})
+
+	// The rule: a Tailnet reaches Headscale with its own API key or through a hub, never both and
+	// never neither. Through a hub it only exports its policy, and the hub's address is https.
+	t.Run("hub", func(t *testing.T) {
+		viaHub := func(change func(spec, hub map[string]any)) *unstructured.Unstructured {
+			obj := templates["tailnet"].DeepCopy()
+			obj.SetName("via-hub")
+			spec := obj.Object["spec"].(map[string]any)
+			delete(spec, "apiSecretRef")
+			policy := spec["policy"].(map[string]any)
+			delete(policy, "baseConfigMap")
+			policy["mode"] = "Export"
+			hub := map[string]any{"url": "https://tailnet-hub.example.com", "spoke": "edge-1"}
+			spec["hub"] = hub
+			if change != nil {
+				change(spec, hub)
+			}
+			return obj
+		}
+		accept(t, viaHub(nil))
+		accept(t, viaHub(func(_, hub map[string]any) { hub["tailnet"] = "corp" }))
+		for name, tc := range map[string]struct {
+			change  func(spec, hub map[string]any)
+			message string
+		}{
+			"both": {func(spec, _ map[string]any) { spec["apiSecretRef"] = map[string]any{"name": "headscale-api"} },
+				"set exactly one of apiSecretRef and hub"},
+			"neither": {func(spec, _ map[string]any) { delete(spec, "hub") }, "set exactly one of apiSecretRef and hub"},
+			"mode Apply": {func(spec, _ map[string]any) {
+				policy := spec["policy"].(map[string]any)
+				policy["mode"] = "Apply"
+				policy["baseConfigMap"] = "base"
+			}, "hub requires policy.mode: Export"},
+			"mode DryRun":     {func(spec, _ map[string]any) { spec["policy"].(map[string]any)["mode"] = "DryRun" }, "hub requires policy.mode: Export"},
+			"no policy":       {func(spec, _ map[string]any) { delete(spec, "policy") }, "hub requires policy.mode: Export"},
+			"plain http":      {func(_, hub map[string]any) { hub["url"] = "http://tailnet-hub.example.com" }, "should match"},
+			"no spoke":        {func(_, hub map[string]any) { delete(hub, "spoke") }, "Required value"},
+			"no url":          {func(_, hub map[string]any) { delete(hub, "url") }, "Required value"},
+			"spoke name":      {func(_, hub map[string]any) { hub["spoke"] = "Edge_1" }, "should match"},
+			"tailnet name":    {func(_, hub map[string]any) { hub["tailnet"] = "Corp/1" }, "should match"},
+			"address in path": {func(_, hub map[string]any) { hub["url"] = "https://hub.example.com/a b" }, "should match"},
+		} {
+			err := c.Create(ctx, viaHub(tc.change), client.DryRunAll)
+			if !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), tc.message) {
+				t.Errorf("%s: want Invalid containing %q, got %v", name, tc.message, err)
+			}
+		}
 	})
 
 	t.Run("image-pull-secrets", func(t *testing.T) {

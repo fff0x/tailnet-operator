@@ -9,9 +9,10 @@ metadata:
 rules:
   - apiGroups: ["tsunaro.io"]
     resources: [tailnets]
-    {{- if and .Values.console.enabled .Values.console.accessManagement.enabled }}
-    # patch writes the annotation "tsunaro.io/approve-spoke.<spoke>" when a console admin releases
-    # a pending spoke fragment; the code never patches spec.
+    {{- if or .Values.broker.enabled (and .Values.console.enabled .Values.console.accessManagement.enabled) }}
+    # patch writes two annotations and never spec: "tsunaro.io/approve-spoke.<spoke>" when a
+    # console admin releases a pending spoke fragment, and "tsunaro.io/spoke-keys", the broker's
+    # record of the keys its spokes asked with and the ones a console admin approved.
     verbs: [get, list, watch, patch]
     {{- else }}
     verbs: [get, list, watch]

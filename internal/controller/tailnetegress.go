@@ -80,10 +80,7 @@ func (r *TailnetEgressReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		_ = updateObservedStatus(ctx, r.Client, r.Metrics, &eg)
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
-	apiURL := tn.Spec.APIURL
-	if apiURL == "" {
-		apiURL = tn.Spec.Server
-	}
+	apiURL := apiEndpoint(&tn)
 	apiKey, err := r.readWorkingKey(ctx, tn.Name)
 	if err != nil {
 		// The Tailnet controller has not minted the working key yet; wait for it.

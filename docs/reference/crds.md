@@ -23,7 +23,7 @@ TailnetSpec describes a control server and how the operator authenticates to it.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `apiKeyLifetime` | string | no | Lifetime of the self-minted working API key. Rotated at half-life. Default `720h`. Max length 32. |
-| `apiSecretRef` | object | yes | Bootstrap API key, read only. The operator mints its own rotating working key from it and never writes back here — so this may live in GitOps without a rotation fight. |
+| `apiSecretRef` | object | no | Bootstrap API key, read only. The operator mints its own rotating working key from it and never writes back here — so this may live in GitOps without a rotation fight. Exactly one of apiSecretRef and hub is set. |
 | `apiSecretRef.key` | string | no | Default `apiKey`. |
 | `apiSecretRef.name` | string | yes |  |
 | `apiUrl` | string | no | In-cluster URL for the REST API if it differs from Server. Empty → Server. |
@@ -44,6 +44,10 @@ TailnetSpec describes a control server and how the operator authenticates to it.
 | `headscale.ref` | string | no | Reserved for an operator-managed Headscale. Must remain empty until managed mode is supported. |
 | `headscale.version` | string | no | Optional version hint for diagnostics, e.g. "0.29.3". Does not bypass capability checks. |
 | `hostnameTemplate` | string | no | Template for a TailnetEgress's tailnet hostname when it sets none. {name} is the CR name. Default `egress-{name}`. |
+| `hub` | object | no | Reach Headscale through the hub operator instead of with an API key of this cluster. Needs policy.mode Export. The hub's admins must approve this cluster's key once. |
+| `hub.spoke` | string | yes | This cluster's name under policy.spokes[] of the hub's Tailnet. Max length 63. |
+| `hub.tailnet` | string | no | Name of the Tailnet at the hub. Empty → the name of this Tailnet. Max length 253. |
+| `hub.url` | string | yes | HTTPS address of the hub operator's broker, e.g. https://tailnet-hub.example.com. Max length 2048. |
 | `ingressHostnameTemplate` | string | no | Template for a TailnetIngress's tailnet (MagicDNS) hostname when it sets none. {name} is the CR name. Default `ingress-{name}`. |
 | `ingressTagTemplate` | string | no | Template for a TailnetIngress's tag when it sets none. {name} is the CR name. The tag IS the authorization — its grants (dst = this tag) decide which peers may reach it. Default `tag:ingress-{name}`. |
 | `policy` | object | no | Policy generation from CRs. Off when baseConfigMap is empty. |
@@ -67,6 +71,7 @@ TailnetSpec describes a control server and how the operator authenticates to it.
 | `policy.spokes[].namespace` | string | no | Namespace on the spoke holding the fragment ConfigMap. Empty → this operator's namespace. Max length 63. |
 | `policy.spokes[].routeAllowlist[]` | []string | no | Prefixes (besides this hub's TailnetSites) a spoke route or grant destination that is not a host address may lie within. Host routes (/32, /128) are always accepted unless reserved. Items ≤ 64. |
 | `policy.spokes[].tagPatterns[]` | []string | no | Glob patterns the spoke's own tags must match, e.g. ["tag:*-prod-2-*"]; tags already owned by the hub's base document are exempt. Empty → ["tag:*-<name>-*"]. Items ≤ 16. |
+| `policy.spokes[].tokenLifetime` | string | no | How long a token is valid that this hub issues to the spoke for Headscale calls through the hub (the spoke's spec.hub). The spoke asks for a new one at half of this time. Only read when the operator runs with the broker enabled. Default `1h`. Max length 32. |
 | `policy.tagOwners[]` | []string | no | Owners of the generated tags (tagOwners value), e.g. ["group:operator"]. Empty → each generated tag is declared with no owner: only a pre-auth key from the API can carry it, which is how the operator registers every node. Set owners only when people register devices with `--advertise-tags`. |
 | `proxy` | object | no | ProxySpec are the defaults for the per-CR agent pods this Tailnet spawns. A TailnetEgress may override image and resources. |
 | `proxy.image` | string | no | Container image carrying the tailnet-agent binary. Empty → the operator's own image, so a single pushed image serves both control and data plane. |
@@ -91,7 +96,7 @@ TailnetStatus is the observed state of the control server binding.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `apiKeyExpiresAt` | string | no | Expiry of the current working API key, drives the ApiKeyValid condition and its metric. Format `date-time`. |
+| `apiKeyExpiresAt` | string | no | Expiry of the current working API key; drives the ApiKeyValid condition and its metric. Absent with spec.hub: the Tailnet then holds no API key, and the ApiKeyValid message names the expiry of the hub's token. Format `date-time`. |
 | `conditions[]` | []object | no | Conditions: ApiReachable, ApiKeyValid, HeadscaleCompatible, PolicyMode, SplitDNS, UsersUnique, NodeExpiry, PolicyRendered, PolicyApplied, SpokesReady (only with policy.spokes). |
 | `conditions[].lastTransitionTime` | string | yes | lastTransitionTime is the last time the condition transitioned from one status to another. This should be when the underlying condition changed. If that is not known, then using the time when the API field changed is acceptable. Format `date-time`. |
 | `conditions[].message` | string | yes | message is a human readable message indicating details about the transition. This may be an empty string. Max length 32768. |
@@ -120,6 +125,7 @@ TailnetStatus is the observed state of the control server binding.
 | `spokes[].conditions[].type` | string | yes | type of condition in CamelCase or in foo.example.com/CamelCase. Max length 316. |
 | `spokes[].fetchedAt` | string | no | When fetchedHash last changed — not a heartbeat. The SpokeReachable condition is refreshed on every reconcile. Format `date-time`. |
 | `spokes[].fetchedHash` | string | no | sha256 of the last fragment fetched and found valid. |
+| `spokes[].hubKey` | string | no | Public key the spoke publishes for Headscale calls through this hub (the spoke's spec.hub), as read with the last fetch. Empty when the spoke does not use the hub for them. |
 | `spokes[].name` | string | yes |  |
 | `spokes[].pendingDelta` | object | no | SpokeDelta counts the entries a pending fragment adds (+) and removes (-) against the approved one. |
 | `spokes[].pendingDelta.grantsAdded` | integer | yes |  |

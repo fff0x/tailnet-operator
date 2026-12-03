@@ -131,7 +131,7 @@ func TestDNSUpdateAPICAS(t *testing.T) {
 		g.Name, g.UID, g.ResourceVersion = name, "", ""
 		g.Spec.TailnetRef.Name = tnv1.GatewayName(name)
 		tn.Name, tn.UID, tn.ResourceVersion = name, "", ""
-		tn.Spec.APISecretRef = tnv1.SecretKeyRef{Name: "unused-bootstrap"}
+		tn.Spec.APISecretRef = &tnv1.SecretKeyRef{Name: "unused-bootstrap"}
 		tn.Spec.APIKeyLifetime = metav1.Duration{Duration: 24 * time.Hour}
 		must(t, admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 		must(t, admin.Create(ctx, tn))

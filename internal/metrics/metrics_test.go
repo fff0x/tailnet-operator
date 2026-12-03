@@ -296,6 +296,9 @@ func TestSharedManagerRegistrationAndOperations(t *testing.T) {
 	value(t, reg, "tailnet_policy_drift_overwritten_total", map[string]string{"tailnet": "tn"}, 0)
 	m.PolicyDrift("tn", true)
 	value(t, reg, "tailnet_policy_drift_overwritten_total", map[string]string{"tailnet": "tn"}, 1)
+	m.Broker("token", 202)
+	m.Broker("token", 202)
+	value(t, reg, "tailnet_broker_requests_total", map[string]string{"operation": "token", "code": "202"}, 2)
 	_, other := isolated(t)
 	if len(samples(t, other, "tailnet_headscale_api_requests_total")) != 0 {
 		t.Fatal("registry leaked state")

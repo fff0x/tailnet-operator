@@ -67,6 +67,24 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   unchanged. The container runs as root with `NET_ADMIN` and needs nftables in the node kernel.
   The kernel rules are tested in network namespaces, not in a cluster
   ([how-to](docs/how-to/gateway.md#end-open-connections-when-access-ends)).
+- A spoke can work without a Headscale API key. With the new field `spec.hub` of its `Tailnet`
+  the spoke's operator sends its Headscale calls to the hub's operator, which carries them out
+  with the hub's key and only for the spoke's own tags: list nodes, delete and rename own nodes,
+  create and expire own pre-auth keys, read a reduced policy. The spoke proves itself with an
+  Ed25519 key that it publishes in its fragment ConfigMap. An admin approves that key in the
+  hub's console, with `fourEyes` two admins, and can withdraw the approval; a withdrawal takes
+  effect with the spoke's next call. The hub issues tokens for `policy.spokes[].tokenLifetime`
+  (5 min to 24 h, default 1 h). The spoke reports `ApiKeyValid=False/HubApprovalPending` or
+  `HubRefused` while it has no token, and `Unknown/ViaHub` for the checks only the hub can make.
+  The hub needs the new chart value `broker.enabled` (default off), which serves the broker on
+  TCP 8083 behind the Service `<name>-broker`; `broker.httpRoute` and
+  `networkPolicy.brokerPeers` publish and admit it. New counter
+  `tailnet_broker_requests_total`. `apiSecretRef` is now optional: a `Tailnet` sets exactly one
+  of `apiSecretRef` and `hub`. A spoke gateway needs a tag of the spoke
+  ([Second cluster](docs/how-to/second-cluster.md#2b-a-spoke-without-a-headscale-api-key)).
+- Console: the overview lists a spoke that waits for access to the control server under **Needs
+  attention**. The spoke's page shows the fingerprint of its key and carries the approval and the
+  withdrawal. The audit log records them as `spoke.access.approve` and `spoke.access.withdraw`.
 
 ### Changed
 

@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/broker"
 	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
@@ -33,6 +34,9 @@ const (
 	// routersKey is the data key of a spoke's fragment ConfigMap that lists the Headscale node IDs
 	// of the spoke's routers as a JSON list.
 	routersKey = "routers"
+	// hubKeyField is the data key of a spoke's fragment ConfigMap that holds the public part of
+	// the key the spoke asks the hub for tokens with.
+	hubKeyField = "hubKey"
 	// approveAnnotationPrefix + spoke name, value = pendingHash, adopts a pending fragment in
 	// approval mode Manual. The annotation is not removed: once adopted it matches approvedHash and
 	// is inert; a later fetch has a different hash and waits again.
@@ -61,7 +65,7 @@ func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.T
 		sp := &spokes[i]
 		prev := spokeStatusOf(tn, sp.Name)
 		st := tnv1.SpokeStatus{Name: sp.Name, FetchedHash: prev.FetchedHash, FetchedAt: prev.FetchedAt,
-			ApprovedHash: prev.ApprovedHash, ApprovedAt: prev.ApprovedAt}
+			ApprovedHash: prev.ApprovedHash, ApprovedAt: prev.ApprovedAt, HubKey: prev.HubKey}
 		set := func(typ string, ok bool, reason, msg string) {
 			s := metav1.ConditionFalse
 			if ok {
@@ -78,8 +82,16 @@ func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.T
 			st.ApprovedHash, st.ApprovedAt = "", nil
 		}
 
-		fetched, reachable, reason, msg := r.fetchSpokeFragment(ctx, sp, tn.Spec.Policy.NodeBinding())
+		fetched, hubKey, reachable, reason, msg := r.fetchSpokeFragment(ctx, sp, tn.Spec.Policy.NodeBinding())
 		set("SpokeReachable", reachable, reason, msg)
+		if reachable {
+			// The key the spoke publishes now. A spoke that publishes none, or a text that is no
+			// key, gets no token; an unreachable spoke keeps the key the hub last read.
+			st.HubKey = ""
+			if broker.KeyID(hubKey) != "" {
+				st.HubKey = hubKey
+			}
+		}
 		valid := false
 		var fetchedHash string
 		if fetched != nil {
@@ -248,17 +260,17 @@ func spokeFragmentLocation(sp *tnv1.SpokeRef, operatorNamespace string) (namespa
 }
 
 // fetchSpokeFragment reads the spoke's fragment ConfigMap with the kubeconfig from the operator
-// namespace. With routers the spoke's router list (data key routers) becomes part of the fragment
+// namespace, and with it the key the spoke publishes for the hub's broker (data key hubKey). With routers the spoke's router list (data key routers) becomes part of the fragment
 // document: validated, hashed and approved with it. Messages never carry the kubeconfig or server error bodies — only our own words, the
 // HTTP status and the dial target.
-func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tnv1.SpokeRef, routers bool) (frag []byte, reachable bool, reason, msg string) {
+func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tnv1.SpokeRef, routers bool) (frag []byte, hubKey string, reachable bool, reason, msg string) {
 	cfg, reason, msg := spokeAPIConfig(ctx, r.Client, r.OperatorNamespace, "spoke-fragment", sp)
 	if cfg == nil {
-		return nil, false, reason, msg
+		return nil, "", false, reason, msg
 	}
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		return nil, false, "KubeconfigInvalid", "kubeconfig yields no client"
+		return nil, "", false, "KubeconfigInvalid", "kubeconfig yields no client"
 	}
 	ns, name := spokeFragmentLocation(sp, r.OperatorNamespace)
 	ctx, cancel := context.WithTimeout(ctx, spokeFetchTimeout)
@@ -267,21 +279,21 @@ func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tn
 	switch {
 	case err == nil:
 	case apierrors.IsNotFound(err):
-		return nil, true, "FragmentMissing", fmt.Sprintf("ConfigMap %s/%s not found on the spoke", ns, name)
+		return nil, "", true, "FragmentMissing", fmt.Sprintf("ConfigMap %s/%s not found on the spoke", ns, name)
 	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
-		return nil, false, "Forbidden", fmt.Sprintf("spoke API server answered %s for ConfigMap %s/%s; check the reader ServiceAccount and token", statusOnly(err), ns, name)
+		return nil, "", false, "Forbidden", fmt.Sprintf("spoke API server answered %s for ConfigMap %s/%s; check the reader ServiceAccount and token", statusOnly(err), ns, name)
 	default:
-		return nil, false, "Unreachable", fmt.Sprintf("spoke API server %s: %s", cfg.Host, statusOnly(err))
+		return nil, "", false, "Unreachable", fmt.Sprintf("spoke API server %s: %s", cfg.Host, statusOnly(err))
 	}
 	data, ok := cm.Data[policyKey]
 	if !ok {
-		return nil, true, "FragmentMissing", fmt.Sprintf("ConfigMap %s/%s has no key %q", ns, name, policyKey)
+		return nil, cm.Data[hubKeyField], true, "FragmentMissing", fmt.Sprintf("ConfigMap %s/%s has no key %q", ns, name, policyKey)
 	}
 	frag = []byte(data)
 	if list, ok := cm.Data[routersKey]; ok && routers {
 		frag = policy.WithRouters(frag, list)
 	}
-	return frag, true, "Reachable", fmt.Sprintf("ConfigMap %s/%s read", ns, name)
+	return frag, cm.Data[hubKeyField], true, "Reachable", fmt.Sprintf("ConfigMap %s/%s read", ns, name)
 }
 
 // statusOnly reduces a client-go error to its HTTP status or transport class; server bodies and

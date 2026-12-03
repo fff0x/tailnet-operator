@@ -197,6 +197,14 @@ func (d *directory) post(ctx context.Context, tailnet, kind string, body any) er
 	return d.call(bounded, http.MethodPost, tailnet, kind, body, nil)
 }
 
+// remove asks the operator to take something back; like post it carries no answer.
+func (d *directory) remove(ctx context.Context, tailnet, kind string) error {
+	bounded, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+	defer d.forget(tailnet)
+	return d.call(bounded, http.MethodDelete, tailnet, kind, nil, nil)
+}
+
 // forget drops what the directory holds about one Tailnet, so the page after a change shows the
 // operator's answer and not the one from before it.
 // ponytail: a read that was under way during the change may still store the older answer; it then

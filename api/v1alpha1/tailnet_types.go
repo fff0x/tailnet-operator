@@ -237,6 +237,35 @@ type SpokeRef struct {
 	// +kubebuilder:validation:Enum=Auto;Manual
 	// +kubebuilder:default=Auto
 	Approval string `json:"approval,omitempty"`
+	// How long a token is valid that this hub issues to the spoke for Headscale calls through the
+	// hub (the spoke's spec.hub). The spoke asks for a new one at half of this time. Only read
+	// when the operator runs with the broker enabled.
+	// +optional
+	// +kubebuilder:default="1h"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('5m') && duration(self) <= duration('24h')",message="tokenLifetime must be a duration from 5m to 24h"
+	TokenLifetime *metav1.Duration `json:"tokenLifetime,omitempty"`
+}
+
+// TailnetHub makes the hub operator carry out this cluster's Headscale calls. The spoke then
+// holds no Headscale API key: it signs a request with a key pair of its own and gets a
+// short-lived token that is good for its own tags only.
+type TailnetHub struct {
+	// HTTPS address of the hub operator's broker, e.g. https://tailnet-hub.example.com.
+	// +kubebuilder:validation:Pattern=`^https://[^[:space:]]+$`
+	// +kubebuilder:validation:MaxLength=2048
+	URL string `json:"url"`
+	// This cluster's name under policy.spokes[] of the hub's Tailnet.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Spoke string `json:"spoke"`
+	// Name of the Tailnet at the hub. Empty → the name of this Tailnet.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
+	Tailnet string `json:"tailnet,omitempty"`
 }
 
 // SpokeKubeconfigRef names the Secret key holding a spoke kubeconfig.
@@ -276,6 +305,8 @@ type ReservedNetwork struct {
 }
 
 // TailnetSpec describes a control server and how the operator authenticates to it.
+// +kubebuilder:validation:XValidation:rule="has(self.apiSecretRef) != has(self.hub)",message="set exactly one of apiSecretRef and hub"
+// +kubebuilder:validation:XValidation:rule="!has(self.hub) || (has(self.policy) && has(self.policy.mode) && self.policy.mode == 'Export')",message="hub requires policy.mode: Export"
 type TailnetSpec struct {
 	// Defaults inherited by ingress resources that do not select their own TLS source.
 	// +optional
@@ -291,8 +322,14 @@ type TailnetSpec struct {
 	// +optional
 	Headscale HeadscaleSpec `json:"headscale,omitempty"`
 	// Bootstrap API key, read only. The operator mints its own rotating working key from it and
-	// never writes back here — so this may live in GitOps without a rotation fight.
-	APISecretRef SecretKeyRef `json:"apiSecretRef"`
+	// never writes back here — so this may live in GitOps without a rotation fight. Exactly one of
+	// apiSecretRef and hub is set.
+	// +optional
+	APISecretRef *SecretKeyRef `json:"apiSecretRef,omitempty"`
+	// Reach Headscale through the hub operator instead of with an API key of this cluster. Needs
+	// policy.mode Export. The hub's admins must approve this cluster's key once.
+	// +optional
+	Hub *TailnetHub `json:"hub,omitempty"`
 	// Lifetime of the self-minted working API key. Rotated at half-life.
 	// +kubebuilder:default="720h"
 	// +kubebuilder:validation:Type=string
@@ -398,6 +435,10 @@ type SpokeStatus struct {
 	PendingSince *metav1.Time `json:"pendingSince,omitempty"`
 	// +optional
 	PendingDelta *SpokeDelta `json:"pendingDelta,omitempty"`
+	// Public key the spoke publishes for Headscale calls through this hub (the spoke's spec.hub),
+	// as read with the last fetch. Empty when the spoke does not use the hub for them.
+	// +optional
+	HubKey string `json:"hubKey,omitempty"`
 	// Conditions: SpokeReachable, SpokeFragmentValid, SpokeFragmentApproved.
 	// +optional
 	// +listType=map
@@ -435,7 +476,9 @@ type TailnetStatus struct {
 	// Reported control-server version, for the operator log and the printcolumn.
 	// +optional
 	Version string `json:"version,omitempty"`
-	// Expiry of the current working API key, drives the ApiKeyValid condition and its metric.
+	// Expiry of the current working API key; drives the ApiKeyValid condition and its metric.
+	// Absent with spec.hub: the Tailnet then holds no API key, and the ApiKeyValid message names
+	// the expiry of the hub's token.
 	// +optional
 	APIKeyExpiresAt *metav1.Time `json:"apiKeyExpiresAt,omitempty"`
 	// Headscale user names that more than one user carries. Such a collision makes Headscale

@@ -53,6 +53,7 @@ type spokeRow struct {
 	Pending                    bool
 	Added, Removed             int    // what the waiting fragment would change
 	Link                       string // the spoke's page; only admins with access management get one
+	Access                     spokeAccess
 }
 
 type ingressRow struct {
@@ -79,13 +80,15 @@ type overview struct {
 }
 
 // needsAttention is what the overview repeats at the top: a gateway whose Pod does not run what
-// its spec asks for, and a spoke fragment waiting for a release.
+// its spec asks for, a spoke fragment waiting for a release, and a spoke whose key waits for the
+// approval that lets it use the control server through this hub.
 type needsAttention struct {
 	Gateways []gatewayView
 	Spokes   []spokeRow
+	Access   []spokeRow
 }
 
-func (n needsAttention) Any() bool { return len(n.Gateways)+len(n.Spokes) > 0 }
+func (n needsAttention) Count() int { return len(n.Gateways) + len(n.Spokes) + len(n.Access) }
 
 func policyMode(tn *tnv1.Tailnet) string {
 	switch {
@@ -144,7 +147,8 @@ func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error
 		for _, sp := range tn.Status.Spokes {
 			spoke := spokeRow{Tailnet: tn.Name, Name: sp.Name,
 				Reachable: condState(sp.Conditions, "SpokeReachable"), Valid: condState(sp.Conditions, "SpokeFragmentValid"),
-				Approved: condState(sp.Conditions, "SpokeFragmentApproved"), Pending: sp.PendingHash != ""}
+				Approved: condState(sp.Conditions, "SpokeFragmentApproved"), Pending: sp.PendingHash != "",
+				Access: spokeAccessOf(tn, sp.Name)}
 			if d := sp.PendingDelta; d != nil {
 				spoke.Added = d.TagsAdded + d.GrantsAdded + d.RoutesAdded + d.RoutersAdded
 				spoke.Removed = d.TagsRemoved + d.GrantsRemoved + d.RoutesRemoved + d.RoutersRemoved
@@ -208,6 +212,9 @@ func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error
 	for _, sp := range o.Spokes {
 		if sp.Pending {
 			o.Needs.Spokes = append(o.Needs.Spokes, sp)
+		}
+		if sp.Access.Waiting != "" {
+			o.Needs.Access = append(o.Needs.Access, sp)
 		}
 	}
 	return o, nil

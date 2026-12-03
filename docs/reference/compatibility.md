@@ -45,6 +45,16 @@ gateway. Apply the CRDs before you use one of the fields.
   `CiliumEgressGatewayPolicy` in place: the policy keeps its effect, but follows no later change.
   It is deleted with the gateway. To remove it before a rollback, remove `spec.egress` and wait
   until the `EgressPolicy` condition is gone.
+- `spec.hub` of a `Tailnet`, `policy.spokes[].tokenLifetime`, `status.spokes[].hubKey` and the
+  chart values `broker.*` and `networkPolicy.brokerPeers` are new. `apiSecretRef` is now optional:
+  a `Tailnet` sets exactly one of `apiSecretRef` and `hub`. Without `spec.hub` and with the broker
+  off (the default) nothing changes. A spoke with `spec.hub` writes the key `hubKey` into its
+  fragment ConfigMap; an older hub ignores the key. The hub needs v0.30.0 with `broker.enabled`
+  before a spoke sets `spec.hub`. **Before a rollback of a spoke, remove `spec.hub` and set
+  `apiSecretRef` to a new bootstrap key; wait for `ApiKeyValid=True/Valid`.** The CRDs of v0.29.x
+  refuse a `Tailnet` without `apiSecretRef`, and an older operator sends the token in
+  `<tailnet>-apikey` to the control server as an API key, which refuses it. The Secrets
+  `<tailnet>-hubkey` and `tailnet-broker-signing-key` stay after a rollback; delete them.
 - `spec.flowEnforcement` of a `TailnetGateway` is new. Without the field the Pod template is
   unchanged: the upgrade marks no gateway Pod stale. The image in the field must contain the
   agent of v0.30.0 or later. An older operator ignores the field and renders the template without

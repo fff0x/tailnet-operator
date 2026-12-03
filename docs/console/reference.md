@@ -31,7 +31,7 @@ Every change is first written to `/var/lib/tsunaro-console/audit.jsonl`, one JSO
 
 Actions are `grant.create`, `grant.extend`, `grant.revoke`, `grant.failed`, `request.create`,
 `request.approve`, `request.reject`, `request.withdraw`, `request.close`, `spoke.approve`,
-`gateway.restart` and `chain.broken`; the next section adds `grant.observed`, `grant.expired`,
+`spoke.access.approve`, `spoke.access.withdraw`, `gateway.restart` and `chain.broken`; the next section adds `grant.observed`, `grant.expired`,
 `spoke.observed`, `grant.delete`, `request.expire` and
 `request.delete`. The
 last approval of a request is recorded as `grant.create` or `grant.extend`, with the request, the
@@ -49,7 +49,7 @@ keeps the filter:
 | Address | Shows |
 | --- | --- |
 | `/audit?grant=<name>` | the entries of that TailnetGrant |
-| `/audit?spoke=<tailnet>/<spoke>` | the releases and observations of that spoke's fragment |
+| `/audit?spoke=<tailnet>/<spoke>` | the releases and observations of that spoke's fragment, and the approvals and withdrawals of its access |
 | `/audit?gateway=<tailnet>/<gateway>` | the restarts of a gateway of the hub's cluster |
 | `/audit?gateway=<tailnet>/<gateway>@<spoke>` | the restarts of a gateway of that spoke |
 
@@ -123,8 +123,10 @@ working key:
 | `GET /v1/tailnets/<name>/spokes/<spoke>/fragment` | The spoke's fetched, approved and waiting hash and what the waiting fragment adds and removes |
 | `POST /v1/tailnets/<name>/spokes/<spoke>/approve` | `{"hash":…}` writes the approve annotation while that hash is the pending one, else 409 |
 | `POST /v1/tailnets/<name>/gateways/<gateway>/restart` | `{"cluster":…,"podUID":…}` deletes `<gateway>-0` with that UID as a precondition while the gateway reports `PodTemplateStale`, else 409 |
+| `POST /v1/tailnets/<name>/spokes/<spoke>/key` | `{"key":…,"step":"first"\|"final"}` approves that public key while it is the key the spoke asked with, else 409; `first` only records it |
+| `DELETE /v1/tailnets/<name>/spokes/<spoke>/key` | withdraws the approval of the spoke's key; 409 when there is none |
 
-The two `POST` paths exist only with `CONSOLE_API_ACTIONS=true`, which the chart sets with
+The `POST` and `DELETE` paths exist only with `CONSOLE_API_ACTIONS=true`, which the chart sets with
 `console.accessManagement.enabled`; without it they answer 404 like any unknown path, and no
 gateway is reported restartable. See
 [Release spoke fragments and restart gateways](spokes-gateways.md).
@@ -135,7 +137,9 @@ projects into the console pod and rotates (lifetime 10 minutes). The operator ch
 (`CONSOLE_API_SUBJECT=system:serviceaccount:<namespace>:<name>-console`). A token for the API
 server's own audience is rejected. Answers: 401 without a valid token, 403 for another
 ServiceAccount, 404 for an unknown Tailnet or path, 405 for a write, 503 without a working key, 502
-when Headscale fails. Error answers have no body, and logs name only the reason.
+when Headscale fails. On a spoke with `spec.hub` the operator asks the hub instead: the user list
+answers 502, the node list names the spoke's own nodes only, and the policy carries names and the
+spoke's own grants. Error answers have no body, and logs name only the reason.
 
 The console keeps each Tailnet's answers, and its errors, for 15 seconds in memory and asks the API
 once per Tailnet at a time, so a change appears on the page up to 15 seconds late. The API speaks

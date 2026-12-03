@@ -49,6 +49,10 @@ func main() {
 		l.Error(err, "invalid CONSOLE_API_SUBJECT")
 		os.Exit(1)
 	}
+	brokerAddress := ""
+	if os.Getenv("BROKER_ENABLED") == "true" {
+		brokerAddress = ":8083"
+	}
 	mgr, err := manager.New(ctrl.GetConfigOrDie(), manager.Options{
 		Namespace: ns, Image: image, AgentImagePullSecrets: imagePullSecrets, AgentResources: agentResources,
 		AgentScrapePeers:   scrapePeers,
@@ -56,6 +60,7 @@ func main() {
 		MetricsBindAddress: ":8080", HealthProbeBindAddress: ":8081",
 		ConsoleAPISubject: consoleSubject, ConsoleAPIBindAddress: ":8082",
 		ConsoleAPIActions: os.Getenv("CONSOLE_API_ACTIONS") == "true",
+		BrokerBindAddress: brokerAddress,
 	})
 	if err != nil {
 		l.Error(err, "create manager")

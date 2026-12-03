@@ -46,9 +46,12 @@ type Options struct {
 	// ConsoleAPISubject is the console's ServiceAccount username; empty disables the console API.
 	ConsoleAPISubject     string
 	ConsoleAPIBindAddress string
-	// ConsoleAPIActions admits the console API's two write paths (approve a spoke fragment,
-	// restart a gateway Pod). Without the matching RBAC both answer 403.
+	// ConsoleAPIActions admits the console API's write paths (approve a spoke fragment, restart
+	// a gateway Pod, approve or withdraw a spoke's key). Without the matching RBAC they answer 403.
 	ConsoleAPIActions bool
+	// BrokerBindAddress is where a hub answers its spokes' token requests and Headscale calls;
+	// empty disables the broker.
+	BrokerBindAddress string
 }
 
 // New requires an explicit REST config; it never discovers the user's current kube-context.
@@ -138,6 +141,18 @@ func New(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
 			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute,
 		}}); err != nil {
 			return nil, fmt.Errorf("add console API: %w", err)
+		}
+	}
+	if opts.BrokerBindAddress != "" {
+		// Every replica serves it, like the console API: a token is its own proof, and the
+		// approval a call depends on is read with each call.
+		b := &controller.Broker{Client: mgr.GetClient(), OperatorNamespace: opts.Namespace, Metrics: metrics}
+		timeout := 20 * time.Second
+		if err := mgr.Add(&runtimemanager.Server{Name: "broker", ShutdownTimeout: &timeout, Server: &http.Server{
+			Addr: opts.BrokerBindAddress, Handler: b.Handler(), MaxHeaderBytes: 16 << 10,
+			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute,
+		}}); err != nil {
+			return nil, fmt.Errorf("add broker: %w", err)
 		}
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

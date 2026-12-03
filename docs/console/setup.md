@@ -96,9 +96,9 @@ The chart then adds, in the release namespace:
   `patch` on exactly that ConfigMap;
 - the console's metrics on port 8081 (`metrics`) of the Service `<name>-console`, and with
   `monitoring.serviceMonitor.enabled` a ServiceMonitor `<name>-console` (see [Metrics](reference.md#metrics));
-- `CONSOLE_API_ACTIONS=true` for the operator and, for the two changes it then carries out on an
-  admin's behalf, `patch` on `tailnets` (the approve annotation) and `delete` on `pods` in its
-  namespace. The console itself gains no right for them, see
+- `CONSOLE_API_ACTIONS=true` for the operator and, for the changes it then carries out on an
+  admin's behalf, `patch` on `tailnets` (the approve annotation and the record of spoke keys) and
+  `delete` on `pods` in its namespace. The console itself gains no right for them, see
   [Release spoke fragments and restart gateways](spokes-gateways.md#rights). A spoke decides
   separately whether the hub may restart its gateways
   (`policy.fragmentReader.restartGateways`).

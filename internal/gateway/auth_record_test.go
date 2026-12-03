@@ -257,7 +257,7 @@ func TestGatewayMintRecordRejectsChangedScope(t *testing.T) {
 							return
 						}
 						if change == "spec" {
-							o.Spec.APISecretRef.Name += "-changed"
+							o.Spec.APISecretRef = &tnv1.SecretKeyRef{Name: "changed"}
 						}
 						if change == "status" {
 							o.Status.ObservedGeneration++

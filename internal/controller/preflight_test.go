@@ -143,7 +143,7 @@ func TestPreflightClearsStaleVerdictOnKeyFailure(t *testing.T) {
 	_ = clientgoscheme.AddToScheme(s)
 	_ = tnv1.AddToScheme(s)
 	tn := &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "test"}, Spec: tnv1.TailnetSpec{
-		APISecretRef: tnv1.SecretKeyRef{Name: "missing"},
+		APISecretRef: &tnv1.SecretKeyRef{Name: "missing"},
 	}}
 	setCond(&tn.Status.Conditions, 1, "PolicyMode", metav1.ConditionFalse, "File", "old evidence")
 	setCond(&tn.Status.Conditions, 1, "HeadscaleCompatible", metav1.ConditionTrue, "Compatible", "old evidence")

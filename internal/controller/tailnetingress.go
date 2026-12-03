@@ -123,10 +123,7 @@ func (r *TailnetIngressReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		_ = updateObservedStatus(ctx, r.Client, r.Metrics, &in)
 		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 	}
-	apiURL := tn.Spec.APIURL
-	if apiURL == "" {
-		apiURL = tn.Spec.Server
-	}
+	apiURL := apiEndpoint(&tn)
 	apiKey, err := r.readWorkingKey(ctx, tn.Name)
 	if err != nil {
 		setCond(&in.Status.Conditions, in.Generation, "Ready", metav1.ConditionFalse, "NoAPIKey",

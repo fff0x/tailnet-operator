@@ -1246,6 +1246,115 @@ const consoleValues = `console:
     adminGroup: admins
 `
 
+// The broker is off by default. With broker.enabled the operator listens on :8083 behind its own
+// Service, may patch Tailnets for its record of spoke keys, and only the named peers reach it.
+func TestBroker(t *testing.T) {
+	tailnetVerbs := func(m manifests) []string {
+		t.Helper()
+		for _, rule := range decode[rbacv1.ClusterRole](t, m.named(t, "ClusterRole", "tailnet-operator-crds")).Rules {
+			if slices.Equal(rule.Resources, []string{"tailnets"}) {
+				return rule.Verbs
+			}
+		}
+		t.Fatal("no tailnets rule")
+		return nil
+	}
+	m := render(t, "")
+	_, c := operator(t, m)
+	for _, e := range c.Env {
+		if e.Name == "BROKER_ENABLED" {
+			t.Error("the default operator runs the broker")
+		}
+	}
+	for _, obj := range m {
+		if strings.Contains(obj.Metadata.Name, "broker") || obj.Kind == "HTTPRoute" {
+			t.Errorf("default chart renders broker object %s/%s", obj.Kind, obj.Metadata.Name)
+		}
+	}
+	equal(t, "default tailnets verbs", tailnetVerbs(m), []string{"get", "list", "watch"})
+
+	m = render(t, "broker: {enabled: true}\n")
+	dep, c := operator(t, m)
+	equal(t, "broker env", envVar(t, c, "BROKER_ENABLED").Value, "true")
+	if !slices.Contains(c.Ports, corev1.ContainerPort{Name: "broker", ContainerPort: 8083}) {
+		t.Errorf("operator ports %v lack the broker", c.Ports)
+	}
+	svc := decode[corev1.Service](t, m.named(t, "Service", "tailnet-operator-broker"))
+	equal(t, "broker port", svc.Spec.Ports, []corev1.ServicePort{{Name: "broker", Port: 8083, TargetPort: intstr.FromString("broker")}})
+	if !labels.SelectorFromSet(svc.Spec.Selector).Matches(labels.Set(dep.Spec.Template.Labels)) {
+		t.Error("the broker Service does not select the operator")
+	}
+	if svc.Labels["app.kubernetes.io/name"] == "tailnet-operator" {
+		t.Error("the ServiceMonitor would select the broker Service")
+	}
+	equal(t, "tailnets verbs with the broker", tailnetVerbs(m), []string{"get", "list", "watch", "patch"})
+	for _, obj := range m {
+		if obj.Kind == "HTTPRoute" {
+			t.Error("an HTTPRoute without parents")
+		}
+	}
+
+	m = render(t, `broker:
+  enabled: true
+  httpRoute:
+    parentRefs: [{name: public, namespace: gateway-system}]
+    hostnames: [hub.tail.example]
+`)
+	route := decode[struct {
+		Spec struct {
+			ParentRefs []struct{ Name, Namespace string } `json:"parentRefs"`
+			Hostnames  []string                           `json:"hostnames"`
+			Rules      []struct {
+				Matches []struct {
+					Path struct{ Type, Value string } `json:"path"`
+				} `json:"matches"`
+				BackendRefs []struct {
+					Name string `json:"name"`
+					Port int32  `json:"port"`
+				} `json:"backendRefs"`
+			} `json:"rules"`
+		} `json:"spec"`
+	}](t, m.named(t, "HTTPRoute", "tailnet-operator-broker"))
+	equal(t, "route hostnames", route.Spec.Hostnames, []string{"hub.tail.example"})
+	if len(route.Spec.ParentRefs) != 1 || route.Spec.ParentRefs[0].Name != "public" || len(route.Spec.Rules) != 1 ||
+		len(route.Spec.Rules[0].Matches) != 1 || route.Spec.Rules[0].Matches[0].Path.Value != "/v1/tailnets/" ||
+		route.Spec.Rules[0].Matches[0].Path.Type != "PathPrefix" || len(route.Spec.Rules[0].BackendRefs) != 1 ||
+		route.Spec.Rules[0].BackendRefs[0].Name != "tailnet-operator-broker" || route.Spec.Rules[0].BackendRefs[0].Port != 8083 {
+		t.Errorf("route %+v", route.Spec)
+	}
+
+	// Isolation: nobody reaches the broker until brokerPeers names the Gateway.
+	const isolated = "networkPolicy: {enabled: true, kubeAPICIDRs: [10.96.0.1/32], headscaleCIDRs: [192.0.2.1/32]"
+	const peers = ", brokerPeers: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway-system}}}]"
+	np := decode[networkingv1.NetworkPolicy](t, render(t, "broker: {enabled: true}\n"+isolated+"}\n").one(t, "NetworkPolicy"))
+	if len(np.Spec.Ingress) != 0 {
+		t.Errorf("broker ingress without peers: %#v", np.Spec.Ingress)
+	}
+	np = decode[networkingv1.NetworkPolicy](t, render(t, isolated+peers+"}\n").one(t, "NetworkPolicy"))
+	if len(np.Spec.Ingress) != 0 {
+		t.Errorf("broker ingress without a broker: %#v", np.Spec.Ingress)
+	}
+	np = decode[networkingv1.NetworkPolicy](t, render(t, "broker: {enabled: true}\n"+isolated+peers+"}\n").one(t, "NetworkPolicy"))
+	if len(np.Spec.Ingress) != 1 || len(np.Spec.Ingress[0].From) != 1 || len(np.Spec.Ingress[0].Ports) != 1 || np.Spec.Ingress[0].Ports[0].Port.IntValue() != 8083 ||
+		np.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "gateway-system" {
+		t.Errorf("broker ingress: %#v", np.Spec.Ingress)
+	}
+	const cilium = "networkPolicy: {enabled: true, provider: cilium"
+	cnp := decode[ciliumPolicy](t, render(t, "broker: {enabled: true}\n"+cilium+"}\n").one(t, "CiliumNetworkPolicy"))
+	if len(cnp.Spec.Ingress) != 1 || !slices.Equal(cnp.ingressPorts(0), []string{"8080/TCP", "8081/TCP"}) {
+		t.Errorf("cilium ingress with a broker and no peers must open metrics and health only: %#v", cnp.Spec.Ingress)
+	}
+	cnp = decode[ciliumPolicy](t, render(t, "broker: {enabled: true}\n"+cilium+peers+"}\n").one(t, "CiliumNetworkPolicy"))
+	if len(cnp.Spec.Ingress) != 2 || !slices.Equal(cnp.ingressPorts(0), []string{"8083/TCP"}) || len(cnp.Spec.Ingress[0].FromEndpoints) != 1 ||
+		cnp.Spec.Ingress[0].FromEndpoints[0].MatchLabels["k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name"] != "gateway-system" ||
+		!slices.Equal(cnp.ingressPorts(1), []string{"8080/TCP", "8081/TCP"}) {
+		t.Errorf("cilium broker ingress: %#v", cnp.Spec.Ingress)
+	}
+	if _, err := helmTemplate(t, "env: {extra: [{name: BROKER_ENABLED, value: 'true'}]}\n"); err == nil {
+		t.Error("env.extra may switch the broker on")
+	}
+}
+
 func TestConsoleOffByDefault(t *testing.T) {
 	m := render(t, "")
 	for _, obj := range m {

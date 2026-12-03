@@ -27,8 +27,9 @@ const ConsoleAPIAudience = "tailnet-operator"
 
 // ConsoleAPI serves the console the Headscale data it has no key for (users, tagged nodes and the
 // live policy of one Tailnet), the gateways of the hub and its spokes, and a spoke's pending
-// fragment. With Actions it also carries out the two changes a console admin may ask for, so the
-// console itself needs no right to delete a Pod or to patch a Tailnet. Only the ServiceAccount
+// fragment. With Actions it also carries out the changes a console admin may ask for (approve a
+// fragment, restart a gateway, approve or withdraw a spoke's key), so the console itself needs no
+// right to delete a Pod or to patch a Tailnet. Only the ServiceAccount
 // named by Subject may call it. Responses carry personal data; nothing of a request or response
 // reaches logs, status, events or metric labels.
 type ConsoleAPI struct {
@@ -36,7 +37,7 @@ type ConsoleAPI struct {
 	OperatorNamespace string
 	Subject           string
 	Metrics           *operatormetrics.Metrics
-	// Actions admits the two write paths; the chart sets it with console.accessManagement.
+	// Actions admits the write paths; the chart sets it with console.accessManagement.
 	Actions bool
 }
 
@@ -101,6 +102,16 @@ func (a *ConsoleAPI) Handler() http.Handler {
 				return nil, http.StatusBadRequest
 			}
 			return nil, a.approveSpoke(ctx, tn, r.PathValue("spoke"), act.Hash)
+		}))
+		mux.HandleFunc("POST /v1/tailnets/{name}/spokes/{spoke}/key", a.onTailnet(func(ctx context.Context, tn *tnv1.Tailnet, r *http.Request) (any, int) {
+			act, ok := readAction(r)
+			if !ok {
+				return nil, http.StatusBadRequest
+			}
+			return nil, a.approveSpokeKey(ctx, tn, r.PathValue("spoke"), act)
+		}))
+		mux.HandleFunc("DELETE /v1/tailnets/{name}/spokes/{spoke}/key", a.onTailnet(func(ctx context.Context, tn *tnv1.Tailnet, r *http.Request) (any, int) {
+			return nil, a.withdrawSpokeKey(ctx, tn, r.PathValue("spoke"))
 		}))
 		mux.HandleFunc("POST /v1/tailnets/{name}/gateways/{gateway}/restart", a.onTailnet(func(ctx context.Context, tn *tnv1.Tailnet, r *http.Request) (any, int) {
 			act, ok := readAction(r)
@@ -188,10 +199,7 @@ func (a *ConsoleAPI) serve(read func(context.Context, *headscale.Client, *tnv1.T
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		apiURL := tn.Spec.APIURL
-		if apiURL == "" {
-			apiURL = tn.Spec.Server
-		}
+		apiURL := apiEndpoint(&tn)
 		body, err := read(ctx, headscale.New(apiURL, key, a.Metrics.Headscale(tn.Name)), &tn)
 		if err != nil {
 			// headscale errors are sanitized; the upstream body is never read or forwarded.

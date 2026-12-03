@@ -344,7 +344,7 @@ func installFixture(t *testing.T) *fixture {
 	}
 	tn := &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "fixture"}, Spec: tnv1.TailnetSpec{
 		Server: "https://unused.invalid", APIURL: "http://headscale.tailnet-system.svc:8080",
-		APISecretRef:   tnv1.SecretKeyRef{Name: "headscale-bootstrap", Key: "apiKey"},
+		APISecretRef:   &tnv1.SecretKeyRef{Name: "headscale-bootstrap", Key: "apiKey"},
 		APIKeyLifetime: metav1.Duration{Duration: time.Hour}, // a typed zero duration serializes as 0s, not omission
 		Policy:         tnv1.PolicySpec{BaseConfigMap: "headscale-policy", Mode: "Apply", TagOwners: []string{"tag:fabric"}, RouteApprovers: []string{"tag:fabric"}},
 	}}

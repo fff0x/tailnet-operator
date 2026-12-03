@@ -67,10 +67,7 @@ func releaseAuthKey(ctx context.Context, c client.Client, operatorNS string, obj
 		c.Get(ctx, types.NamespacedName{Name: tailnetName}, &tn) == nil &&
 		c.Get(ctx, types.NamespacedName{Namespace: operatorNS, Name: workingSecretName(tn.Name)}, &working) == nil &&
 		len(working.Data[apiKeyData]) > 0 {
-		apiURL := tn.Spec.APIURL
-		if apiURL == "" {
-			apiURL = tn.Spec.Server
-		}
+		apiURL := apiEndpoint(&tn)
 		hs := headscale.New(apiURL, string(working.Data[apiKeyData]), observe)
 		expireAuthKey(ctx, hs, &sec)
 		for _, f := range also {

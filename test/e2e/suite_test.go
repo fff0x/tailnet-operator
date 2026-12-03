@@ -4,7 +4,10 @@ package e2e
 
 import (
 	"context"
+	"encoding/pem"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	"tsunaro.io/tailnet-operator/internal/controller"
 	"tsunaro.io/tailnet-operator/internal/manager"
 	"tsunaro.io/tailnet-operator/test/internal/isolation"
 )
@@ -32,6 +36,8 @@ var (
 	root     string
 	// Never tee raw manager logs to stderr: redaction tests inspect this private capture first.
 	operatorLogs logCapture
+	// hubBroker serves the hub's broker over TLS, as the Gateway in front of it does in a cluster.
+	hubBroker *httptest.Server
 )
 
 func TestMain(m *testing.M) { os.Exit(runSuite(m)) }
@@ -48,6 +54,26 @@ func runSuite(m *testing.M) (code int) {
 		fmt.Fprintln(os.Stderr, err)
 		return
 	}
+	// A spoke accepts an https hub only. The operator trusts the hub's certificate through the
+	// process roots, which Go reads once: name the file before anything verifies a certificate.
+	var brokerHandler http.Handler = http.NotFoundHandler()
+	hubBroker = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { brokerHandler.ServeHTTP(w, r) }))
+	defer hubBroker.Close()
+	roots, err := os.CreateTemp("", "e2e-roots-*.pem")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	defer os.Remove(roots.Name())
+	if err := pem.Encode(roots, &pem.Block{Type: "CERTIFICATE", Bytes: hubBroker.Certificate().Raw}); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	if err := roots.Close(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	os.Setenv("SSL_CERT_FILE", roots.Name())
 	versions = strings.Fields(os.Getenv("HEADSCALE_VERSIONS"))
 	if len(versions) == 0 {
 		versions = []string{"v0.28.0", "v0.29.6"}
@@ -103,6 +129,7 @@ func runSuite(m *testing.M) (code int) {
 		fmt.Fprintln(os.Stderr, err)
 		return
 	}
+	brokerHandler = (&controller.Broker{Client: kube, OperatorNamespace: namespace}).Handler()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := kube.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}); err != nil {

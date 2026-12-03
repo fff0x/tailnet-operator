@@ -4,8 +4,9 @@
 {{- end }}
 # Egress: the operator may reach exactly the destinations it dials. If any rule is missing the
 # operator fails silently; keep this in sync with what internal/controller dials. Ingress stays
-# open without the console; with it, only the console reaches the console API on :8082, and
-# metrics (:8080) and health (:8081) stay open by an explicit rule.
+# open without the console and the broker; with one of them, only the console reaches the
+# console API on :8082, only networkPolicy.brokerPeers reach the broker on :8083, and metrics
+# (:8080) and health (:8081) stay open by an explicit rule.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -15,15 +16,25 @@ spec:
   endpointSelector:
     matchLabels:
       {{- include "tailnet-operator.selector" . | nindent 6 }}
-  {{- if .Values.console.enabled }}
+  {{- if or .Values.console.enabled .Values.broker.enabled }}
   # An ingress section puts the pod into default deny for ingress: every port needs a rule.
   ingress:
+    {{- if .Values.console.enabled }}
     - fromEndpoints:
         - matchLabels:
             {{- include "tailnet-operator.consoleSelector" . | nindent 12 }}
       toPorts:
         - ports:
             - {port: "8082", protocol: TCP}
+    {{- end }}
+    {{- if and .Values.broker.enabled .Values.networkPolicy.brokerPeers }}
+    # The Gateway that publishes the broker for the spokes.
+    - fromEndpoints:
+        {{- include "tailnet-operator.ciliumEndpoints" .Values.networkPolicy.brokerPeers | trim | nindent 8 }}
+      toPorts:
+        - ports:
+            - {port: "8083", protocol: TCP}
+    {{- end }}
     - fromEntities:
         - all
       toPorts:

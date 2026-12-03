@@ -16,7 +16,7 @@ Both clusters run the same chart and the same seven CRDs. What differs is one bl
 | | Hub (`prod-1`) | Spoke (`prod-2`, …) |
 | --- | --- | --- |
 | Headscale | in-cluster (or wherever it runs); `spec.server` is the public login URL, `spec.apiUrl` the in-cluster REST endpoint | the same login URL; `apiUrl` empty, so the REST API is reached at the same public endpoint (expose `/api/v1` through your gateway, over TLS) |
-| API key | its own `apiSecretRef` | its own `apiSecretRef` — one Headscale API key per cluster, rotated independently |
+| API key | its own `apiSecretRef` | its own `apiSecretRef` — one Headscale API key per cluster, rotated independently; or none, with `spec.hub` ([2b](#2b-a-spoke-without-a-headscale-api-key)) |
 | Policy | `policy.mode: Apply` with `baseConfigMap` — the only writer | `policy.mode: Export` — renders its own entries into a fragment, writes nothing |
 | Agents, DNS hosts, gateway | as on any cluster | as on any cluster |
 
@@ -262,6 +262,123 @@ commit that adds the spoke, make sure the `Tailnet` already lists the spoke (and
 first fetch is approved) *before* the base changes — or switch the hub to `DryRun` in a commit of
 its own first. Otherwise the hub may write one intermediate policy without the spoke's tags.
 
+## 2b. A spoke without a Headscale API key
+
+A Headscale API key gives full control of the control server. Every key can replace the policy,
+delete any node and mint a pre-auth key for any tag. A spoke with a key of its own therefore holds
+the rights of the hub.
+
+With `spec.hub` the spoke holds no key. Its operator sends its Headscale calls to the hub's
+operator. The hub carries out only the calls that concern the spoke's own tags, with the hub's
+key.
+
+**Hub.** Switch the broker on and publish it over HTTPS:
+
+```yaml
+# hub Helm values
+broker:
+  enabled: true
+  httpRoute:                              # or publish the Service <name>-broker (TCP/8083) yourself
+    parentRefs: [{name: public, namespace: gateway-system, sectionName: https}]
+    hostnames: [tailnet-hub.example.com]
+networkPolicy:
+  brokerPeers:                            # only with networkPolicy.enabled: the Gateway's Pods
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway-system}}
+console:
+  accessManagement: {enabled: true}       # an admin approves each spoke's key in the console
+```
+
+The spoke's operator must reach that address without the tailnet: the first agent of the spoke
+needs a key from the hub before it can join. Publish the broker the way you publish Headscale. A
+spoke accepts an `https://` address only. It verifies the certificate against the public roots
+and the bundle in `headscale.caConfigMapRef` of its chart. With `networkPolicy.enabled` on the
+spoke, add the hub's address to `networkPolicy.headscaleCIDRs` and its port to `headscalePorts`.
+
+```yaml
+# hub Tailnet
+spec:
+  policy:
+    spokes:
+      - name: prod-2
+        kubeconfigSecretRef: {name: prod-2-kubeconfig}
+        tokenLifetime: 1h                 # 5m to 24h; the spoke renews at half of it
+```
+
+**Spoke.** Replace `apiSecretRef` with `hub`:
+
+```yaml
+# spoke Tailnet
+spec:
+  server: https://headscale.example.com
+  hub:
+    url: https://tailnet-hub.example.com
+    spoke: prod-2                         # this cluster's name under policy.spokes[] of the hub
+    tailnet: corp                         # the hub's Tailnet; default: the name of this Tailnet
+  policy:
+    mode: Export
+```
+
+1. The spoke's operator makes a key pair. The private part stays in the Secret `corp-hubkey` in
+   the operator namespace. The public part goes into the key `hubKey` of the fragment ConfigMap.
+2. The hub reads the public key with its next fetch of the fragment
+   (`status.spokes[].hubKey`). Until then the spoke reports `ApiKeyValid=False/HubRefused`.
+3. The spoke asks for a token and reports `ApiKeyValid=False/HubApprovalPending`. The message
+   names the fingerprint of its key:
+
+   ```sh
+   # spoke
+   kubectl get tailnet corp -o jsonpath='{.status.conditions[?(@.type=="ApiKeyValid")].message}{"\n"}'
+   #   the hub's admins have not approved this cluster's key SHA256:Yk3…; approve it in the hub's console
+   ```
+
+4. The hub's console lists the request under **Needs attention**. An admin compares the
+   fingerprint on the spoke's page with the one from step 3 and approves the key
+   ([console](../console/spokes-gateways.md#approve-a-spokes-access-to-the-control-server)).
+5. Within a minute the spoke holds a token and reports `ApiKeyValid=True/Valid`.
+
+The hub checks every call: the token is genuine and not expired, the hub still lists the spoke,
+and the approved key is the key the spoke publishes. "Own" means that the node or the key has at
+least one tag and that each of its tags matches the spoke's `tagPatterns`.
+
+| Call of the spoke | Answer of the hub |
+| --- | --- |
+| List nodes | own nodes in full; every other node with its advertised and approved routes only, without ID, name, tags, addresses and keys |
+| Delete a node, rename a node | own nodes only; else 404 |
+| Create a pre-auth key | own tags only; else 403 |
+| Expire a pre-auth key | own keys only; else 404 |
+| Read the policy | the names of all tags and groups, without owners and members, and those grants of the spoke's adopted fragment that are live |
+| Anything else | 404 |
+
+What changes on the spoke:
+
+- `PolicyMode`, `HeadscaleCompatible` and `UsersUnique` report `Unknown/ViaHub`, and `NodeExpiry`
+  is absent. The hub's `Tailnet` reports them. `status.apiKeyExpiresAt` is absent too; the
+  message of `ApiKeyValid` names the expiry of the token.
+- A gateway of the spoke needs a tag of the spoke. The hub refuses a pre-auth key for the shared
+  default `tag:fabric`, and the gateway does not become `Ready`. Set `spec.tags:
+  [tag:gw-prod-2-main]` on the gateway and name the tag in `advertisedBy.tags` of the spoke's
+  sites, as for [routers of a spoke](#routers-of-a-spoke).
+- The spoke does not see the names of other clusters' nodes. It cannot report a hostname that a
+  node of another cluster already uses; the templates of [step 1](#1-give-each-cluster-its-own-names)
+  prevent such a collision.
+- While the hub is unreachable, the spoke's agents and gateways keep working. The operator
+  cannot mint or renew a pre-auth key and cannot register a new agent. A token in hand stays
+  valid until it expires.
+
+**Switch an existing spoke.** When `spec.hub` replaces `apiSecretRef`, the operator expires its
+working API key at the control server once and removes it from the Secret `corp-apikey`, which
+then holds the hub's token. The bootstrap key is yours: expire it at Headscale and delete its
+Secret. When no spoke uses an API key any more, remove `/api/v1` from the public route to
+Headscale; the spokes' agents need the login URL only. To go back, remove `spec.hub` and set
+`apiSecretRef` to a new bootstrap key.
+
+**Withdraw.** An admin withdraws the approval on the spoke's page. The hub refuses the spoke's
+token from the next call on. The nodes the spoke registered and the pre-auth keys it got stay:
+delete or expire them at the control server when the spoke is no longer trusted.
+
+**A new key.** Delete the Secret `corp-hubkey` on the spoke. The operator makes a new key pair,
+and the hub's admins must approve the new key.
+
 ## 3. Grants between clusters
 
 Grants are tailnet-wide; a cluster boundary is nothing special in the policy. Three shapes occur:
@@ -398,7 +515,7 @@ alias resolves it on the hub as well: the hub gateway serves the spoke zone from
 | Spoke fragments (`*-policy-fragment.json`, Git path) | hub, generated on the spoke | the hub needs them at render time; the diff is the review |
 | `Tailnet`, CRs, `TailnetGateway`, LB pool, CoreDNS forward | each cluster | cluster-local objects |
 | Headscale `dns.nameservers.split` | Headscale configuration | one entry per zone |
-| Headscale API keys | each cluster's Secret | independent rotation — [Keys and expiry](../operations/keys.md) |
+| Headscale API keys | each cluster's Secret | independent rotation — [Keys and expiry](../operations/keys.md); a spoke with `spec.hub` holds none |
 
 ## Verify
 
@@ -426,4 +543,9 @@ dig +short shop-shop-dev.prod-2.tailnet.example.internal
 | spoke egress `RoutesGranted=False`, target reason `NotAdvertised` | no router advertises a route covering the host | add the `/32` or its subnet to a gateway's routes or a `TailnetSite` |
 | hub egress to the spoke API `RoutesGranted=False`, target reason `NotApproved` | the spoke gateway advertises its network, but nothing on the hub approves it before the first merge | declare the spoke network as a `TailnetSite` on the hub ([2a](#2a-reach-the-spoke-api-through-the-tailnet)) |
 | hub egress to the spoke API `RoutesGranted=False`, target reason `NotAdvertised` | the target is a public address, or the spoke gateway is not up yet | target the API server's private address inside the network the spoke gateway advertises |
+| spoke `ApiKeyValid=False/HubApprovalPending` | the hub's admins have not approved the key the spoke asks with, or withdrew the approval | approve it on the spoke's page in the hub's console; compare the fingerprint first |
+| spoke `ApiKeyValid=False/HubRefused` | the hub does not list the spoke under `policy.spokes[]`, has not read the spoke's `hubKey` yet (`SpokeReachable`), or the clocks differ by more than two minutes | check `spec.hub.spoke` and `spec.hub.tailnet`, the hub's `status.spokes[]` and the clocks |
+| spoke `ApiKeyValid=False/Error`, "the hub answered HTTP 404 to the token request" | the hub runs without `broker.enabled`, or the address does not lead to the broker | set `broker.enabled` on the hub; check the route for the path prefix `/v1/tailnets/` |
+| spoke `ApiReachable=False/Unreachable` with `spec.hub` | no answer from `spec.hub.url`: DNS, certificate, the hub's Gateway or `networkPolicy.brokerPeers` | reach `https://<hub>/v1/tailnets/` from the spoke's operator namespace; a 404 means the path is open |
+| spoke CR `Ready=False/AuthKey` with `HTTP 403` | the CR's tag does not match the spoke's `tagPatterns` at the hub | use the cluster's tag templates ([step 1](#1-give-each-cluster-its-own-names)), or widen `tagPatterns` on the hub |
 | spoke `TailnetSite` `Ready=False/NotApproved` | the hub has not merged the fragment yet, or rejects the route | approve the fragment on the hub; a network the hub already declares needs no site on the spoke ([Site network](site-network.md)) |

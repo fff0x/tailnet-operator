@@ -119,7 +119,7 @@ func TestGatewayAuthRecordAPI(t *testing.T) {
 		g.Spec.AuthKeySecretRef = nil
 		g.Spec.TailnetRef.Name = tnv1.GatewayName(name)
 		tn.Name = name
-		tn.Spec.APISecretRef = tnv1.SecretKeyRef{Name: "unused-bootstrap"}
+		tn.Spec.APISecretRef = &tnv1.SecretKeyRef{Name: "unused-bootstrap"}
 		tn.Spec.APIKeyLifetime = metav1.Duration{Duration: 24 * time.Hour}
 		must(t, admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 		must(t, admin.Create(ctx, tn))

@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
+	"tsunaro.io/tailnet-operator/internal/broker"
 	"tsunaro.io/tailnet-operator/internal/gateway"
 	"tsunaro.io/tailnet-operator/internal/headscale"
 	operatormetrics "tsunaro.io/tailnet-operator/internal/metrics"
@@ -254,7 +255,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 
 	// Publish for review (owner guard as for the hosts ConfigMap).
 	outName := renderedConfigMap(&tn)
-	if conflict, err := r.publishRender(ctx, &tn, outName, string(rendered), origins, nil); err != nil {
+	if conflict, err := r.publishRender(ctx, &tn, outName, string(rendered), origins, nil, ""); err != nil {
 		return ctrl.Result{}, err
 	} else if conflict {
 		l.Error(nil, "rendered ConfigMap exists and is not owned by this Tailnet; refusing to overwrite", "configmap", outName)
@@ -317,10 +318,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	// Apply: compare with the live document, write only on difference.
-	apiURL := tn.Spec.APIURL
-	if apiURL == "" {
-		apiURL = tn.Spec.Server
-	}
+	apiURL := apiEndpoint(&tn)
 	apiKey, err := readWorkingKey(ctx, r.Client, r.OperatorNamespace, tn.Name)
 	if err != nil {
 		return ctrl.Result{RequeueAfter: 15 * time.Second}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
@@ -483,7 +481,17 @@ func (r *TailnetPolicyReconciler) export(ctx context.Context, tn *tnv1.Tailnet) 
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if conflict, err := r.publishRender(ctx, tn, outName, string(rendered), nil, routers); err != nil {
+	// With spec.hub the fragment ConfigMap also carries the public part of the key this cluster
+	// proves itself to the hub with. The hub reads it on the same path as the fragment.
+	hubKey := ""
+	if tn.Spec.Hub != nil {
+		seed, err := ensureHubKey(ctx, r.Client, r.Scheme, r.OperatorNamespace, tn)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		hubKey = broker.PublicKey(seed)
+	}
+	if conflict, err := r.publishRender(ctx, tn, outName, string(rendered), nil, routers, hubKey); err != nil {
 		return ctrl.Result{}, err
 	} else if conflict {
 		log.FromContext(ctx).Error(nil, "fragment ConfigMap exists and is not owned by this Tailnet; refusing to overwrite", "configmap", outName)
@@ -610,10 +618,7 @@ func (r *TailnetPolicyReconciler) readClient(ctx context.Context, tn *tnv1.Tailn
 	if err != nil {
 		return nil, fmt.Errorf("working api key: %w", err)
 	}
-	apiURL := tn.Spec.APIURL
-	if apiURL == "" {
-		apiURL = tn.Spec.Server
-	}
+	apiURL := apiEndpoint(tn)
 	return headscale.New(apiURL, apiKey, r.Metrics.Headscale(tn.Name)), nil
 }
 
@@ -651,7 +656,7 @@ func truncateList(ss []string, n int) []string {
 // grant origins of a rendered policy (nil for a fragment) and the router node IDs of a fragment
 // (nil for a rendered policy) in the same write. It reports
 // conflict=true when another owner holds the ConfigMap (the caller then requeues without writing).
-func (r *TailnetPolicyReconciler) publishRender(ctx context.Context, tn *tnv1.Tailnet, outName, rendered string, origins []policy.GrantOrigin, routers []string) (conflict bool, err error) {
+func (r *TailnetPolicyReconciler) publishRender(ctx context.Context, tn *tnv1.Tailnet, outName, rendered string, origins []policy.GrantOrigin, routers []string, hubKey string) (conflict bool, err error) {
 	var existing corev1.ConfigMap
 	err = r.Get(ctx, types.NamespacedName{Namespace: r.OperatorNamespace, Name: outName}, &existing)
 	// An ownerRef-less render/fragment ConfigMap of ours (e.g. left over a Tailnet re-create) is
@@ -681,6 +686,9 @@ func (r *TailnetPolicyReconciler) publishRender(ctx context.Context, tn *tnv1.Ta
 			return false, err
 		}
 		cm.Data[routersKey] = string(list)
+	}
+	if hubKey != "" {
+		cm.Data[hubKeyField] = hubKey
 	}
 	if err := controllerutil.SetControllerReference(tn, cm, r.Scheme); err != nil {
 		return false, err

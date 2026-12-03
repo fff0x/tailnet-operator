@@ -15,7 +15,8 @@ spec:
     matchLabels:
       {{- include "tailnet-operator.selector" . | nindent 6 }}
   policyTypes: [Ingress, Egress]
-  {{- if or .Values.networkPolicy.metricsPeers .Values.console.enabled }}
+  {{- $broker := and .Values.broker.enabled .Values.networkPolicy.brokerPeers }}
+  {{- if or .Values.networkPolicy.metricsPeers .Values.console.enabled $broker }}
   ingress:
     {{- with .Values.networkPolicy.metricsPeers }}
     - from:
@@ -30,6 +31,13 @@ spec:
               {{- include "tailnet-operator.consoleSelector" . | nindent 14 }}
       ports:
         - {protocol: TCP, port: 8082}
+    {{- end }}
+    {{- if $broker }}
+    # The Gateway that publishes the broker for the spokes.
+    - from:
+        {{- toYaml .Values.networkPolicy.brokerPeers | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8083}
     {{- end }}
   {{- else }}
   ingress: []

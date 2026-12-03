@@ -275,6 +275,17 @@ func (c *Client) CreatePreAuthKey(ctx context.Context, req CreatePreAuthKeyReque
 	return &out.PreAuthKey, nil
 }
 
+// ListPreAuthKeys returns every pre-auth key with its tags. The API masks Key.
+func (c *Client) ListPreAuthKeys(ctx context.Context) ([]PreAuthKey, error) {
+	var out struct {
+		PreAuthKeys []PreAuthKey `json:"preAuthKeys"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/preauthkey", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.PreAuthKeys, nil
+}
+
 // ExpirePreAuthKey stops a pre-auth key from registering further nodes. Headscale
 // 0.26+ addresses keys by numeric ID (protojson accepts the uint64 as a string).
 func (c *Client) ExpirePreAuthKey(ctx context.Context, id string) error {

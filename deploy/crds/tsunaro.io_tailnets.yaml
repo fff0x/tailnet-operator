@@ -79,7 +79,8 @@ spec:
               apiSecretRef:
                 description: |-
                   Bootstrap API key, read only. The operator mints its own rotating working key from it and
-                  never writes back here — so this may live in GitOps without a rotation fight.
+                  never writes back here — so this may live in GitOps without a rotation fight. Exactly one of
+                  apiSecretRef and hub is set.
                 properties:
                   key:
                     default: apiKey
@@ -234,6 +235,34 @@ spec:
                 description: Template for a TailnetEgress's tailnet hostname when
                   it sets none. {name} is the CR name.
                 type: string
+              hub:
+                description: |-
+                  Reach Headscale through the hub operator instead of with an API key of this cluster. Needs
+                  policy.mode Export. The hub's admins must approve this cluster's key once.
+                properties:
+                  spoke:
+                    description: This cluster's name under policy.spokes[] of the
+                      hub's Tailnet.
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                  tailnet:
+                    description: Name of the Tailnet at the hub. Empty → the name
+                      of this Tailnet.
+                    maxLength: 253
+                    pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
+                    type: string
+                  url:
+                    description: HTTPS address of the hub operator's broker, e.g.
+                      https://tailnet-hub.example.com.
+                    maxLength: 2048
+                    pattern: ^https://[^[:space:]]+$
+                    type: string
+                required:
+                - spoke
+                - url
+                type: object
               ingressHostnameTemplate:
                 default: ingress-{name}
                 description: Template for a TailnetIngress's tailnet (MagicDNS) hostname
@@ -446,6 +475,18 @@ spec:
                             type: string
                           maxItems: 16
                           type: array
+                        tokenLifetime:
+                          default: 1h
+                          description: |-
+                            How long a token is valid that this hub issues to the spoke for Headscale calls through the
+                            hub (the spoke's spec.hub). The spoke asks for a new one at half of this time. Only read
+                            when the operator runs with the broker enabled.
+                          maxLength: 32
+                          type: string
+                          x-kubernetes-validations:
+                          - message: tokenLifetime must be a duration from 5m to 24h
+                            rule: duration(self) >= duration('5m') && duration(self)
+                              <= duration('24h')
                       required:
                       - kubeconfigSecretRef
                       - name
@@ -639,16 +680,23 @@ spec:
                   The tag IS the authorization — its grants decide which routes the node sees.
                 type: string
             required:
-            - apiSecretRef
             - server
             type: object
+            x-kubernetes-validations:
+            - message: set exactly one of apiSecretRef and hub
+              rule: has(self.apiSecretRef) != has(self.hub)
+            - message: 'hub requires policy.mode: Export'
+              rule: '!has(self.hub) || (has(self.policy) && has(self.policy.mode)
+                && self.policy.mode == ''Export'')'
           status:
             description: TailnetStatus is the observed state of the control server
               binding.
             properties:
               apiKeyExpiresAt:
-                description: Expiry of the current working API key, drives the ApiKeyValid
-                  condition and its metric.
+                description: |-
+                  Expiry of the current working API key; drives the ApiKeyValid condition and its metric.
+                  Absent with spec.hub: the Tailnet then holds no API key, and the ApiKeyValid message names
+                  the expiry of the hub's token.
                 format: date-time
                 type: string
               conditions:
@@ -830,6 +878,11 @@ spec:
                       type: string
                     fetchedHash:
                       description: sha256 of the last fragment fetched and found valid.
+                      type: string
+                    hubKey:
+                      description: |-
+                        Public key the spoke publishes for Headscale calls through this hub (the spoke's spec.hub),
+                        as read with the last fetch. Empty when the spoke does not use the hub for them.
                       type: string
                     name:
                       type: string

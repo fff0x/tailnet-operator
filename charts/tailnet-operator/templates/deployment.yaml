@@ -81,6 +81,11 @@ spec:
             - name: CONSOLE_API_ACTIONS
               value: {{ .Values.console.accessManagement.enabled | toString | quote }}
             {{- end }}
+            {{- if .Values.broker.enabled }}
+            # A hub answers its spokes' token requests and Headscale calls on :8083.
+            - name: BROKER_ENABLED
+              value: "true"
+            {{- end }}
             {{- with .Values.env.extra }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -89,6 +94,9 @@ spec:
             - {name: health, containerPort: 8081}
             {{- if .Values.console.enabled }}
             - {name: console-api, containerPort: 8082}
+            {{- end }}
+            {{- if .Values.broker.enabled }}
+            - {name: broker, containerPort: 8083}
             {{- end }}
           livenessProbe:
             httpGet: {path: /healthz, port: health}

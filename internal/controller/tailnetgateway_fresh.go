@@ -283,10 +283,7 @@ func (r *TailnetGatewayReconciler) freshHeadscale(ctx context.Context, g *tnv1.T
 	if err != nil {
 		return nil, nil, "NoAPIKey"
 	}
-	endpoint := tn.Spec.APIURL
-	if endpoint == "" {
-		endpoint = tn.Spec.Server
-	}
+	endpoint := apiEndpoint(tn)
 	// This is the same working-key and API-endpoint selection used by egress.
 	// Neither credential values nor arbitrary server/API errors enter status/logs.
 	return tn, headscale.New(endpoint, token), ""

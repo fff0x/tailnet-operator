@@ -55,7 +55,7 @@ func TestGatewayFreshResources(t *testing.T) {
 	must(err, "create isolated client")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	tn := &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "corp"}, Spec: tnv1.TailnetSpec{Server: "https://headscale.example", APISecretRef: tnv1.SecretKeyRef{Name: "bootstrap"}, APIKeyLifetime: metav1.Duration{Duration: 24 * time.Hour}}}
+	tn := &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "corp"}, Spec: tnv1.TailnetSpec{Server: "https://headscale.example", APISecretRef: &tnv1.SecretKeyRef{Name: "bootstrap"}, APIKeyLifetime: metav1.Duration{Duration: 24 * time.Hour}}}
 	must(admin.Create(ctx, tn), "admit Tailnet fixture")
 	fixture, err := os.ReadFile(filepath.Join(root, "deploy/examples/tailnetgateway.yaml"))
 	must(err, "read gateway example")

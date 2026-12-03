@@ -411,7 +411,7 @@ func TestGatewayFreshPod(t *testing.T) {
 		f.child(t, "", "kubectl", "--kubeconfig", f.config, "--context", f.context, "wait", "--for=condition=Established", "--timeout=30s", "crd/"+resource+".tsunaro.io")
 	}
 	apiURL := gatewayFixtureAPI(t, ctx, pf)
-	tn := &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "gateway-fixture"}, Spec: tnv1.TailnetSpec{Server: "https://fixture-headscale.tailnet-system.svc:8443", APIURL: apiURL, APISecretRef: tnv1.SecretKeyRef{Name: "unused-bootstrap"}, APIKeyLifetime: metav1.Duration{Duration: 24 * time.Hour}, DNS: tnv1.DNSSpec{HostsConfigMap: "gateway-hosts"}}}
+	tn := &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "gateway-fixture"}, Spec: tnv1.TailnetSpec{Server: "https://fixture-headscale.tailnet-system.svc:8443", APIURL: apiURL, APISecretRef: &tnv1.SecretKeyRef{Name: "unused-bootstrap"}, APIKeyLifetime: metav1.Duration{Duration: 24 * time.Hour}, DNS: tnv1.DNSSpec{HostsConfigMap: "gateway-hosts"}}}
 	create(tn)
 	var apiKey string
 	if json.Unmarshal(pf.cli("apikeys", "create", "--expiration", "1h", "--output", "json"), &apiKey) != nil || apiKey == "" {
