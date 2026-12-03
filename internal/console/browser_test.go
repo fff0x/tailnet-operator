@@ -66,8 +66,8 @@ func TestBrowserLive(t *testing.T) {
 					t.Errorf("DOM lacks %q", want)
 				}
 			}
-			if n := strings.Count(dom, `<details class="panel" open="">`); n != 5 {
-				t.Errorf("%d open sections, want 5", n)
+			if n := strings.Count(dom, `<details class="panel" open="">`); n != 6 {
+				t.Errorf("%d open sections, want 6", n)
 			}
 			if strings.Contains(dom, "<title>ingress") {
 				t.Error("native tooltips not replaced")
