@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-04
+
 ### Fixed
 
 - Flow enforcement (`spec.flowEnforcement`) follows a policy change. The enforcer of v0.30.0
