@@ -57,8 +57,13 @@ gateway. Apply the CRDs before you use one of the fields.
   `<tailnet>-hubkey` and `tailnet-broker-signing-key` stay after a rollback; delete them.
 - `spec.flowEnforcement` of a `TailnetGateway` is new. Without the field the Pod template is
   unchanged: the upgrade marks no gateway Pod stale. The image in the field must contain the
-  agent of v0.30.0 or later. An older operator ignores the field and renders the template without
-  the container. **Before a rollback, remove the field and delete the Pod.**
+  agent of v0.30.1 or later, and `spec.image` must be Tailscale 1.102.4 or later. With an older
+  Tailscale image the enforcer of v0.30.1 cannot read the filter: it installs nothing, and the
+  Pod does not become ready. With Tailscale 1.102.4 or later the enforcer of v0.30.0 does not
+  follow a policy change. It keeps the filter of the last full netmap, usually the one from the
+  start of the Pod: a connection that a new grant allows gets a reset, and a connection that
+  the policy no longer allows stays open. An older operator ignores the field and renders the
+  template without the container. **Before a rollback, remove the field and delete the Pod.**
 
 ## Grants for everyone (v0.30.0)
 

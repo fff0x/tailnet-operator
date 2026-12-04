@@ -359,7 +359,7 @@ metadata: {name: prod-1-gw}
 spec:
   # ...
   flowEnforcement:
-    image: docker.io/ff0x/tailnet-operator:v0.30.0   # the operator image; a version tag or digest
+    image: docker.io/ff0x/tailnet-operator:v0.30.1   # the operator image; a version tag or digest
 ```
 
 The container `flow-enforcer` reads the packet filter of the gateway's node from `tailscaled` in
@@ -381,7 +381,8 @@ The enforcer copies a change when `tailscaled` announces it. It also reads the f
 | --- | --- | --- |
 | nftables in the node kernel with connection tracking and the `reject` expression | the rules live in the table `inet tsunaro_enforce` of the Pod's network namespace | the log line below |
 | Pod Security admission permits a second root container with `NET_ADMIN` | the enforcer reads the local API of `tailscaled` as root and writes packet filter rules; it has the rights of the `tailscale` container, no more | as for the gateway itself ([Prerequisites](#prerequisites)) |
-| An image that contains `/tailnet-agent` of v0.30.0 or later | the container runs that binary with `AGENT_MODE=gateway-enforce` | the tag of the operator image |
+| An image that contains `/tailnet-agent` of v0.30.1 or later | the container runs that binary with `AGENT_MODE=gateway-enforce`; the enforcer of v0.30.0 does not follow a policy change ([Compatibility](../reference/compatibility.md#security-settings-v0300)) | the tag of the operator image |
+| Tailscale 1.102.4 or later in `spec.image` | the enforcer reads the filter that `tailscaled` applies now with the debug action `current-netmap`; an older `tailscaled` does not have the action, and the container does not become ready | `kubectl -n tailnet-system exec prod-1-gw-0 -c tailscale -- tailscale version` |
 
 Set, change or remove the field at any time. The operator writes the change into the StatefulSet
 template and reports `WorkloadCurrent=False/PodTemplateStale`. Delete the Pod to apply it. A

@@ -4,6 +4,17 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Fixed
+
+- Flow enforcement (`spec.flowEnforcement`) follows a policy change. The enforcer of v0.30.0
+  read the packet filter from a call of `tailscaled` that, from Tailscale 1.102.4 on, answers
+  with the filter of the last full netmap. It reset a connection that a new grant allowed and
+  kept a connection open that the policy no longer allowed. The enforcer now reads the filter
+  that `tailscaled` applies. Set the image of the field to v0.30.1 and delete the gateway Pod.
+- Flow enforcement needs Tailscale 1.102.4 or later in `spec.image` of the gateway. With an
+  older image the enforcer installs nothing and the Pod does not become ready
+  ([Compatibility](docs/reference/compatibility.md)).
+
 ## [0.30.0] - 2026-12-03
 
 ### Added

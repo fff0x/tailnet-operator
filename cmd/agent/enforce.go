@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/tailcfg"
 	"tailscale.com/wgengine/filter"
 
 	"tsunaro.io/tailnet-operator/internal/enforce"
@@ -51,7 +53,7 @@ func runEnforce(ctx context.Context, socket, healthAddr string) error {
 	mirror := func() error {
 		ctx, cancel := context.WithTimeout(ctx, enforceInterval)
 		defer cancel()
-		rules, err := lc.DebugPacketFilterRules(ctx)
+		rules, err := filterRules(ctx, lc)
 		if err != nil {
 			return err
 		}
@@ -87,6 +89,30 @@ func runEnforce(ctx context.Context, socket, healthAddr string) error {
 		case <-changed:
 		}
 	}
+}
+
+// filterRules reads the packet filter that tailscaled applies now. From 1.102.4 on, tailscaled
+// keeps a filter change out of its cached netmap, and debug-packet-filter-rules answers from that
+// cache: it returns the filter of the last full netmap. Only the debug action current-netmap
+// carries the live rules. An older tailscaled does not know the action; that is a read error.
+// ponytail: each read decodes the whole netmap, peers included. For a gateway with very many
+// peers, read the filter from the netmap of the IPN bus watch that watchFilter holds open.
+func filterRules(ctx context.Context, lc *local.Client) ([]tailcfg.FilterRule, error) {
+	raw, err := lc.DebugResultJSON(ctx, "current-netmap")
+	if err != nil {
+		return nil, err
+	}
+	nm, _ := raw.(map[string]any)
+	v, ok := nm["PacketFilterRules"]
+	if !ok {
+		return nil, errors.New("current-netmap carries no PacketFilterRules")
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var rules []tailcfg.FilterRule
+	return rules, json.Unmarshal(b, &rules)
 }
 
 // watchFilter signals changed for every notification of tailscaled, so that a new netmap is

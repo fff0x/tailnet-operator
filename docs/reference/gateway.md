@@ -124,7 +124,7 @@ There is no configurable target namespace or arbitrary Pod/Corefile/shell templa
 | `dns.wildcardAddress` | Optional file-zone fallback; never a `template` plugin that shadows dynamic hosts |
 | `forwards[]` | Named TCP port to `targetAddress` IP and `targetPort`; unique listener ports |
 | `forwardImage` | Separate socat version/digest pin, required when forwards are present |
-| `flowEnforcement.image` | Optional. Image with `/tailnet-agent`, a version tag or SHA256 digest; adds the container `flow-enforcer` ([Flow enforcement](#flow-enforcement)) |
+| `flowEnforcement.image` | Optional. Image with `/tailnet-agent` of v0.30.1 or later, a version tag or SHA256 digest; adds the container `flow-enforcer` and needs Tailscale 1.102.4 or later in `image` ([Flow enforcement](#flow-enforcement)) |
 
 The CR name must be a DNS-1035 label of at most 40 characters, because it also
 names the gateway Service. `dns.serviceName` must be a DNS-1035 label of at most
@@ -805,7 +805,9 @@ container runs as root.
 
 The enforcer repeats three steps, on each notification of `tailscaled` and every 5 seconds:
 
-1. It reads the packet filter rules of the node from the local API.
+1. It reads the packet filter rules that `tailscaled` applies now from the local API, with the
+   debug action `current-netmap`. The call `debug-packet-filter-rules` is not a source: from
+   Tailscale 1.102.4 on it answers with the rules of the last full netmap.
 2. It reduces them to the TCP rules. Each rule keeps its source ranges and its destinations with
    their port ranges. IPv4 and IPv6 stay apart.
 3. When the result changed, it writes the table `inet tsunaro_enforce` in one netlink
