@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-07
+
 ### Added
 
 - A DNS upstream of an extra zone can be a Tailnet node: `dns.extraZones[].upstreamNodes` with
