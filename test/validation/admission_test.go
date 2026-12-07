@@ -317,6 +317,29 @@ func TestAdmission(t *testing.T) {
 				t.Fatalf("grantSourceAllowlist=%v: accepted=%v, want %v: %v", tc.list, err == nil, tc.ok, err)
 			}
 		}
+		// policy.rules: an empty object switches the checks on with the defaults.
+		many := make([]any, 33)
+		for i := range many {
+			many[i] = fmt.Sprintf("10.%d.0.0/16", i)
+		}
+		for _, tc := range []struct {
+			rules map[string]any
+			ok    bool
+		}{
+			{map[string]any{}, true},
+			{map[string]any{"broadSources": []any{"*", "autogroup:member", "group:everyone"}, "broadSourceDestinations": []any{"10.20.0.0/16", "nas", "autogroup:internet"}, "wildcardDestinationSources": []any{"group:admin"}}, true},
+			{map[string]any{"broadSources": []any{"everyone"}}, false},
+			{map[string]any{"broadSourceDestinations": []any{"*"}}, false},
+			{map[string]any{"broadSourceDestinations": []any{"10.0.0.0/8 x"}}, false},
+			{map[string]any{"broadSourceDestinations": many}, false},
+			{map[string]any{"wildcardDestinationSources": []any{"group:admin", "group:admin"}}, false},
+		} {
+			obj := templates["tailnet"].DeepCopy()
+			obj.Object["spec"].(map[string]any)["policy"].(map[string]any)["rules"] = tc.rules
+			if err := c.Create(ctx, obj, client.DryRunAll); (err == nil) != tc.ok || (err != nil && !apierrors.IsInvalid(err)) {
+				t.Fatalf("rules=%v: accepted=%v, want %v: %v", tc.rules, err == nil, tc.ok, err)
+			}
+		}
 		// With a base or in mode Export, routeApprovers is required and tagOwners is not: a tag
 		// without an owner is declared and can be carried by a pre-auth key from the API only.
 		for _, mode := range []string{"Apply", "Export"} {

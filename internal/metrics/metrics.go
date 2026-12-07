@@ -224,7 +224,7 @@ func reason(s string) string {
 		"DNSEgressAliasAmbiguous", "DNSClaimIdentityInvalid", "DNSClaimInputInvalid",
 		"OverlapsReserved", "OverlapsSite", "Unmanaged", "None", "Broad", "Unbound", "TagBinding", "CiliumUnavailable", "Forbidden", "NotObserved", "Advertised", "Approved", "RouteConflict",
 		"FreshBlocked", "IdentityChanged", "Provisioning", "FreshRuntimeReady", "RuntimeUnavailable", "ExternallyManaged",
-		"DNSInSync", "DNSUpdateConflict", "DNSUpdateBlocked", "Resolved", "NodeUnknown", "NodesUnavailable", "LBPending", "LoadBalancerAssigned",
+		"DNSInSync", "DNSUpdateConflict", "DNSUpdateBlocked", "RuleViolated", "Resolved", "NodeUnknown", "NodesUnavailable", "LBPending", "LoadBalancerAssigned",
 		"FragmentMissing", "FragmentInvalid", "Export", "AllMerged", "SpokeUnreachable", "SpokeFragmentInvalid", "ApprovalPending", "NothingApproved",
 		"KubeconfigMissing", "KubeconfigInvalid",
 		"SourceTagUnknown", "SourceGroupUnknown", "TLSChainInvalid", "NameUnresolved", "TLSNameMismatch",

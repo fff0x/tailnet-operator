@@ -85,7 +85,7 @@ func TestResolveGrants(t *testing.T) {
 		{name: "ipv6 outside", grant: grantFixture("g", 0, prefixes("2001:db8:2::7/128")), reason: "TargetOutsideSites"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			in, verdicts, _ := resolveGrants(grantClock, []tnv1.TailnetGrant{tc.grant}, []string{"tag:ingress-db"}, []string{"tag:spoke-api"}, sites, nil)
+			in, verdicts, _ := resolveGrants(grantClock, []tnv1.TailnetGrant{tc.grant}, []string{"tag:ingress-db"}, []string{"tag:spoke-api"}, sites, nil, nil)
 			v := verdicts["g"]
 			if v.expired != tc.expired || v.reason != tc.reason || (len(in) == 1) != tc.rendered {
 				t.Fatalf("expired=%t reason=%q rendered=%d", v.expired, v.reason, len(in))
@@ -119,7 +119,7 @@ func TestResolveGrants(t *testing.T) {
 		{"target problem first", grantFixture("g", 0, func(s *tnv1.TailnetGrantSpec) { s.Sources, s.Target.Tag = permit, "tag:nowhere" }), nil, "TargetUnknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			in, verdicts, _ := resolveGrants(grantClock, []tnv1.TailnetGrant{tc.grant}, []string{"tag:ingress-db"}, nil, nil, tc.allowlist)
+			in, verdicts, _ := resolveGrants(grantClock, []tnv1.TailnetGrant{tc.grant}, []string{"tag:ingress-db"}, nil, nil, tc.allowlist, nil)
 			v := verdicts["g"]
 			if v.reason != tc.reason || (len(in) == 1) != (tc.reason == "") {
 				t.Fatalf("reason=%q rendered=%d", v.reason, len(in))
@@ -135,10 +135,10 @@ func TestResolveGrants(t *testing.T) {
 	}
 
 	grants := []tnv1.TailnetGrant{grantFixture("past", -time.Minute, nil), grantFixture("later", time.Hour, nil), grantFixture("soon", 90*time.Second, nil), grantFixture("never", 0, nil)}
-	if _, _, next := resolveGrants(grantClock, grants, nil, nil, nil, nil); !next.Equal(grantClock.Add(90 * time.Second)) {
+	if _, _, next := resolveGrants(grantClock, grants, nil, nil, nil, nil, nil); !next.Equal(grantClock.Add(90 * time.Second)) {
 		t.Fatalf("next expiry = %v", next)
 	}
-	if _, _, next := resolveGrants(grantClock, grants[:1], nil, nil, nil, nil); !next.IsZero() {
+	if _, _, next := resolveGrants(grantClock, grants[:1], nil, nil, nil, nil, nil); !next.IsZero() {
 		t.Fatalf("an expired grant has no next expiry, got %v", next)
 	}
 }

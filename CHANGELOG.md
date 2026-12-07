@@ -15,6 +15,13 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   operator does not update the DNS of a gateway with a zone that has only `upstreamNodes`
   (`DNSReady=False/DNSUpdateBlocked`)
   ([Upstream nodes](docs/reference/gateway.md#upstream-nodes-dnsextrazonesupstreamnodes)).
+- `Tailnet.spec.policy.rules` checks the form of every grant before the policy is written. A
+  grant with a broad source (`*` and `autogroup:member` by default) reaches only single hosts,
+  identities or listed exceptions; the destination `*` is only for listed sources; the policy has
+  no `acls`. A `TailnetGrant` that breaks a rule is not rendered (`Ready=False/RuleViolated`), a
+  pulled spoke fragment is refused, any other violation stops the write
+  (`PolicyRendered=False/RuleViolated`) and the live policy stays. Off when the field is absent.
+  Switch it on in `DryRun` first ([Rules](docs/how-to/policy.md#stop-broad-grants-before-they-are-written)).
 
 ## [0.30.1] - 2026-12-04
 

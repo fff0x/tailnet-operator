@@ -33,6 +33,8 @@ type FragmentRules struct {
 	// ContainRoutes requires every non-host (/32, /128) route and destination to be inside Allowed.
 	// On for spokes pulled by the hub; off for Git-reviewed fragmentConfigMaps.
 	ContainRoutes bool
+	// Rules of the hub's policy.rules; nil → not checked.
+	Rules *Rules
 }
 
 // BaseTags returns the tagOwners keys of a base document — the tags a fragment may name without
@@ -63,6 +65,11 @@ func ValidateFragment(frag []byte, r FragmentRules) error {
 		case "tagOwners", "autoApprovers", "grants", routersKey:
 		default:
 			return fmt.Errorf("%w: unexpected key %q", ErrFragment, k)
+		}
+	}
+	if r.Rules != nil {
+		if vs, _ := CheckDocument(frag, *r.Rules); len(vs) != 0 {
+			return fmt.Errorf("%w: policy.rules: %s", ErrFragment, vs[0])
 		}
 	}
 	if v, ok := m[routersKey]; ok {

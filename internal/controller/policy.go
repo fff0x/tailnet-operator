@@ -221,7 +221,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	for _, s := range in.Sites {
 		sitePrefixes = append(sitePrefixes, s.Prefixes...)
 	}
-	in.Grants, run.verdicts, _ = resolveGrants(run.now, run.grants, ingressTags, policy.GrantDstTags(frags...), sitePrefixes, tn.Spec.Policy.GrantSourceAllowlist)
+	in.Grants, run.verdicts, _ = resolveGrants(run.now, run.grants, ingressTags, policy.GrantDstTags(frags...), sitePrefixes, tn.Spec.Policy.GrantSourceAllowlist, policyRules(&tn))
 	spokesCond := func(t *tnv1.Tailnet) {
 		t.Status.Spokes = spokeStatuses
 		if len(spec.Spokes) == 0 {
@@ -244,6 +244,13 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{RequeueAfter: policyRequeue}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
 			spokesCond(t)
 			setCond(&t.Status.Conditions, t.Generation, "PolicyRendered", metav1.ConditionFalse, reason, err.Error())
+		})
+	}
+	if msg := ruleViolations(&tn, rendered, origins); msg != "" {
+		l.Error(nil, "policy breaks policy.rules; nothing written", "reason", "RuleViolated")
+		return ctrl.Result{RequeueAfter: policyRequeue}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
+			spokesCond(t)
+			setCond(&t.Status.Conditions, t.Generation, "PolicyRendered", metav1.ConditionFalse, "RuleViolated", msg)
 		})
 	}
 	run.stage, run.unknown = grantsRendered, sum.UnknownSources
@@ -1022,4 +1029,38 @@ func (r *TailnetPolicyReconciler) byPolicyConfigMap(ctx context.Context, o clien
 		}
 	}
 	return out
+}
+
+// ruleViolations checks the whole render against policy.rules and returns the PolicyRendered
+// message, or "" when the Tailnet sets no rules or nothing breaks them. TailnetGrants and spoke
+// fragments were checked one by one before; what is left comes from the base, a Git fragment or
+// a generated grant. Each violation names its origin.
+func ruleViolations(tn *tnv1.Tailnet, rendered []byte, origins []policy.GrantOrigin) string {
+	rules := policyRules(tn)
+	if rules == nil {
+		return ""
+	}
+	vs, err := policy.CheckDocument(rendered, *rules)
+	if err != nil {
+		return "policy.rules: the render could not be read: " + err.Error()
+	}
+	if len(vs) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, min(len(vs), 5))
+	for _, v := range vs[:min(len(vs), 5)] {
+		origin := "base"
+		for _, o := range origins {
+			if slices.Equal(o.Src, v.Src) && slices.Equal(o.Dst, v.Dst) {
+				origin = o.Kind + " " + strings.TrimPrefix(o.Namespace+"/"+o.Name, "/")
+				break
+			}
+		}
+		parts = append(parts, v.String()+" from "+origin)
+	}
+	msg := fmt.Sprintf("%d violations of policy.rules; nothing is written and the live policy stays: %s", len(vs), strings.Join(parts, "; "))
+	if len(vs) > len(parts) {
+		msg += fmt.Sprintf("; and %d more", len(vs)-len(parts))
+	}
+	return msg
 }

@@ -384,6 +384,46 @@ spec:
                     - Tag
                     - Node
                     type: string
+                  rules:
+                    description: |-
+                      Structural checks on every grant of the policy, from any origin, before anything is
+                      written. A TailnetGrant or spoke fragment that breaks a rule is not rendered; any other
+                      grant that breaks one stops the write (PolicyRendered=False/RuleViolated) and the live
+                      policy stays. Omitted → no checks. Same evaluation in DryRun and Apply.
+                    properties:
+                      broadSourceDestinations:
+                        description: |-
+                          Destinations a broad source may reach although they cover more than one host: an IP
+                          prefix (every destination inside it passes) or a destination as written, e.g. a host alias.
+                        items:
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[^[:space:]*]+$
+                          type: string
+                        maxItems: 32
+                        type: array
+                        x-kubernetes-list-type: set
+                      broadSources:
+                        description: Sources that count as broad. Omitted → ["*",
+                          "autogroup:member"].
+                        items:
+                          maxLength: 253
+                          pattern: ^(\*|(group:|tag:|autogroup:)[^[:space:]]+|[^@[:space:]]+@[^@[:space:]]*)$
+                          type: string
+                        maxItems: 32
+                        type: array
+                        x-kubernetes-list-type: set
+                      wildcardDestinationSources:
+                        description: Sources that may name the destination "*". Omitted
+                          → none.
+                        items:
+                          maxLength: 253
+                          pattern: ^(\*|(group:|tag:|autogroup:)[^[:space:]]+|[^@[:space:]]+@[^@[:space:]]*)$
+                          type: string
+                        maxItems: 32
+                        type: array
+                        x-kubernetes-list-type: set
+                    type: object
                   spokes:
                     description: |-
                       Spoke clusters whose exported fragment this hub pulls itself (instead of a committed

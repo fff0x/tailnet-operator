@@ -171,6 +171,42 @@ type PolicySpec struct {
 	// +kubebuilder:default=Tag
 	// +kubebuilder:validation:Enum=Tag;Node
 	RouteBinding string `json:"routeBinding,omitempty"`
+	// Structural checks on every grant of the policy, from any origin, before anything is
+	// written. A TailnetGrant or spoke fragment that breaks a rule is not rendered; any other
+	// grant that breaks one stops the write (PolicyRendered=False/RuleViolated) and the live
+	// policy stays. Omitted → no checks. Same evaluation in DryRun and Apply.
+	// +optional
+	Rules *PolicyRules `json:"rules,omitempty"`
+}
+
+// PolicyRules checks the form of grants, not what they reach. Rules: a grant with a broad
+// source reaches only single hosts, identities (tag:, group:, users, autogroup: other than
+// autogroup:internet) or a destination of broadSourceDestinations; a grant with the destination
+// "*" has only sources of wildcardDestinationSources; the policy has no acls.
+type PolicyRules struct {
+	// Sources that count as broad. Omitted → ["*", "autogroup:member"].
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^(\*|(group:|tag:|autogroup:)[^[:space:]]+|[^@[:space:]]+@[^@[:space:]]*)$`
+	// +listType=set
+	BroadSources []string `json:"broadSources,omitempty"`
+	// Destinations a broad source may reach although they cover more than one host: an IP
+	// prefix (every destination inside it passes) or a destination as written, e.g. a host alias.
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[^[:space:]*]+$`
+	// +listType=set
+	BroadSourceDestinations []string `json:"broadSourceDestinations,omitempty"`
+	// Sources that may name the destination "*". Omitted → none.
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^(\*|(group:|tag:|autogroup:)[^[:space:]]+|[^@[:space:]]+@[^@[:space:]]*)$`
+	// +listType=set
+	WildcardDestinationSources []string `json:"wildcardDestinationSources,omitempty"`
 }
 
 // NodeBinding reports whether route approval is bound to known router nodes: routeBinding Node

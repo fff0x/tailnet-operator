@@ -221,6 +221,40 @@ generated here. Either declare their tags and grants in this base policy by hand
 [Tailnet without a policy writer](ingress-tcp.md#tailnet-without-a-policy-writer-spoke-cluster) — or
 let the spoke export them and merge the fragment, below.
 
+## Stop broad grants before they are written
+
+*Nobody may give every signed-in person a whole subnet by mistake.*
+
+`spec.policy.rules` checks the form of every grant of the policy before anything is written:
+base, fragments, `TailnetGrant`s and the grants the operator generates.
+
+```yaml
+spec:
+  policy:
+    rules:
+      # broadSources defaults to ["*", "autogroup:member"]
+      broadSourceDestinations: ["10.20.0.0/16", "autogroup:internet"]
+      wildcardDestinationSources: ["group:admin"]
+```
+
+| Rule | A grant breaks it when |
+| --- | --- |
+| Broad source | a source is in `broadSources` and a destination covers more than one host: a prefix shorter than `/32` (`/128`), a host alias of such a prefix, `autogroup:internet` or an unknown host alias. Single hosts and identities (`tag:`, `group:`, users, other `autogroup:`) pass; so does a destination that `broadSourceDestinations` lists as written or a prefix inside a listed prefix. |
+| Wildcard destination | the destination is `*` and a source is not in `wildcardDestinationSources`. |
+| No acls | the policy has an `acls` block; the rules read grants only. |
+
+What happens on a violation:
+
+| Origin | Effect |
+| --- | --- |
+| `TailnetGrant` | Not rendered, `Ready=False/RuleViolated`; every other grant is written. |
+| Spoke in `policy.spokes` | Fragment refused like an invalid one; the last approved fragment stays. |
+| Base, `fragmentConfigMaps` entry, generated grant | Nothing is written, the live policy stays: `PolicyRendered=False/RuleViolated`, the message names up to five grants with their origin. |
+
+Switch the rules on in `DryRun` first and read `PolicyRendered`: a base that has grown over time
+usually breaks them. Fix each grant or list it as an exception, then go back to `Apply`. The rules
+check the form, not what a grant reaches; SSH rules are not checked.
+
 ## Review before Apply, drift, rollback
 
 | Want | Do |

@@ -20,6 +20,7 @@ func fragmentRules(tn *tnv1.Tailnet, base []byte, in policy.Inputs, patterns []s
 		RouteApprovers:         tn.Spec.Policy.RouteApprovers,
 		IngressSourceAllowlist: tn.Spec.Policy.IngressSourceAllowlist,
 		ContainRoutes:          contain,
+		Rules:                  policyRules(tn),
 	}
 	for _, s := range in.Sites {
 		for _, p := range s.Prefixes {
@@ -41,6 +42,15 @@ func fragmentRules(tn *tnv1.Tailnet, base []byte, in policy.Inputs, patterns []s
 		}
 	}
 	return r
+}
+
+// policyRules converts Tailnet.spec.policy.rules; nil when the Tailnet sets none.
+func policyRules(tn *tnv1.Tailnet) *policy.Rules {
+	r := tn.Spec.Policy.Rules
+	if r == nil {
+		return nil
+	}
+	return &policy.Rules{BroadSources: r.BroadSources, BroadSourceDestinations: r.BroadSourceDestinations, WildcardDestinationSources: r.WildcardDestinationSources}
 }
 
 // gitFragmentPatterns: a fragmentConfigMaps entry landed through Git review, so any tag is

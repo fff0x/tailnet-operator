@@ -95,8 +95,10 @@ func nextExpiry(now time.Time, grants []tnv1.TailnetGrant) time.Time {
 // resolveGrants decides, without I/O, which grants are rendered: the policy inputs, a verdict per
 // grant and the next future expiry. ingressTags are the tags of the Tailnet's own ingresses,
 // fragmentTags the grant dst tags of the merged fragments, sitePrefixes the prefixes of the
-// unblocked sites, sourceAllowlist the Tailnet's policy.grantSourceAllowlist.
-func resolveGrants(now time.Time, grants []tnv1.TailnetGrant, ingressTags, fragmentTags, sitePrefixes, sourceAllowlist []string) ([]policy.Grant, map[string]grantVerdict, time.Time) {
+// unblocked sites, sourceAllowlist the Tailnet's policy.grantSourceAllowlist, rules its
+// policy.rules (nil: none). A grant that breaks a rule is not rendered, so it cannot stop the
+// write of every other grant.
+func resolveGrants(now time.Time, grants []tnv1.TailnetGrant, ingressTags, fragmentTags, sitePrefixes, sourceAllowlist []string, rules *policy.Rules) ([]policy.Grant, map[string]grantVerdict, time.Time) {
 	tags := map[string]bool{}
 	for _, t := range ingressTags {
 		tags[t] = true
@@ -119,16 +121,21 @@ func resolveGrants(now time.Time, grants []tnv1.TailnetGrant, ingressTags, fragm
 		if v.reason == "" && slices.Contains(g.Spec.Sources, everyoneSource) && !slices.Contains(sourceAllowlist, everyoneSource) {
 			v.reason, v.message = "SourceNotAllowed", fmt.Sprintf("source %s is not permitted by Tailnet %s policy.grantSourceAllowlist; nothing is rendered for this grant", everyoneSource, g.Spec.TailnetRef.Name)
 		}
-		verdicts[g.Name] = v
-		if v.expired || v.reason != "" {
-			continue
-		}
 		dst := []string{g.Spec.Target.Tag}
 		if g.Spec.Target.Tag == "" {
 			dst = dst[:0]
 			for _, p := range g.Spec.Target.Prefixes {
 				dst = append(dst, string(p))
 			}
+		}
+		if v.reason == "" && rules != nil {
+			if vs := policy.CheckGrant(policy.RuleGrant{Src: g.Spec.Sources, Dst: dst}, nil, *rules); len(vs) != 0 {
+				v.reason, v.message = "RuleViolated", fmt.Sprintf("breaks Tailnet %s policy.rules: %s; nothing is rendered for this grant", g.Spec.TailnetRef.Name, vs[0].Detail)
+			}
+		}
+		verdicts[g.Name] = v
+		if v.expired || v.reason != "" {
+			continue
 		}
 		in = append(in, policy.Grant{Name: g.Name, Sources: slices.Clone(g.Spec.Sources), Dst: dst, Ports: slices.Clone(g.Spec.Ports)})
 	}
