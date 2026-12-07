@@ -116,6 +116,28 @@ func TestFreshCompletionScope(t *testing.T) {
 	}
 }
 
+// The identity hash of a Gateway whose extra zones use only IP upstreams must stay byte-identical
+// across operator versions; a new value means every such Gateway reports IdentityChanged after an upgrade.
+func TestFreshScopeIdentityGolden(t *testing.T) {
+	in := freshFixture()
+	g, tn := in.Gateway, in.Tailnet
+	g.Spec.AuthKeySecretRef = nil
+	g.Spec.Suspend = ptr.To(false)
+	g.ResourceVersion, tn.ResourceVersion = "10", "11"
+	tn.UID = "tailnet-uid"
+	g.Spec.DNS.ExtraZones = []tnv1.GatewayExtraZone{
+		{Zone: "corp.example", Upstreams: []tnv1.GatewayIP{"10.0.0.53"}},
+		{Zone: "partner.example", Upstreams: []tnv1.GatewayIP{"10.0.0.54", "10.0.0.55"}},
+	}
+	got, err := freshScope(g, tn, in.Namespace)
+	if err != nil {
+		t.Fatal("scope rejected valid fresh input")
+	}
+	if want := "07bc06545ab2006535a614b151f9faafd40ccf790e843f11f3bc68570136b1fe"; got["gatewayIdentitySHA256"] != want {
+		t.Fatalf("gateway identity hash = %s, want %s", got["gatewayIdentitySHA256"], want)
+	}
+}
+
 func TestFreshWriterIPv4Boundary(t *testing.T) {
 	in := freshFixture()
 	in.Egresses = nil

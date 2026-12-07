@@ -45,6 +45,9 @@ type DNSInputs struct {
 	Hosts         string
 	Serial        uint32
 	BindAddresses []netip.Addr
+	// NodeUpstreams holds the resolved addresses of dns.extraZones[].upstreamNodes by zone
+	// (ResolveUpstreamNodes). They follow the IP upstreams in the forward list.
+	NodeUpstreams map[string][]string
 }
 
 // DNSPlan describes the files for a fresh gateway's configuration ConfigMap.
@@ -87,7 +90,7 @@ func RenderDNS(in DNSInputs) (DNSPlan, error) {
 	if !ok || !dnsZone(string(cfg.Zone)) || in.Serial == 0 || len(in.BindAddresses) == 0 || len(in.BindAddresses) > 2 || len(cfg.StaticRecords) > 128 || len(in.Hosts) > maxDNSHostsBytes {
 		return DNSPlan{}, ErrDNSConfiguration
 	}
-	extraZones, err := dnsExtraZones(cfg, server)
+	extraZones, err := dnsExtraZones(cfg, server, in.NodeUpstreams)
 	if err != nil {
 		return DNSPlan{}, err
 	}
@@ -227,8 +230,14 @@ func RenderDNS(in DNSInputs) (DNSPlan, error) {
 			}
 		}
 		for _, extra := range extraZones {
-			core += fmt.Sprintf("%s {\n    bind %s\n    errors\n    prometheus :9153\n    hosts %s %s {\n        fallthrough\n    }\n    cache 30\n    forward . %s {\n        max_concurrent 1000\n    }\n    reload\n}\n",
-				extra.zone, bind, DNSHostsFile, extra.zone, strings.Join(extra.upstreams, " "))
+			// A zone whose upstream nodes are not resolved yet serves its hosts entries only;
+			// the fallthrough then ends in SERVFAIL, never in a forward to a stale address.
+			forward := ""
+			if len(extra.upstreams) != 0 {
+				forward = fmt.Sprintf("    cache 30\n    forward . %s {\n        max_concurrent 1000\n    }\n", strings.Join(extra.upstreams, " "))
+			}
+			core += fmt.Sprintf("%s {\n    bind %s\n    errors\n    prometheus :9153\n    hosts %s %s {\n        fallthrough\n    }\n%s    reload\n}\n",
+				extra.zone, bind, DNSHostsFile, extra.zone, forward)
 		}
 	}
 	// Alias zones carry their entries inline, so neither the ConfigMap keys nor the
@@ -259,8 +268,11 @@ type dnsExtraZone struct {
 }
 
 // dnsExtraZones validates dns.extraZones against the primary zone and the
-// gateway address and returns them in spec order with canonical upstreams.
-func dnsExtraZones(cfg tnv1.GatewayDNS, server netip.Addr) ([]dnsExtraZone, error) {
+// gateway address and returns them in spec order with canonical upstreams:
+// the IP upstreams, then the resolved node addresses. A node address that
+// repeats an upstream or is the gateway itself is dropped, not an error,
+// because it comes from the node list and not from the spec.
+func dnsExtraZones(cfg tnv1.GatewayDNS, server netip.Addr, nodes map[string][]string) ([]dnsExtraZone, error) {
 	if len(cfg.ExtraZones) > 16 {
 		return nil, ErrDNSConfiguration
 	}
@@ -268,7 +280,7 @@ func dnsExtraZones(cfg tnv1.GatewayDNS, server netip.Addr) ([]dnsExtraZone, erro
 	out := make([]dnsExtraZone, 0, len(cfg.ExtraZones))
 	for _, extra := range cfg.ExtraZones {
 		zone := string(extra.Zone)
-		if !dnsZone(zone) || len(extra.Upstreams) == 0 || len(extra.Upstreams) > 8 {
+		if total := len(extra.Upstreams) + len(extra.UpstreamNodes); !dnsZone(zone) || total == 0 || total > 8 || len(nodes[zone]) > len(extra.UpstreamNodes) {
 			return nil, ErrDNSConfiguration
 		}
 		for _, known := range zones {
@@ -284,6 +296,15 @@ func dnsExtraZones(cfg tnv1.GatewayDNS, server netip.Addr) ([]dnsExtraZone, erro
 				return nil, ErrDNSConfiguration
 			}
 			upstreams = append(upstreams, addr.String())
+		}
+		for _, raw := range nodes[zone] {
+			addr, ok := dnsAddress(raw)
+			if !ok {
+				return nil, ErrDNSConfiguration
+			}
+			if addr != server && !slices.Contains(upstreams, addr.String()) {
+				upstreams = append(upstreams, addr.String())
+			}
 		}
 		out = append(out, dnsExtraZone{zone: zone, upstreams: upstreams})
 	}

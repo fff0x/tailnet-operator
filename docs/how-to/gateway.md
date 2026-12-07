@@ -494,6 +494,21 @@ address instead of forwarding. Only A/AAAA are served locally; other record type
 an overridden name are NODATA with CoreDNS 1.15 and reached the upstream with 1.14. Zones must not overlap each other or the
 primary zone; `dns.extraZones` is immutable after creation.
 
+When the resolver of a zone is reached through the gateway of another cluster, name that
+gateway as a node instead of its Tailnet address. The address changes when that gateway
+gets a new node identity; the node name and tag do not:
+
+```yaml
+    extraZones:
+      - zone: corp.example
+        upstreamNodes:
+          - name: kc-1-gw
+            tag: tag:kc-1-gateway
+```
+
+Check `kubectl get tailnetgateway <name> -o jsonpath='{.status.conditions[?(@.type=="DNSUpstreams")]}'`:
+`Resolved` means every node was found. Details: [Upstream nodes](../reference/gateway.md#upstream-nodes-dnsextrazonesupstreamnodes).
+
 Declared in the schema but **rejected by the current writer** (`Ready=False/FreshBlocked` or
 admission): `forwards[]`/`forwardImage` (TCP forwards), `authKeySecretRef`
 (external bootstrap key), IPv6 prefixes, `replicas` other than `1`. Lifecycle, rollback

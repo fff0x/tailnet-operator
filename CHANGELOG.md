@@ -4,6 +4,18 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Added
+
+- A DNS upstream of an extra zone can be a Tailnet node: `dns.extraZones[].upstreamNodes` with
+  the node's `name` and a `tag` it must carry. The operator resolves the node's IPv4 address
+  and follows a new address by Corefile reload, without recreating the gateway. Condition
+  `DNSUpstreams` reports the lookup (`Resolved`, `NodeUnknown`, `NodesUnavailable`). The names
+  are pinned identity: a gateway takes the field only when it is created. `upstreams` is now
+  optional when `upstreamNodes` is set. Apply the CRDs before use. After a rollback, an older
+  operator does not update the DNS of a gateway with a zone that has only `upstreamNodes`
+  (`DNSReady=False/DNSUpdateBlocked`)
+  ([Upstream nodes](docs/reference/gateway.md#upstream-nodes-dnsextrazonesupstreamnodes)).
+
 ## [0.30.1] - 2026-12-04
 
 ### Fixed

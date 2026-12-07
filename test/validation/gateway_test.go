@@ -264,6 +264,29 @@ func TestGatewayAdmission(t *testing.T) {
 		check(t, o, true)
 		set(o, "spec.dns.aliasZones", []any{"it.corp.example"})
 		check(t, o, false)
+		node := func(name string) any { return map[string]any{"name": name, "tag": "tag:kc-1-gateway"} }
+		o = fresh()
+		set(o, "spec.dns.extraZones", []any{map[string]any{"zone": "corp.example", "upstreamNodes": []any{node("kc-1-gw")}}})
+		check(t, o, true)
+		set(o, "spec.dns.extraZones", []any{map[string]any{"zone": "corp.example", "upstreams": []any{"10.0.0.1"}, "upstreamNodes": []any{node("kc-1-gw")}}})
+		check(t, o, true)
+		ips := []any{"10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5", "10.0.0.6", "10.0.0.7"}
+		set(o, "spec.dns.extraZones", []any{map[string]any{"zone": "corp.example", "upstreams": ips, "upstreamNodes": []any{node("a")}}})
+		check(t, o, true)
+		set(o, "spec.dns.extraZones", []any{map[string]any{"zone": "corp.example", "upstreams": ips, "upstreamNodes": []any{node("a"), node("b")}}})
+		check(t, o, false)
+		for _, bad := range []any{
+			map[string]any{"zone": "corp.example"},
+			map[string]any{"zone": "corp.example", "upstreamNodes": []any{}},
+			map[string]any{"zone": "corp.example", "upstreamNodes": []any{map[string]any{"name": "kc-1-gw"}}},
+			map[string]any{"zone": "corp.example", "upstreamNodes": []any{map[string]any{"name": "kc-1-gw", "tag": "kc-1-gateway"}}},
+			map[string]any{"zone": "corp.example", "upstreamNodes": []any{map[string]any{"name": "KC.1", "tag": "tag:gw"}}},
+			map[string]any{"zone": "corp.example", "upstreamNodes": []any{node("a"), node("a")}},
+		} {
+			o = fresh()
+			set(o, "spec.dns.extraZones", []any{bad})
+			check(t, o, false)
+		}
 	})
 	t.Run("route-count-limit", func(t *testing.T) {
 		gen := func(n int) []any {

@@ -115,9 +115,38 @@ spec:
                   extraZones:
                     items:
                       description: |-
-                        GatewayExtraZone falls through from dynamic hosts to explicit DNS upstream IPs.
-                        No arbitrary Corefile text or resolver URLs are accepted.
+                        GatewayExtraZone falls through from dynamic hosts to explicit DNS upstreams: IPs, or
+                        Tailnet nodes whose address the operator resolves. No arbitrary Corefile text or
+                        resolver URLs are accepted.
                       properties:
+                        upstreamNodes:
+                          description: |-
+                            Tailnet nodes used as upstreams, typically the gateway of another cluster. The names are
+                            pinned identity; the addresses are resolved from the node list and follow a new node
+                            identity by Corefile reload.
+                          items:
+                            description: |-
+                              GatewayUpstreamNode names a Tailnet node by its Headscale given name and a tag it must carry.
+                              A node with the name but without the tag is not used.
+                            properties:
+                              name:
+                                maxLength: 63
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                type: string
+                              tag:
+                                maxLength: 63
+                                pattern: ^tag:[a-z][a-z0-9-]*$
+                                type: string
+                            required:
+                            - name
+                            - tag
+                            type: object
+                          maxItems: 8
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-map-keys:
+                          - name
+                          x-kubernetes-list-type: map
                         upstreams:
                           items:
                             description: GatewayIP is an unzoned unicast IP literal,
@@ -140,9 +169,19 @@ spec:
                           pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
                           type: string
                       required:
-                      - upstreams
                       - zone
                       type: object
+                      x-kubernetes-validations:
+                      - message: an extra zone needs at least one entry in upstreams
+                          or upstreamNodes
+                        rule: '(has(self.upstreams) ? size(self.upstreams) : 0) +
+                          (has(self.upstreamNodes) ? size(self.upstreamNodes) : 0)
+                          >= 1'
+                      - message: an extra zone takes at most 8 entries in upstreams
+                          and upstreamNodes together
+                        rule: '(has(self.upstreams) ? size(self.upstreams) : 0) +
+                          (has(self.upstreamNodes) ? size(self.upstreamNodes) : 0)
+                          <= 8'
                     maxItems: 16
                     type: array
                     x-kubernetes-list-map-keys:

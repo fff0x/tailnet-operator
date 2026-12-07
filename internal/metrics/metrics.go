@@ -206,7 +206,7 @@ func (m *Metrics) deleteSpokes(tailnet string) {
 func conditionType(s string) string {
 	switch s {
 	case "Ready", "ApiKeyValid", "ApiReachable", "PolicyMode", "HeadscaleCompatible", "SplitDNS", "UsersUnique", "NodeExpiry", "PolicyRendered", "PolicyApplied", "SpokesReady", "TagKnown", "Registered", "ServiceConflict", "RoutesGranted", "TargetsReachable", "BackendsReachable", "PolicyGranted", "BroadSource", "TLSReady", "TLSCleanup", "RouteConflict", "UnmanagedOverlap", "UnexpectedAdvertiser", "EgressPolicy", "Advertised", "Approved",
-		"RoutesInSync", "DNSReady", "StaleNodes", "ClusterDNSForward", "WorkloadCurrent", "ServiceReady":
+		"RoutesInSync", "DNSReady", "DNSUpstreams", "StaleNodes", "ClusterDNSForward", "WorkloadCurrent", "ServiceReady":
 		return s
 	default:
 		return "Other"
@@ -224,7 +224,7 @@ func reason(s string) string {
 		"DNSEgressAliasAmbiguous", "DNSClaimIdentityInvalid", "DNSClaimInputInvalid",
 		"OverlapsReserved", "OverlapsSite", "Unmanaged", "None", "Broad", "Unbound", "TagBinding", "CiliumUnavailable", "Forbidden", "NotObserved", "Advertised", "Approved", "RouteConflict",
 		"FreshBlocked", "IdentityChanged", "Provisioning", "FreshRuntimeReady", "RuntimeUnavailable", "ExternallyManaged",
-		"DNSInSync", "DNSUpdateConflict", "DNSUpdateBlocked", "LBPending", "LoadBalancerAssigned",
+		"DNSInSync", "DNSUpdateConflict", "DNSUpdateBlocked", "Resolved", "NodeUnknown", "NodesUnavailable", "LBPending", "LoadBalancerAssigned",
 		"FragmentMissing", "FragmentInvalid", "Export", "AllMerged", "SpokeUnreachable", "SpokeFragmentInvalid", "ApprovalPending", "NothingApproved",
 		"KubeconfigMissing", "KubeconfigInvalid",
 		"SourceTagUnknown", "SourceGroupUnknown", "TLSChainInvalid", "NameUnresolved", "TLSNameMismatch",

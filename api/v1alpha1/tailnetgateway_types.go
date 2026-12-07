@@ -82,14 +82,38 @@ type GatewayService struct {
 	LoadBalancerClass GatewayClass `json:"loadBalancerClass,omitempty"`
 }
 
-// GatewayExtraZone falls through from dynamic hosts to explicit DNS upstream IPs.
-// No arbitrary Corefile text or resolver URLs are accepted.
+// GatewayExtraZone falls through from dynamic hosts to explicit DNS upstreams: IPs, or
+// Tailnet nodes whose address the operator resolves. No arbitrary Corefile text or
+// resolver URLs are accepted.
+// +kubebuilder:validation:XValidation:rule="(has(self.upstreams) ? size(self.upstreams) : 0) + (has(self.upstreamNodes) ? size(self.upstreamNodes) : 0) >= 1",message="an extra zone needs at least one entry in upstreams or upstreamNodes"
+// +kubebuilder:validation:XValidation:rule="(has(self.upstreams) ? size(self.upstreams) : 0) + (has(self.upstreamNodes) ? size(self.upstreamNodes) : 0) <= 8",message="an extra zone takes at most 8 entries in upstreams and upstreamNodes together"
 type GatewayExtraZone struct {
 	Zone GatewayName `json:"zone"`
+	// +optional
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=8
 	// +listType=set
-	Upstreams []GatewayIP `json:"upstreams"`
+	Upstreams []GatewayIP `json:"upstreams,omitempty"`
+	// Tailnet nodes used as upstreams, typically the gateway of another cluster. The names are
+	// pinned identity; the addresses are resolved from the node list and follow a new node
+	// identity by Corefile reload.
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=map
+	// +listMapKey=name
+	UpstreamNodes []GatewayUpstreamNode `json:"upstreamNodes,omitempty"`
+}
+
+// GatewayUpstreamNode names a Tailnet node by its Headscale given name and a tag it must carry.
+// A node with the name but without the tag is not used.
+type GatewayUpstreamNode struct {
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^tag:[a-z][a-z0-9-]*$`
+	Tag string `json:"tag"`
 }
 
 // GatewayStaticRecord is an explicit A/AAAA or CNAME record beneath dns.zone.

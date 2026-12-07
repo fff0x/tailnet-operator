@@ -34,7 +34,7 @@ func (r *TailnetGatewayReconciler) reconcileFresh(ctx context.Context, req ctrl.
 		return ctrl.Result{}, nil
 	}
 	before := g.DeepCopy()
-	observation, tn, reason := r.observeFreshRuntime(ctx, g)
+	observation, tn, hs, reason := r.observeFreshRuntime(ctx, g)
 	message := "Fresh prerequisites or retained provenance are unverified; no adoption or automatic retry of partial creation."
 	ready := metav1.ConditionFalse
 	if reason == "Provisioning" {
@@ -54,8 +54,20 @@ func (r *TailnetGatewayReconciler) reconcileFresh(ctx context.Context, req ctrl.
 	// Live DNS runs only once the writer confirms a verified completion receipt;
 	// before that, the derived zone has no persisted state to reconcile.
 	dnsStatus, dnsReason, dnsMessage := metav1.ConditionFalse, reason, message
-	if observation.Completed {
-		switch err := gateway.UpdateDNSRevision(ctx, r.RuntimeClient, g.Name, r.OperatorNamespace); {
+	nodeUpstreams, upstreams, listed := dnsUpstreams(ctx, g, observation, hs)
+	switch {
+	case !gateway.HasUpstreamNodes(g):
+		meta.RemoveStatusCondition(&g.Status.Conditions, "DNSUpstreams")
+	case upstreams != nil:
+		meta.SetStatusCondition(&g.Status.Conditions, *upstreams)
+	}
+	if observation.Completed && !listed {
+		// The node list is unreadable: keep the last Corefile and the last DNSReady verdict.
+		if c := meta.FindStatusCondition(g.Status.Conditions, "DNSReady"); c != nil {
+			dnsStatus, dnsReason, dnsMessage = c.Status, c.Reason, c.Message
+		}
+	} else if observation.Completed {
+		switch err := gateway.UpdateDNSRevision(ctx, r.RuntimeClient, g.Name, r.OperatorNamespace, nodeUpstreams); {
 		case err == nil:
 			dnsStatus, dnsReason, dnsMessage = metav1.ConditionTrue, "DNSInSync", "Derived zone matches the Tailnet hosts source at the recorded serial."
 		case errors.Is(err, gateway.ErrDNSWriteConflict):
@@ -258,19 +270,42 @@ func routesInSync(g *tnv1.TailnetGateway, o gateway.FreshObservation, tn *tnv1.T
 	return c
 }
 
-func (r *TailnetGatewayReconciler) observeFreshRuntime(ctx context.Context, g *tnv1.TailnetGateway) (gateway.FreshObservation, *tnv1.Tailnet, string) {
+func (r *TailnetGatewayReconciler) observeFreshRuntime(ctx context.Context, g *tnv1.TailnetGateway) (gateway.FreshObservation, *tnv1.Tailnet, gateway.GatewayHeadscale, string) {
 	tn, hs, reason := r.freshHeadscale(ctx, g)
 	if hs == nil {
-		return gateway.FreshObservation{}, tn, reason
+		return gateway.FreshObservation{}, tn, nil, reason
 	}
 	observation, err := gateway.ReconcileFresh(ctx, r.RuntimeClient, r.OperatorNamespace, g, tn, hs, time.Now)
 	if errors.Is(err, gateway.ErrFreshIdentity) {
-		return gateway.FreshObservation{}, tn, "IdentityChanged"
+		return gateway.FreshObservation{}, tn, hs, "IdentityChanged"
 	}
 	if err != nil {
-		return gateway.FreshObservation{}, tn, "FreshBlocked"
+		return gateway.FreshObservation{}, tn, hs, "FreshBlocked"
 	}
-	return observation, tn, "Provisioning"
+	return observation, tn, hs, "Provisioning"
+}
+
+// dnsUpstreams resolves dns.extraZones[].upstreamNodes from the node list once the fresh set is
+// complete. It returns the addresses by zone, the DNSUpstreams condition (nil while not judged)
+// and false when the node list could not be read, so the caller keeps the last Corefile.
+func dnsUpstreams(ctx context.Context, g *tnv1.TailnetGateway, o gateway.FreshObservation, hs gateway.GatewayHeadscale) (map[string][]string, *metav1.Condition, bool) {
+	if !gateway.HasUpstreamNodes(g) || !o.Completed || hs == nil {
+		return nil, nil, true
+	}
+	c := &metav1.Condition{Type: "DNSUpstreams", ObservedGeneration: g.Generation}
+	nodes, err := hs.ListNodes(ctx)
+	if err != nil {
+		c.Status, c.Reason, c.Message = metav1.ConditionUnknown, "NodesUnavailable", "The node list could not be read; the Corefile keeps the last resolved upstream addresses."
+		return nil, c, false
+	}
+	resolved, unresolved := gateway.ResolveUpstreamNodes(g, nodes)
+	if len(unresolved) != 0 {
+		c.Status, c.Reason = metav1.ConditionFalse, "NodeUnknown"
+		c.Message = "No single node with the given name and tag (or it is this gateway, or it has no IPv4 address): " + strings.Join(unresolved, ", ") + ". A zone without a resolved upstream answers only its hosts entries."
+		return resolved, c, true
+	}
+	c.Status, c.Reason, c.Message = metav1.ConditionTrue, "Resolved", "Every upstream node resolves to one node with the given name and tag."
+	return resolved, c, true
 }
 
 // freshHeadscale resolves the Tailnet and an authenticated client, or a reason.
@@ -333,7 +368,11 @@ func (r *TailnetGatewayReconciler) reconcileTeardown(ctx context.Context, req ct
 		message = "Teardown blocked at step " + progress.Step + "; nothing further is deleted. Set deletionPolicy=Retain to release the finalizer and keep all resources."
 	}
 	meta.RemoveStatusCondition(&g.Status.Conditions, "ServiceReady")
-	for _, name := range []string{"Registered", "RoutesInSync", "DNSReady", "StaleNodes", "ClusterDNSForward", "WorkloadCurrent", "Ready"} {
+	conditions := []string{"Registered", "RoutesInSync", "DNSReady", "StaleNodes", "ClusterDNSForward", "WorkloadCurrent", "Ready"}
+	if meta.FindStatusCondition(g.Status.Conditions, "DNSUpstreams") != nil {
+		conditions = append(conditions, "DNSUpstreams")
+	}
+	for _, name := range conditions {
 		status := metav1.ConditionUnknown
 		if name == "Ready" {
 			status = metav1.ConditionFalse

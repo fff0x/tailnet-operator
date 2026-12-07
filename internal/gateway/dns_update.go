@@ -27,7 +27,9 @@ var (
 // verified a complete fresh set (FreshObservation.Completed); the writer
 // itself re-reads source/target and the Gateway/Tailnet revisions before every
 // Update. A conflict is returned to the controller for a later requeue.
-func UpdateDNSRevision(ctx context.Context, c client.Client, gatewayName, namespace string) error {
+// nodeUpstreams are the resolved addresses of dns.extraZones[].upstreamNodes
+// (ResolveUpstreamNodes); nil when the spec names no node.
+func UpdateDNSRevision(ctx context.Context, c client.Client, gatewayName, namespace string, nodeUpstreams map[string][]string) error {
 	if c == nil || gatewayName == "" || namespace == "" {
 		return ErrDNSWriteBlocked
 	}
@@ -69,7 +71,7 @@ func UpdateDNSRevision(ctx context.Context, c client.Client, gatewayName, namesp
 		} else if lb.Is6() || dnsIP.Is6() {
 			binds = append(binds, netip.IPv6Unspecified())
 		}
-		input := DNSInputs{Config: g.Spec.DNS, ServerIP: lb.String(), Hosts: source.Data["hosts"], BindAddresses: binds}
+		input := DNSInputs{Config: g.Spec.DNS, ServerIP: lb.String(), Hosts: source.Data["hosts"], BindAddresses: binds, NodeUpstreams: nodeUpstreams}
 		plan, err := PlanDNSRevision(input, &previous)
 		if err != nil {
 			return ErrDNSWriteBlocked

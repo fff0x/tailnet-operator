@@ -118,7 +118,7 @@ There is no configurable target namespace or arbitrary Pod/Corefile/shell templa
 | `dns.zone` | Primary lowercase DNS zone |
 | `dns.serviceName`, `dns.serviceClusterIP` | Explicit stable DNS Service name/address, immutable |
 | `dns.image` | Separate CoreDNS version/digest pin |
-| `dns.extraZones[]` | ≤ 16 unique, non-overlapping zones with 1–8 explicit unicast-IP upstreams each (never the LB IP); no resolver URLs. Rendered as hosts+forward blocks; hosts-source names inside the zone are served locally |
+| `dns.extraZones[]` | ≤ 16 unique, non-overlapping zones with 1–8 upstreams each: explicit unicast IPs in `upstreams` (never the LB IP) and Tailnet nodes in `upstreamNodes` (`name` = Headscale given name, `tag` = a tag the node must carry); no resolver URLs. Rendered as hosts+forward blocks; hosts-source names inside the zone are served locally ([Upstream nodes](#upstream-nodes-dnsextrazonesupstreamnodes)) |
 | `dns.aliasZones[]` | ≤ 16 unique lowercase zones that overlap neither the primary zone, an extra zone nor each other. Answered only from hosts-source names inside the zone, inline in the `Corefile`, without an upstream ([Alias zones](#alias-zones-dnsaliaszones)) |
 | `dns.staticRecords[]` | Unique relative labels below the primary zone with EITHER an explicit A/AAAA `address` OR a `target` FQDN inside the same zone (CNAME, never both and never neither; a target that equals the record's own FQDN is rejected) |
 | `dns.wildcardAddress` | Optional file-zone fallback; never a `template` plugin that shadows dynamic hosts |
@@ -648,6 +648,31 @@ items), so upgrading does not advance its serial or rewrite its ConfigMap. The
 `zone.db`; a hosts-source change inside an extra zone advances the SOA serial of
 the primary zone like any other semantic change. `dns.extraZones` itself stays
 pinned identity (recreate with `deletionPolicy: Delete` to change it).
+
+#### Upstream nodes (`dns.extraZones[].upstreamNodes`)
+
+An upstream can be a Tailnet node instead of an IP, typically the gateway of another
+cluster. A gateway with `--accept-routes=false` reaches that gateway only at its Tailnet
+address, and the address changes with every new node identity. With `upstreamNodes`
+the operator looks the address up and the Corefile follows it:
+
+| Rule | Behaviour |
+| --- | --- |
+| Match | The one node whose given name equals `name` **and** that carries `tag`. A node with the name but without the tag is not used, so a device that takes the name does not receive the zone's queries. |
+| Address | The node's first IPv4 address, after the IP upstreams in the forward list; a repeat of an IP upstream is dropped. |
+| Not resolved | No match, several matches, the gateway's own node, or a node without IPv4. The zone then forwards only to its resolved upstreams; with none, it answers its hosts entries and SERVFAIL for every other name. |
+| Node list unreadable | The Corefile keeps the last resolved addresses; `DNSReady` keeps its last verdict. |
+| Identity | `name` and `tag` are pinned identity like the rest of `dns.extraZones`; the address is not. A new address applies by Corefile reload within one reconcile (about 5 seconds), without a Pod restart. |
+| Creation | The first Corefile is rendered before the lookup; the first reconcile after completion fills the addresses in. |
+
+The condition `DNSUpstreams` reports the lookup: `True/Resolved`, `False/NodeUnknown` (the message
+names `zone/name` of every entry that did not resolve) or `Unknown/NodesUnavailable`. It is absent
+without `upstreamNodes`. The condition does not probe the upstream: a resolved node that does not
+answer DNS still gives SERVFAIL.
+
+To move an existing gateway from an IP upstream to an upstream node, delete it with
+`deletionPolicy: Delete` and create it again; it gets a new node identity and a new Tailnet
+address.
 
 ### Alias zones (`dns.aliasZones`)
 

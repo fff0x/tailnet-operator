@@ -261,7 +261,10 @@ TailnetGatewaySpec is an experimental API contract, suspended by default. Explic
 | `dns` | object | yes | GatewayDNS leaves the cluster CoreDNS Corefile and Headscale split-DNS config externally managed. Dynamic hosts remain owned by the existing DNS reconciler. |
 | `dns.aliasZones[]` | []string | no | Zones answered only from the Tailnet hosts source, without an upstream: typically another cluster's tailnet zone whose names this cluster reaches through TailnetEgress aliases. Unknown names in such a zone get SERVFAIL. Reconciled live, not identity. Items ≤ 16. |
 | `dns.extraZones[]` | []object | no | Items ≤ 16. |
-| `dns.extraZones[].upstreams[]` | []string | yes | Items 1–8. |
+| `dns.extraZones[].upstreamNodes[]` | []object | no | Tailnet nodes used as upstreams, typically the gateway of another cluster. The names are pinned identity; the addresses are resolved from the node list and follow a new node identity by Corefile reload. Items 1–8. |
+| `dns.extraZones[].upstreamNodes[].name` | string | yes | Max length 63. |
+| `dns.extraZones[].upstreamNodes[].tag` | string | yes | Max length 63. |
+| `dns.extraZones[].upstreams[]` | []string | no | Items 1–8. |
 | `dns.extraZones[].zone` | string | yes | GatewayName is a namespace-local Kubernetes object name. Max length 253. |
 | `dns.image` | string | yes | GatewayImage requires a version tag or immutable digest; the runtime never rewrites it. Kernel Tailscale, CoreDNS and socat use separate images, not the agent image. Max length 512. |
 | `dns.serviceClusterIP` | string | yes | GatewayIP is an unzoned unicast IP literal, not a hostname or a prefix. Max length 45. |

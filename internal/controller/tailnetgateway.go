@@ -80,7 +80,11 @@ func (r *TailnetGatewayReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 	gw.Status.ObservedGeneration = gw.Generation
 	meta.RemoveStatusCondition(&gw.Status.Conditions, "ServiceReady")
-	for _, condition := range []string{"Registered", "RoutesInSync", "DNSReady", "StaleNodes", "ClusterDNSForward", "WorkloadCurrent", "Ready"} {
+	conditions := []string{"Registered", "RoutesInSync", "DNSReady", "StaleNodes", "ClusterDNSForward", "WorkloadCurrent", "Ready"}
+	if meta.FindStatusCondition(gw.Status.Conditions, "DNSUpstreams") != nil {
+		conditions = append(conditions, "DNSUpstreams")
+	}
+	for _, condition := range conditions {
 		status := metav1.ConditionUnknown
 		if condition == "Ready" {
 			status = metav1.ConditionFalse
