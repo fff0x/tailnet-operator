@@ -235,11 +235,13 @@ func newPeerFixture(t *testing.T, servingCA []byte, evidenceScope string) *httpP
 	}
 	tlsSecret("headscale-tls", "fixture-headscale.tailnet-system.svc")
 	yes := true
-	seedPolicy := `{"acls":[{"action":"accept","src":["*"],"dst":["*:*"]}]}`
+	config := map[string]string{"config.json": headscaleHTTPConfig, "seed-policy.json": `{"acls":[{"action":"accept","src":["*"],"dst":["*:*"]}]}`}
 	if evidenceScope == "gateway-fresh" {
-		seedPolicy = `{"tagOwners":{"tag:fabric":[]},"acls":[{"action":"accept","src":["*"],"dst":["*:*"]}]}`
+		config["seed-policy.json"] = `{"tagOwners":{"tag:fabric":[]},"acls":[{"action":"accept","src":["*"],"dst":["*:*"]}]}`
+		// Revokes the held port 8082 only: the forward probe (8081), the kept hold (8083) and DNS stay allowed.
+		config["enforce-revoke-policy.json"] = `{"tagOwners":{"tag:fabric":[]},"acls":[{"action":"accept","src":["*"],"dst":["*:8081,8083,53"]}]}`
 	}
-	create(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "headscale-https-config", Namespace: namespace}, Immutable: &yes, Data: map[string]string{"config.json": headscaleHTTPConfig, "seed-policy.json": seedPolicy}})
+	create(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "headscale-https-config", Namespace: namespace}, Immutable: &yes, Data: config})
 	hs := httpFixturePod("fixture-headscale", image)
 	a := &hs.Spec.Containers[0]
 	a.Command = []string{"/headscale"}

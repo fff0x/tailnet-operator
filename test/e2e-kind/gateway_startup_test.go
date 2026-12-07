@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -28,7 +29,11 @@ type gatewayStartup struct {
 func newGatewayStartup(pod *corev1.Pod, node, gateImage string, images map[string]string) (*gatewayStartup, error) {
 	if kindfixture.ValidateGatewayNetworkGate(pod, gateImage) != nil || pod.UID == "" || pod.Namespace != namespace || pod.DeletionTimestamp != nil ||
 		!regexp.MustCompile(`^tn-kind-[a-z0-9]{10}-control-plane$`).MatchString(node) ||
-		pod.Spec.NodeName != "" && pod.Spec.NodeName != node || len(images) != 2 {
+		pod.Spec.NodeName != "" && pod.Spec.NodeName != node || len(images) != len(pod.Spec.Containers) {
+		return nil, errGatewayStartup
+	}
+	// The flow enforcer runs the agent image that the runner built and loaded for this cluster.
+	if agent, ok := images["flow-enforcer"]; ok && agent != "localhost/tailnet-operator-e2e:"+strings.TrimSuffix(node, "-control-plane") {
 		return nil, errGatewayStartup
 	}
 	// Deliberately fixed repositories: no caller-provided image override mode.
@@ -47,8 +52,11 @@ func newGatewayStartup(pod *corev1.Pod, node, gateImage string, images map[strin
 	}
 	bound := pod.DeepCopy()
 	bound.Spec.NodeName = node
-	return &gatewayStartup{pod: bound,
-		imageIDs: map[string][]string{"tailscale": {images["tailscale"]}, "coredns": {images["coredns"]}}}, nil
+	ids := map[string][]string{}
+	for role, image := range images {
+		ids[role] = []string{image}
+	}
+	return &gatewayStartup{pod: bound, imageIDs: ids}, nil
 }
 
 func (g *gatewayStartup) samePod(p *corev1.Pod) bool {
@@ -90,7 +98,7 @@ func (g *gatewayStartup) blocked(p *corev1.Pod, gateDigests []string) bool {
 	if preflight, exists := inits["kernel-preflight"]; exists && !freshWaiting(preflight) {
 		return false
 	}
-	apps, ok := statusByName(p.Status.ContainerStatuses, "tailscale", "coredns")
+	apps, ok := statusByName(p.Status.ContainerStatuses, "tailscale", "coredns", "flow-enforcer")
 	if !ok {
 		return false
 	}
@@ -122,8 +130,8 @@ func (g *gatewayStartup) started(p *corev1.Pod, gateID string, gateDigests []str
 		}
 		ids[s.ContainerID] = true
 	}
-	apps, ok := statusByName(p.Status.ContainerStatuses, "tailscale", "coredns")
-	if !ok || len(apps) != 2 {
+	apps, ok := statusByName(p.Status.ContainerStatuses, "tailscale", "coredns", "flow-enforcer")
+	if !ok || len(apps) != len(g.pod.Spec.Containers) {
 		return false
 	}
 	for name, s := range apps {

@@ -64,7 +64,8 @@ func gatewayNetworkPod(p *corev1.Pod) bool {
 		return false
 	}
 	s := &p.Spec
-	if len(s.Containers) != 2 || len(s.InitContainers) > 1 || len(s.EphemeralContainers) != 0 ||
+	// A third container is only the flow enforcer of spec.flowEnforcement.
+	if len(s.Containers) != 2 && len(s.Containers) != 3 || len(s.InitContainers) > 1 || len(s.EphemeralContainers) != 0 ||
 		s.HostNetwork || s.HostPID || s.HostIPC || s.ShareProcessNamespace != nil && *s.ShareProcessNamespace ||
 		s.AutomountServiceAccountToken == nil || *s.AutomountServiceAccountToken ||
 		s.OS != nil && s.OS.Name != corev1.Linux ||
@@ -104,7 +105,7 @@ func gatewayNetworkPod(p *corev1.Pod) bool {
 		return false
 	}
 	for i, c := range s.Containers {
-		if i == 0 && c.Name != "tailscale" || i == 1 && c.Name != "coredns" || c.SecurityContext == nil ||
+		if i == 0 && c.Name != "tailscale" || i == 1 && c.Name != "coredns" || i == 2 && c.Name != "flow-enforcer" || c.SecurityContext == nil ||
 			c.SecurityContext.Privileged != nil && *c.SecurityContext.Privileged ||
 			c.SecurityContext.AllowPrivilegeEscalation == nil || *c.SecurityContext.AllowPrivilegeEscalation ||
 			c.SecurityContext.ReadOnlyRootFilesystem == nil || !*c.SecurityContext.ReadOnlyRootFilesystem ||
@@ -118,7 +119,7 @@ func gatewayNetworkPod(p *corev1.Pod) bool {
 		if sc.RunAsUser == nil || sc.RunAsGroup == nil || sc.RunAsNonRoot == nil {
 			return false
 		}
-		if i == 0 && (*sc.RunAsUser != 0 || *sc.RunAsGroup != 0 || *sc.RunAsNonRoot || sc.Capabilities.Add[0] != "NET_ADMIN") ||
+		if i != 1 && (*sc.RunAsUser != 0 || *sc.RunAsGroup != 0 || *sc.RunAsNonRoot || sc.Capabilities.Add[0] != "NET_ADMIN") ||
 			i == 1 && (*sc.RunAsUser != 65532 || *sc.RunAsGroup != 65532 || !*sc.RunAsNonRoot || sc.Capabilities.Add[0] != "NET_BIND_SERVICE") {
 			return false
 		}
@@ -137,7 +138,7 @@ func gatewayNetworkPod(p *corev1.Pod) bool {
 				tunMounts++
 			}
 		}
-		if i == 0 && tunMounts != 1 || i == 1 && tunMounts != 0 {
+		if i == 0 && tunMounts != 1 || i != 0 && tunMounts != 0 {
 			return false
 		}
 	}

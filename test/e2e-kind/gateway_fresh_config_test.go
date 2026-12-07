@@ -94,6 +94,24 @@ func TestGatewayControllerFixtureMutation(t *testing.T) {
 			}
 		}
 	}
+	// The flow enforcer gets the agent image the runner loaded, and only with one configured.
+	g.Spec.FlowEnforcement = &tnv1.GatewayFlowEnforcement{Image: "localhost/tailnet-operator-e2e:v0.0.0"}
+	plan, err = gateway.RenderFresh(gateway.FreshInputs{Namespace: namespace, Gateway: g, Tailnet: &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "tailnet"}, Spec: tnv1.TailnetSpec{Server: "https://headscale.example"}}, DNSSerial: 1})
+	if err != nil {
+		t.Fatal("fixture render with flow enforcement failed")
+	}
+	for _, obj := range plan.Objects {
+		if sts, ok := obj.(*appsv1.StatefulSet); ok {
+			if c.wire(sts.DeepCopy()) == nil {
+				t.Fatal("flow enforcer wired without an agent image")
+			}
+			c.agentImage = "localhost/tailnet-operator-e2e:tn-kind-abcdefghij"
+			if c.wire(sts) != nil || sts.Spec.Template.Spec.Containers[2].Image != c.agentImage || sts.Spec.Template.Spec.Containers[2].ImagePullPolicy != corev1.PullNever ||
+				kindfixture.ValidateGatewayNetworkGate(&corev1.Pod{Spec: sts.Spec.Template.Spec}, gatewayTestGate) != nil {
+				t.Fatal("flow enforcer not wired to the loaded agent image")
+			}
+		}
+	}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "untouched", Namespace: namespace}, Data: map[string][]byte{"apiKey": []byte("synthetic")}}
 	before := secret.DeepCopy()
 	if c.Create(t.Context(), secret) != nil || !reflect.DeepEqual(secret.Data, before.Data) || len(secret.Labels) != 0 {
@@ -295,7 +313,7 @@ func TestGatewayFreshRunnerSelection(t *testing.T) {
 		t.Fatal("runner source unavailable")
 	}
 	for _, required := range []string{
-		"elif [[ $# == 1 && $1 == --gateway-fresh-only ]]; then\n    test_pattern='^TestGatewayFreshPod$'\n    test_timeout=10m\n    gateway_only=true",
+		"elif [[ $# == 1 && $1 == --gateway-fresh-only ]]; then\n    test_pattern='^TestGatewayFreshPod$'\n    test_timeout=14m\n    gateway_only=true",
 		"gateway-images.json test/e2e-kind/gateway-assets*.py",
 		`cmp "$out/gateway-cache.json" "$out/gateway-assets.json"`,
 		`"$fixture/gateway-assets.py" --check-import`,

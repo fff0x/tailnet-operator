@@ -22,6 +22,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   pulled spoke fragment is refused, any other violation stops the write
   (`PolicyRendered=False/RuleViolated`) and the live policy stays. Off when the field is absent.
   Switch it on in `DryRun` first ([Rules](docs/how-to/policy.md#stop-broad-grants-before-they-are-written)).
+- The opt-in kind run `--gateway-fresh-only` proves flow enforcement in a gateway Pod: after a
+  policy revoke, a held connection ends with a reset with `spec.flowEnforcement` and stays open
+  without it. The run's test budget is 14 minutes
+  ([kind suite](test/e2e-kind/README.md)).
 
 ## [0.30.1] - 2026-12-04
 

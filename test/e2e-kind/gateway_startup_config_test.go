@@ -183,3 +183,55 @@ func TestGatewayStartupRejectsUnboundProcesses(t *testing.T) {
 		})
 	}
 }
+
+func TestGatewayStartupFlowEnforcer(t *testing.T) {
+	const agent = "localhost/tailnet-operator-e2e:tn-kind-abcdefghij"
+	enforced := func() (*corev1.Pod, map[string]string) {
+		p, images := gatewayStartupFixture(t)
+		enforcer := *p.Spec.Containers[0].DeepCopy()
+		enforcer.Name, enforcer.Image, enforcer.VolumeMounts = "flow-enforcer", agent, []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp", ReadOnly: true}}
+		p.Spec.Containers = append(p.Spec.Containers, enforcer)
+		images["flow-enforcer"] = agent
+		return p, images
+	}
+	started := func(images map[string]string) corev1.PodStatus {
+		s := gatewayStartedStatus(images)
+		s.ContainerStatuses = append(s.ContainerStatuses, corev1.ContainerStatus{Name: "flow-enforcer", ContainerID: "containerd://enforcer", ImageID: agent, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}})
+		return s
+	}
+	p, images := enforced()
+	g, err := newGatewayStartup(p, gatewayTestNode, gatewayTestGate, images)
+	if err != nil {
+		t.Fatal("gateway with flow enforcer rejected")
+	}
+	p.Status = started(images)
+	if !g.started(p, "containerd://gate", []string{gatewayTestGateDigest}) || !gatewayProcessesStable(p, p.DeepCopy()) {
+		t.Fatal("started gateway with flow enforcer not classified")
+	}
+	missing := p.DeepCopy()
+	missing.Status.ContainerStatuses = missing.Status.ContainerStatuses[:2]
+	if g.started(missing, "containerd://gate", []string{gatewayTestGateDigest}) || gatewayProcessesStable(p, missing) {
+		t.Fatal("gateway without a running flow enforcer accepted")
+	}
+	restarted := p.DeepCopy()
+	restarted.Status.ContainerStatuses[2].RestartCount = 1
+	if gatewayProcessesStable(p, restarted) {
+		t.Fatal("restarted flow enforcer accepted as stable")
+	}
+	for name, change := range map[string]func(*corev1.Pod, map[string]string){
+		"foreign agent tag": func(_ *corev1.Pod, i map[string]string) {
+			i["flow-enforcer"] = "localhost/tailnet-operator-e2e:tn-kind-other00000"
+		},
+		"image not in pod":   func(p *corev1.Pod, _ map[string]string) { p.Spec.Containers = p.Spec.Containers[:2] },
+		"image not declared": func(_ *corev1.Pod, i map[string]string) { delete(i, "flow-enforcer") },
+		"container image":    func(p *corev1.Pod, _ map[string]string) { p.Spec.Containers[2].Image = "localhost/foreign:v1.0.0" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, images := enforced()
+			change(p, images)
+			if _, err := newGatewayStartup(p, gatewayTestNode, gatewayTestGate, images); err == nil {
+				t.Fatal("unbound flow enforcer accepted")
+			}
+		})
+	}
+}

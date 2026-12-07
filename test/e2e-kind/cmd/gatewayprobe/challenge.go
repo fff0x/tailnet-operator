@@ -71,7 +71,10 @@ func serveChallenge(c net.Conn) {
 func writeFull(c net.Conn, b []byte) error {
 	for len(b) > 0 {
 		n, err := c.Write(b)
-		if err != nil || n <= 0 {
+		if err != nil {
+			return err // The cause tells a reset from a timeout on a held connection.
+		}
+		if n <= 0 {
 			return errRejected
 		}
 		b = b[n:]
@@ -105,6 +108,10 @@ func exchangeChallenge(c net.Conn, challenge []byte) (string, string) {
 // At most 16 accepted backends live at once, each with a five-second deadline.
 // Cancellation closes the listener and all active connections before returning.
 func serveTarget(ctx context.Context, listener net.Listener) error {
+	return serveConns(ctx, listener, serveChallenge)
+}
+
+func serveConns(ctx context.Context, listener net.Listener, serve func(net.Conn)) error {
 	var mu sync.Mutex
 	active := map[net.Conn]bool{}
 	var wg sync.WaitGroup
@@ -145,7 +152,7 @@ func serveTarget(ctx context.Context, listener net.Listener) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			serveChallenge(c)
+			serve(c)
 			mu.Lock()
 			delete(active, c)
 			mu.Unlock()

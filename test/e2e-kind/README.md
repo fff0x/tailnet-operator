@@ -8,7 +8,7 @@ created. Neither touches an existing kube-context, Docker socket or host configu
 | `hack/e2e-kind.sh` | `TestInstall`, `TestLeaderFailover` | 3–4 min |
 | `hack/e2e-kind-projection.sh` | `TestPodNetworkGate`, `TestFixtureCAProjection`, `TestHeadscaleHTTPS`, `TestAgentHTTPSPeer`, `TestIngressHTTP`, `TestIngressL4`; opt-in gateway gates below | About 19 min of test time and 22 min in total; full test-process budget 35 min, HTTP-only 22 min, L4-only 18 min with about 8.7 min used (setup/cleanup additional) |
 | `hack/e2e-kind-projection.sh --rest-only` | `TestEgressReach`, `TestRestartNoFlap`, `TestMagicDNSRename`, `TestIngressIdentityPersists` | 26-minute test-process budget, about 10 min used; setup/cleanup additional |
-| `hack/e2e-kind-projection.sh --gateway-fresh-only` | `TestGatewayFreshPod` | 10-minute test-process budget; setup/cleanup additional |
+| `hack/e2e-kind-projection.sh --gateway-fresh-only` | `TestGatewayFreshPod` | 14-minute test-process budget; setup/cleanup additional |
 
 ```sh
 # kind must be v0.33.0 (its embedded node image is pinned in kind.yaml / kind-http.yaml)
@@ -222,7 +222,9 @@ in-process against the real API and Headscale REST endpoint. The controller crea
 state, mints the non-ephemeral key, persists provenance and creates the rendered
 StatefulSet; Kubernetes creates and recreates its Pod. Test code supplies only
 working API credentials, owned hosts input and fixture-only template overrides.
-The gateway-specific startup contract admits exactly two apps and two inits;
+The gateway-specific startup contract admits exactly two inits and two apps, or three apps
+when the third is the `flow-enforcer` container of `spec.flowEnforcement` (root, only
+`NET_ADMIN`, no TUN device) on the agent image the runner loaded;
 the existing single-app gate remains unchanged in shape and approval semantics.
 
 The Linux-amd64 run verifies controller Ready, successful kernel preflight, pinned
@@ -239,6 +241,13 @@ tsnet's native fallback; this is not packet-level ACL-denial evidence.
 Both before and after gateway recreation, UDP and TCP queries to its tailnet IP must
 return the authoritative `app.tail.example. A 198.51.100.8` answer with the expected local
 NS authority. No recursive or arbitrary-name DNS request is exposed.
+After the recreation the peer holds one connection through the gateway to target port 8082
+and one to port 8083, and Headscale switches to a policy without port 8082. Without flow
+enforcement the connection to 8082 keeps exchanging for 15 s after a new connection to 8082
+already fails: tailscaled checks a TCP connection only when it opens. The test then sets
+`spec.flowEnforcement`, waits for `PodTemplateStale`, deletes the Pod and repeats the revoke on
+the third Pod with the same node: the connection to 8082 must end with a TCP reset within 30 s,
+the one to 8083 must keep exchanging, and no container may restart.
 IPv6 routing, arbitrary subnet topologies, DNS reload, arm64 execution and adoption remain unproved.
 
 ## Offline checks

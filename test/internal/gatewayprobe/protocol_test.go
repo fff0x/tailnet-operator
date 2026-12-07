@@ -114,3 +114,27 @@ func TestValidResultsAndRequestBodies(t *testing.T) {
 		}
 	}
 }
+
+func TestHoldProtocol(t *testing.T) {
+	if HoldRequestBody("open", HoldRevokedPort) != `{"action":"open","port":8082}` || HoldRequestBody("exchange", HoldKeptPort) != `{"action":"exchange","port":8083}` ||
+		HoldRequestBody("fresh", HoldRevokedPort) != `{"action":"fresh","port":8082}` {
+		t.Fatal("hold request bodies changed")
+	}
+	if HoldRequestBody("open", TargetPort) != "" || HoldRequestBody("close", HoldKeptPort) != "" {
+		t.Fatal("hold request for a foreign port or action")
+	}
+	for _, good := range []HoldResult{{Port: 8082, OK: true}, {Port: 8083, Ended: HoldReset}, {Port: 8082, Ended: HoldTimeout}} {
+		b, _ := json.Marshal(good)
+		if got, err := DecodeHoldResult(b); err != nil || got != good {
+			t.Fatalf("decode %s: %+v %v", b, got, err)
+		}
+	}
+	for _, bad := range []string{
+		`{"port":8081,"ok":true,"ended":""}`, `{"port":8082,"ok":true,"ended":"reset"}`, `{"port":8082,"ok":false,"ended":""}`,
+		`{"port":8082,"ok":false,"ended":"other"}`, `{"port":8082,"ok":true}`, `{"port":8082,"ok":true,"ended":"","x":1}`,
+	} {
+		if _, err := DecodeHoldResult([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

@@ -860,7 +860,12 @@ from either side. The test needs `CAP_NET_ADMIN` and is not part of the CI gate:
 ENFORCE_NFT_TEST=1 unshare -Urn go test ./internal/enforce -run 'TestApply|TestForwardedConnections' -count=1
 ```
 
-No test runs the container in a gateway Pod or reads the filter from a running `tailscaled`.
+The opt-in kind run `hack/e2e-kind-projection.sh --gateway-fresh-only` runs the container in a
+gateway Pod with kernel Tailscale and Headscale. A peer holds two connections through the
+gateway, and Headscale switches to a policy that drops the port of one of them. Without
+`flowEnforcement` that connection keeps exchanging; with it, the connection ends with a reset
+within 30 seconds, and the other one goes on. The run is not part of the CI gate
+([kind suite](https://app.radicle.xyz/nodes/seed.this-is-fine.io/rad:z46fGxuhyvDV57psA8s6Q6PdHJrsX/tree/test/e2e-kind/README.md)).
 
 ## Pod labels
 

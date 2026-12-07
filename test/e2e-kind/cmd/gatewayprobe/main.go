@@ -15,7 +15,9 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -157,7 +159,12 @@ func startFixture(role, key string, config proof.Config) error {
 			return errRejected
 		}
 		d := probeDeps{native: (&net.Dialer{}).DialContext, overlay: peer.Dial, status: local.Status, prefs: local.GetPrefs}
-		handler = controlHandler(func(ctx context.Context, mode string) proof.Result { return probe(ctx, config, mode, d) })
+		held := &holds{conns: map[int]net.Conn{}}
+		defer held.close()
+		handler = holdHandler(controlHandler(func(ctx context.Context, mode string) proof.Result { return probe(ctx, config, mode, d) }),
+			func(ctx context.Context, action string, port int) proof.HoldResult {
+				return held.do(ctx, config, action, port, d)
+			})
 		return serveFixture(ctx, cancel, handler, false)
 	}
 	handler = controlHandler(nil)
@@ -165,17 +172,21 @@ func startFixture(role, key string, config proof.Config) error {
 }
 
 func serveFixture(ctx context.Context, cancel context.CancelFunc, handler http.Handler, target bool) error {
-	errs := make(chan error, 2)
-	var targetDone chan struct{}
+	errs := make(chan error, 4)
 	if target {
-		listener, err := net.Listen("tcp4", ":8081")
-		if err != nil {
-			return errRejected
+		var done sync.WaitGroup
+		defer func() { cancel(); done.Wait() }()
+		for port, serve := range map[int]func(context.Context, net.Listener) error{
+			proof.TargetPort: serveTarget, proof.HoldRevokedPort: serveHeld, proof.HoldKeptPort: serveHeld,
+		} {
+			listener, err := net.Listen("tcp4", ":"+strconv.Itoa(port))
+			if err != nil {
+				return errRejected
+			}
+			defer listener.Close()
+			done.Add(1)
+			go func() { defer done.Done(); errs <- serve(ctx, listener) }()
 		}
-		defer listener.Close()
-		targetDone = make(chan struct{})
-		go func() { defer close(targetDone); errs <- serveTarget(ctx, listener) }()
-		defer func() { cancel(); <-targetDone }()
 	}
 	listener, err := net.Listen("tcp4", ":9081")
 	if err != nil {

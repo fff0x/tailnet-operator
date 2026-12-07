@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -150,7 +151,35 @@ func gatewayFixtureImageIDs(t *testing.T, images map[string]string) map[string][
 		}
 		out[role] = ids
 	}
+	if agent, ok := images["flow-enforcer"]; ok {
+		out["flow-enforcer"] = agentImageIDs(t, agent)
+	}
 	return out
+}
+
+// agentImageIDs binds the agent image that the runner loaded to the locally built archive and
+// returns the digests the runtime may report for it.
+func agentImageIDs(t *testing.T, agentImage string) []string {
+	t.Helper()
+	root := os.Getenv("E2E_KIND_NET_EVIDENCE")
+	var local []struct {
+		ID string `json:"Id"`
+	}
+	var cri struct {
+		Status struct {
+			ID      string   `json:"id"`
+			Tags    []string `json:"repoTags"`
+			Digests []string `json:"repoDigests"`
+		} `json:"status"`
+	}
+	lb, le := os.ReadFile(filepath.Join(root, "agent-image.json"))
+	cb, ce := os.ReadFile(filepath.Join(root, "agent-cri-image.json"))
+	if le != nil || ce != nil || json.Unmarshal(lb, &local) != nil || json.Unmarshal(cb, &cri) != nil || len(local) != 1 ||
+		cri.Status.ID != "sha256:"+strings.TrimPrefix(local[0].ID, "sha256:") || !slices.Contains(cri.Status.Tags, agentImage) ||
+		len(cri.Status.Digests) == 0 || len(cri.Status.Digests) > 8 {
+		t.Fatal("agent image identity for the flow enforcer differs")
+	}
+	return cri.Status.Digests
 }
 
 // Headscale CLI v0.29.6 uses encoding/json on protobuf structs: numeric IDs
@@ -201,6 +230,9 @@ type gatewayFixtureClient struct {
 	gatewayName         string
 	gatewayUID          types.UID
 	publicCA, gateImage string
+	// agentImage replaces the flow-enforcer image: admission does not accept the local tag of the
+	// agent image that the runner loaded into the node.
+	agentImage string
 }
 
 func (c *gatewayFixtureClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
@@ -226,8 +258,12 @@ func (c *gatewayFixtureClient) wire(obj client.Object) error {
 		return fmt.Errorf("gateway fixture StatefulSet scope rejected")
 	}
 	p := &corev1.Pod{ObjectMeta: *sts.Spec.Template.ObjectMeta.DeepCopy(), Spec: *sts.Spec.Template.Spec.DeepCopy()}
-	if p.Spec.SecurityContext == nil || len(p.Spec.Containers) != 2 || p.Spec.Containers[0].Name != "tailscale" || len(p.Spec.InitContainers) != 1 {
+	enforced := len(p.Spec.Containers) == 3 && p.Spec.Containers[2].Name == "flow-enforcer" && c.agentImage != ""
+	if p.Spec.SecurityContext == nil || len(p.Spec.Containers) != 2 && !enforced || p.Spec.Containers[0].Name != "tailscale" || len(p.Spec.InitContainers) != 1 {
 		return fmt.Errorf("gateway fixture Pod shape rejected")
+	}
+	if enforced {
+		p.Spec.Containers[2].Image = c.agentImage
 	}
 	p.Spec.SecurityContext.Sysctls = []corev1.Sysctl{{Name: "net.ipv4.ip_forward", Value: "1"}}
 	p.Spec.SecurityContext.FSGroup = ptr.To(int64(65532))
@@ -395,7 +431,7 @@ func TestGatewayFreshPod(t *testing.T) {
 	if rbacv1.AddToScheme(f.kube.Scheme()) != nil || policyv1.AddToScheme(f.kube.Scheme()) != nil {
 		t.Fatal("gateway resource scheme unavailable")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	dataPlane := newGatewayDataPlane(t, pf)
 	create := func(obj client.Object) {
@@ -439,7 +475,11 @@ func TestGatewayFreshPod(t *testing.T) {
 	if g.Spec.Suspend == nil || *g.Spec.Suspend || g.Spec.AuthKeySecretRef != nil {
 		t.Fatal("fresh gateway admission changed controller-mint intent")
 	}
-	c := &gatewayFixtureClient{Client: f.kube, gatewayName: g.Name, gatewayUID: g.UID, publicCA: pf.public.Name, gateImage: pf.image}
+	agentImage := os.Getenv("E2E_KIND_AGENT_IMAGE")
+	if agentImage != "localhost/tailnet-operator-e2e:"+f.cluster {
+		t.Fatal("owned agent image required for flow enforcement")
+	}
+	c := &gatewayFixtureClient{Client: f.kube, gatewayName: g.Name, gatewayUID: g.UID, publicCA: pf.public.Name, gateImage: pf.image, agentImage: agentImage}
 	r := &controller.TailnetGatewayReconciler{Client: c, RuntimeClient: c, OperatorNamespace: namespace}
 	reconcile := func() {
 		t.Helper()
@@ -491,7 +531,7 @@ func TestGatewayFreshPod(t *testing.T) {
 	var previousUID types.UID
 	// wantRoutes is what a Pod advertises: the receipt's plan, then the spec after the route update.
 	wantRoutes := slices.Clone(receipt.Routes)
-	for _, phase := range []string{"initial", "recreated"} {
+	for _, phase := range []string{"initial", "recreated", "enforced"} {
 		p := &corev1.Pod{}
 		eventually(t, "distinct StatefulSet-created gateway Pod", func() bool {
 			reconcile()
@@ -518,6 +558,15 @@ func TestGatewayFreshPod(t *testing.T) {
 			current := &corev1.Pod{}
 			if f.kube.Get(cleanup, client.ObjectKeyFromObject(p), current) == nil && current.UID == p.UID {
 				pf.save("failed-gateway-"+phase+"-pod.json", current)
+				if phase == "enforced" {
+					args := []string{"--kubeconfig", f.config, "--context", f.context, "--request-timeout=5s", "-n", namespace, "logs", p.Name, "-c", "flow-enforcer", "--tail=100", "--limit-bytes=16384"}
+					if b, err := f.command(cleanup, "", "kubectl", args...); err == nil {
+						if file, openErr := os.OpenFile(filepath.Join(pf.root, "failed-gateway-flow-enforcer.private.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); openErr == nil {
+							_, _ = file.Write(b)
+							_ = file.Close()
+						}
+					}
+				}
 				for _, previous := range []bool{false, true} {
 					args := []string{"--kubeconfig", f.config, "--context", f.context, "--request-timeout=5s", "-n", namespace, "logs", p.Name, "-c", "tailscale", "--tail=100", "--limit-bytes=16384"}
 					if previous {
@@ -541,7 +590,11 @@ func TestGatewayFreshPod(t *testing.T) {
 				}
 			}
 		})
-		releaseGatewayFixturePod(t, f, p, images)
+		phaseImages := maps.Clone(images)
+		if phase == "enforced" {
+			phaseImages["flow-enforcer"] = agentImage
+		}
+		releaseGatewayFixturePod(t, f, p, phaseImages)
 		released := p.DeepCopy()
 		var binding gateway.GatewayStateBinding
 		eventually(t, "gateway persistent state bound to real Headscale node", func() bool {
@@ -623,7 +676,7 @@ func TestGatewayFreshPod(t *testing.T) {
 			}
 		}
 		dataPlane.prove(t, phase, p, binding)
-		if phase == "recreated" {
+		if phase != "initial" {
 			if c := meta.FindStatusCondition(g.Status.Conditions, "WorkloadCurrent"); c == nil || c.Status != metav1.ConditionTrue || c.Reason != "PodCurrent" {
 				t.Fatal("recreated Pod does not match the reconciled template")
 			}
@@ -742,6 +795,40 @@ func TestGatewayFreshPod(t *testing.T) {
 			}
 			previousUID = p.UID // StatefulSet controller, not this test, recreates it.
 		}
+		if phase == "recreated" {
+			pf.save("gateway-flow-control.json", dataPlane.holdAcrossRevoke(t, binding.NodeID, false))
+			// Flow enforcement is a template change: under OnDelete it reaches only the next Pod.
+			if f.kube.Get(ctx, client.ObjectKeyFromObject(g), g) != nil {
+				t.Fatal("gateway unavailable before enabling flow enforcement")
+			}
+			g.Spec.FlowEnforcement = &tnv1.GatewayFlowEnforcement{Image: "localhost/tailnet-operator-e2e:v0.0.0"}
+			if f.kube.Update(ctx, g) != nil {
+				t.Fatal("flowEnforcement update rejected")
+			}
+			eventually(t, "template gains the flow enforcer while the Pod keeps running", func() bool {
+				reconcile()
+				current := &appsv1.StatefulSet{}
+				stale := meta.FindStatusCondition(g.Status.Conditions, "WorkloadCurrent")
+				return f.kube.Get(ctx, client.ObjectKeyFromObject(sts), current) == nil && len(current.Spec.Template.Spec.Containers) == 3 &&
+					stale != nil && stale.Status == metav1.ConditionFalse && stale.Reason == "PodTemplateStale" && meta.IsStatusConditionTrue(g.Status.Conditions, "Ready")
+			})
+			if err := f.kube.Delete(ctx, p, client.Preconditions{UID: &p.UID}); err != nil {
+				t.Fatal("remove only owned gateway Pod")
+			}
+			previousUID = p.UID
+		}
+		if phase == "enforced" {
+			if len(p.Spec.Containers) != 3 || p.Spec.Containers[2].Name != "flow-enforcer" {
+				t.Fatal("enforced gateway Pod has no flow enforcer")
+			}
+			evidence := dataPlane.holdAcrossRevoke(t, binding.NodeID, true)
+			now := &corev1.Pod{}
+			if f.kube.Get(ctx, client.ObjectKeyFromObject(p), now) != nil || !gatewayProcessesStable(released, now) {
+				t.Fatal("gateway Pod restarted during flow enforcement")
+			}
+			evidence["podUID"], evidence["nodeID"] = p.UID, binding.NodeID
+			pf.save("gateway-flow-enforced.json", evidence)
+		}
 	}
 
 	// Teardown: deletionPolicy=Delete is the only consent and the finalizer records
@@ -810,7 +897,7 @@ func TestGatewayFreshPod(t *testing.T) {
 		t.Fatal("minted bootstrap key is not expired after teardown")
 	}
 	pf.save("gateway-teardown-result.json", map[string]any{"finalizerRecorded": true, "gatewayGone": true, "labelledInventoryEmpty": true, "nodeDeleted": first.NodeID, "keyExpired": keyID})
-	t.Log("gate: production fresh controller Ready, StatefulSet-created kernel Pod/preflight/images, non-ephemeral state binding and identity retained across recreation; real IPv4 /32 TCP forwarding with approval/revocation and distinct native control, known local UDP/TCP DNS via gateway tailnet IP; deletionPolicy=Delete teardown removed every labelled object, the Headscale node and expired the bootstrap key; no IPv6 or adoption proof")
+	t.Log("gate: production fresh controller Ready, StatefulSet-created kernel Pod/preflight/images, non-ephemeral state binding and identity retained across recreation; real IPv4 /32 TCP forwarding with approval/revocation and distinct native control, known local UDP/TCP DNS via gateway tailnet IP; a held connection outlives a policy revoke without flow enforcement and ends with a reset with it, while an allowed one continues; deletionPolicy=Delete teardown removed every labelled object, the Headscale node and expired the bootstrap key; no IPv6 or adoption proof")
 }
 
 // templateRoutes returns the TS_ROUTES of the tailscale container in the StatefulSet template.
@@ -829,8 +916,9 @@ func gatewayProcessesStable(before, actual *corev1.Pod) bool {
 	if before == nil || actual == nil || before.UID == "" || before.UID != actual.UID || actual.DeletionTimestamp != nil || !reflect.DeepEqual(before.Spec, actual.Spec) {
 		return false
 	}
-	for _, pair := range [][2][]corev1.ContainerStatus{{before.Status.InitContainerStatuses, actual.Status.InitContainerStatuses}, {before.Status.ContainerStatuses, actual.Status.ContainerStatuses}} {
-		if len(pair[0]) != 2 || len(pair[1]) != 2 {
+	for i, pair := range [][2][]corev1.ContainerStatus{{before.Status.InitContainerStatuses, actual.Status.InitContainerStatuses}, {before.Status.ContainerStatuses, actual.Status.ContainerStatuses}} {
+		want := []int{2, len(before.Spec.Containers)}[i]
+		if len(pair[0]) != want || len(pair[1]) != want {
 			return false
 		}
 		seen := map[string]bool{}

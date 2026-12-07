@@ -177,3 +177,39 @@ func TestGatewayNetworkGateRejectsMutationsWithoutChangingPod(t *testing.T) {
 		t.Fatal("nil pod accepted")
 	}
 }
+
+// A third container is accepted only in the exact form of the flow enforcer: root for the local
+// API of tailscaled, NET_ADMIN for nftables, read-only root, no TUN device.
+func TestGatewayNetworkGateFlowEnforcer(t *testing.T) {
+	withEnforcer := func() *corev1.Pod {
+		p := gatewayFixturePod()
+		enforcer := *p.Spec.Containers[0].DeepCopy()
+		enforcer.Name = "flow-enforcer"
+		enforcer.VolumeMounts = []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp", ReadOnly: true}}
+		p.Spec.Containers = append(p.Spec.Containers, enforcer)
+		return p
+	}
+	if err := AddGatewayNetworkGate(withEnforcer(), ownedGateImage); err != nil {
+		t.Fatal("flow enforcer rejected")
+	}
+	for name, mutate := range map[string]func(*corev1.Pod){
+		"foreign name": func(p *corev1.Pod) { p.Spec.Containers[2].Name = "sidecar" },
+		"fourth":       func(p *corev1.Pod) { p.Spec.Containers = append(p.Spec.Containers, p.Spec.Containers[2]) },
+		"non-root":     func(p *corev1.Pod) { p.Spec.Containers[2].SecurityContext.RunAsUser = ptr.To(int64(65532)) },
+		"other cap":    func(p *corev1.Pod) { p.Spec.Containers[2].SecurityContext.Capabilities.Add[0] = "SYS_ADMIN" },
+		"writable":     func(p *corev1.Pod) { p.Spec.Containers[2].SecurityContext.ReadOnlyRootFilesystem = ptr.To(false) },
+		"privileged":   func(p *corev1.Pod) { p.Spec.Containers[2].SecurityContext.Privileged = ptr.To(true) },
+		"tun": func(p *corev1.Pod) {
+			p.Spec.Containers[2].VolumeMounts = append(p.Spec.Containers[2].VolumeMounts, corev1.VolumeMount{Name: "tun", MountPath: "/dev/net/tun"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := withEnforcer()
+			mutate(p)
+			before := p.DeepCopy()
+			if AddGatewayNetworkGate(p, ownedGateImage) != ErrAgentCA || !reflect.DeepEqual(p, before) {
+				t.Fatal("unsafe third container accepted or changed on rejection")
+			}
+		})
+	}
+}

@@ -159,28 +159,7 @@ func (d *gatewayDataPlane) prove(t *testing.T, phase string, p *corev1.Pod, bind
 	setApproval := func(approve bool) {
 		t.Helper()
 		stable()
-		routes := ""
-		if approve {
-			routes = d.prefix
-		}
-		// Only this isolated, state-bound node is changed. No autoApprovers or
-		// production policy changes can make the before/after control pass.
-		d.pf.cli("nodes", "approve-routes", "--identifier", binding.NodeID, "--routes", routes, "--output", "json")
-		eventually(t, "Headscale acknowledges exact gateway route approval", func() bool {
-			nodes, ok := decodeGatewayCLINodes(d.pf.cli("nodes", "list", "--output", "json"))
-			if !ok {
-				return false
-			}
-			for _, n := range nodes {
-				if n.ID == binding.NodeID {
-					if approve {
-						return slices.Equal(n.ApprovedRoutes, []string{d.prefix})
-					}
-					return len(n.ApprovedRoutes) == 0
-				}
-			}
-			return false
-		})
+		d.setApproval(t, binding.NodeID, approve)
 	}
 	last := map[string]any{}
 	t.Cleanup(func() {
@@ -258,4 +237,98 @@ func (d *gatewayDataPlane) prove(t *testing.T, phase string, p *corev1.Pod, bind
 		"peerPodUID": d.peer.UID, "peerPodIPv4": d.peer.Status.PodIP, "targetPodUID": d.target.UID, "targetPodIPv4": d.target.Status.PodIP,
 		"approvedPrefix": d.prefix, "beforeApproval": before, "underlayControl": native, "forwarded": forwarded, "dns": dns, "afterRevocation": after,
 	})
+}
+
+// setApproval approves exactly the target /32 on the gateway node, or nothing.
+func (d *gatewayDataPlane) setApproval(t *testing.T, nodeID string, approve bool) {
+	t.Helper()
+	routes := ""
+	if approve {
+		routes = d.prefix
+	}
+	// Only this isolated, state-bound node is changed. No autoApprovers or
+	// production policy changes can make the before/after control pass.
+	d.pf.cli("nodes", "approve-routes", "--identifier", nodeID, "--routes", routes, "--output", "json")
+	eventually(t, "Headscale acknowledges exact gateway route approval", func() bool {
+		nodes, ok := decodeGatewayCLINodes(d.pf.cli("nodes", "list", "--output", "json"))
+		if !ok {
+			return false
+		}
+		for _, n := range nodes {
+			if n.ID == nodeID {
+				if approve {
+					return slices.Equal(n.ApprovedRoutes, []string{d.prefix})
+				}
+				return len(n.ApprovedRoutes) == 0
+			}
+		}
+		return false
+	})
+}
+
+func (d *gatewayDataPlane) hold(t *testing.T, action string, port int) probe.HoldResult {
+	t.Helper()
+	b, err := d.request(t, d.peer, "hold", probe.HoldRequestBody(action, port))
+	if err != nil {
+		t.Fatal("peer hold request failed")
+	}
+	r, err := probe.DecodeHoldResult(b)
+	if err != nil || r.Port != port {
+		t.Fatal("peer hold result invalid")
+	}
+	return r
+}
+
+// holdAcrossRevoke opens one connection to each hold port through the gateway and switches
+// Headscale to a policy that drops HoldRevokedPort and keeps HoldKeptPort. tailscaled checks a
+// connection only when it opens: without enforcement the held connection to the revoked port keeps
+// exchanging. With enforcement it must end with a reset within 30 s, while the kept one goes on.
+// The seed policy is restored before it returns.
+func (d *gatewayDataPlane) holdAcrossRevoke(t *testing.T, nodeID string, enforced bool) map[string]any {
+	t.Helper()
+	d.setApproval(t, nodeID, true)
+	for _, port := range []int{probe.HoldRevokedPort, probe.HoldKeptPort} {
+		eventually(t, "held connection through the gateway", func() bool { return d.hold(t, "open", port).OK })
+	}
+	revokedAt := time.Now()
+	d.pf.cli("policy", "set", "--file", "/headscale-config/enforce-revoke-policy.json")
+	kept := func() {
+		t.Helper()
+		if r := d.hold(t, "exchange", probe.HoldKeptPort); !r.OK {
+			t.Fatalf("connection the policy still allows ended: %s", r.Ended)
+		}
+	}
+	evidence := map[string]any{"enforced": enforced}
+	if enforced {
+		var ended probe.HoldResult
+		eventuallyWithin(t, 30*time.Second, "flow enforcement ends the revoked held connection", func() bool {
+			ended = d.hold(t, "exchange", probe.HoldRevokedPort)
+			if !ended.OK && ended.Ended != probe.HoldReset {
+				t.Fatalf("revoked held connection ended without a reset: %s", ended.Ended)
+			}
+			kept()
+			return !ended.OK
+		})
+		evidence["revokedEndedAfter"] = time.Since(revokedAt).Round(time.Second).String()
+		evidence["revokedEnded"] = ended.Ended
+	}
+	// The gateway applies the new filter: a new connection to the revoked port fails, one to the kept port opens.
+	eventually(t, "revoke policy reaches the gateway", func() bool {
+		return d.hold(t, "fresh", probe.HoldRevokedPort).Ended == probe.ErrorDial && d.hold(t, "fresh", probe.HoldKeptPort).OK
+	})
+	evidence["revokeReachedGatewayAfter"] = time.Since(revokedAt).Round(time.Second).String()
+	if !enforced {
+		// The control: the held connection to the revoked port outlives the revoke.
+		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
+			if r := d.hold(t, "exchange", probe.HoldRevokedPort); !r.OK {
+				t.Fatalf("held connection ended without flow enforcement: %s", r.Ended)
+			}
+			kept()
+		}
+		evidence["revokedHeldFor"] = "15s"
+	}
+	kept()
+	d.pf.cli("policy", "set", "--file", "/headscale-config/seed-policy.json")
+	eventually(t, "seed policy reaches the gateway", func() bool { return d.hold(t, "fresh", probe.HoldRevokedPort).OK })
+	return evidence
 }

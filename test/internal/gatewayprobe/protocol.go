@@ -125,3 +125,46 @@ func validResult(r Result) bool {
 		return false
 	}
 }
+
+// Held connections to the target. The revoke policy keeps HoldKeptPort and drops HoldRevokedPort,
+// so only flow enforcement can end an already open connection to HoldRevokedPort.
+const (
+	HoldRevokedPort = 8082
+	HoldKeptPort    = 8083
+	HoldNotHeld     = "notHeld" // No connection was held when the exchange started.
+	HoldTimeout     = "timeout"
+	HoldReset       = "reset"
+	HoldClosed      = "closed"
+	HoldFailed      = "failed"
+)
+
+type HoldResult struct {
+	Port  int    `json:"port"`
+	OK    bool   `json:"ok"`
+	Ended string `json:"ended"`
+}
+
+// HoldRequestBody returns the exact request to open the held connection to port, to exchange on
+// it, or to exchange once on a fresh connection; empty for anything else.
+func HoldRequestBody(action string, port int) string {
+	if action != "open" && action != "exchange" && action != "fresh" || port != HoldRevokedPort && port != HoldKeptPort {
+		return ""
+	}
+	b, _ := json.Marshal(struct {
+		Action string `json:"action"`
+		Port   int    `json:"port"`
+	}{action, port})
+	return string(b)
+}
+
+func DecodeHoldResult(data []byte) (HoldResult, error) {
+	var r HoldResult
+	if decode(data, &r) != nil || HoldRequestBody("open", r.Port) == "" || r.OK != (r.Ended == "") {
+		return HoldResult{}, errInvalid
+	}
+	switch r.Ended {
+	case "", ErrorNoRoute, ErrorState, ErrorDial, ErrorRandom, HoldNotHeld, HoldTimeout, HoldReset, HoldClosed, HoldFailed:
+		return r, nil
+	}
+	return HoldResult{}, errInvalid
+}

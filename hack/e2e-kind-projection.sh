@@ -33,7 +33,7 @@ elif [[ $# == 1 && $1 == --gateway-preflight-only ]]; then
     kernel_only=true
 elif [[ $# == 1 && $1 == --gateway-fresh-only ]]; then
     test_pattern='^TestGatewayFreshPod$'
-    test_timeout=10m
+    test_timeout=14m
     gateway_only=true
 elif [[ $# != 0 ]]; then
     reject

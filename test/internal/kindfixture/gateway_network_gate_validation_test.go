@@ -56,6 +56,20 @@ func TestValidateGatewayNetworkGateAcceptsWithoutMutation(t *testing.T) {
 	}
 }
 
+func TestValidateGatewayNetworkGateAcceptsFlowEnforcer(t *testing.T) {
+	p := gatedGatewayValidationPod(t)
+	enforcer := *p.Spec.Containers[0].DeepCopy()
+	enforcer.Name, enforcer.VolumeMounts = "flow-enforcer", nil
+	p.Spec.Containers = append(p.Spec.Containers, enforcer)
+	if err := ValidateGatewayNetworkGate(p, ownedGateImage); err != nil {
+		t.Fatalf("gated pod with flow enforcer rejected: %v", err)
+	}
+	p.Spec.Containers[2].Name = "sidecar"
+	if ValidateGatewayNetworkGate(p, ownedGateImage) != ErrAgentCA {
+		t.Fatal("gated pod with a foreign third container accepted")
+	}
+}
+
 func TestValidateGatewayNetworkGateRejectsWithoutMutation(t *testing.T) {
 	for name, mutate := range map[string]func(*corev1.Pod){
 		"gate command": func(p *corev1.Pod) { p.Spec.InitContainers[0].Command = []string{"/bin/true"} },
