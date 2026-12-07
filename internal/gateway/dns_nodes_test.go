@@ -14,13 +14,13 @@ import (
 
 func TestResolveUpstreamNodes(t *testing.T) {
 	g := &tnv1.TailnetGateway{Spec: tnv1.TailnetGatewaySpec{Hostname: "hub-gw", DNS: tnv1.GatewayDNS{ExtraZones: []tnv1.GatewayExtraZone{
-		{Zone: "corp.example", Upstreams: []tnv1.GatewayIP{"10.0.0.53"}, UpstreamNodes: []tnv1.GatewayUpstreamNode{{Name: "kc-1-gw", Tag: "tag:kc-1-gateway"}}},
+		{Zone: "corp.example", Upstreams: []tnv1.GatewayIP{"10.0.0.53"}, UpstreamNodes: []tnv1.GatewayUpstreamNode{{Name: "prod-2-gw", Tag: "tag:gw-prod-2-main"}}},
 		{Zone: "partner.example", UpstreamNodes: []tnv1.GatewayUpstreamNode{
 			{Name: "spoofed", Tag: "tag:gw"}, {Name: "twice", Tag: "tag:gw"}, {Name: "hub-gw", Tag: "tag:gw"}, {Name: "v6", Tag: "tag:gw"},
 		}},
 	}}}}
 	nodes := []headscale.Node{
-		{GivenName: "kc-1-gw", Tags: []string{"tag:kc-1-gateway"}, IPAddresses: []string{"fd7a:115c:a1e0::18", "100.64.0.24"}},
+		{GivenName: "prod-2-gw", Tags: []string{"tag:gw-prod-2-main"}, IPAddresses: []string{"fd7a:115c:a1e0::b", "100.64.0.11"}},
 		{GivenName: "spoofed", IPAddresses: []string{"100.64.0.30"}}, // the name, but not the tag
 		{GivenName: "twice", Tags: []string{"tag:gw"}, IPAddresses: []string{"100.64.0.31"}},
 		{GivenName: "twice", Tags: []string{"tag:gw"}, IPAddresses: []string{"100.64.0.32"}},
@@ -28,7 +28,7 @@ func TestResolveUpstreamNodes(t *testing.T) {
 		{GivenName: "v6", Tags: []string{"tag:gw"}, IPAddresses: []string{"fd7a:115c:a1e0::34"}},
 	}
 	resolved, unresolved := ResolveUpstreamNodes(g, nodes)
-	if !reflect.DeepEqual(resolved, map[string][]string{"corp.example": {"100.64.0.24"}}) {
+	if !reflect.DeepEqual(resolved, map[string][]string{"corp.example": {"100.64.0.11"}}) {
 		t.Fatalf("resolved %v", resolved)
 	}
 	if want := []string{"partner.example/spoofed", "partner.example/twice", "partner.example/hub-gw", "partner.example/v6"}; !reflect.DeepEqual(unresolved, want) {
@@ -55,22 +55,22 @@ func TestRenderDNSUpstreamNodes(t *testing.T) {
 		t.Fatalf("unresolved corefile %q", got.Corefile)
 	}
 	// Resolved addresses follow the IP upstreams; a repeat or the server address is dropped.
-	in.NodeUpstreams = map[string][]string{"corp.example": {"100.64.0.24", "10.0.0.53"}, "partner.example": {"192.0.2.1"}}
+	in.NodeUpstreams = map[string][]string{"corp.example": {"100.64.0.11", "10.0.0.53"}, "partner.example": {"192.0.2.1"}}
 	got, err = RenderDNS(in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	partner = got.Corefile[strings.Index(got.Corefile, "partner.example {"):]
-	if !strings.Contains(got.Corefile, "forward . 10.0.0.53 100.64.0.24 {") || strings.Contains(partner, "forward") {
+	if !strings.Contains(got.Corefile, "forward . 10.0.0.53 100.64.0.11 {") || strings.Contains(partner, "forward") {
 		t.Fatalf("resolved corefile %q", got.Corefile)
 	}
 	// A new node address is a semantic change: it advances the serial.
-	in.NodeUpstreams = map[string][]string{"corp.example": {"100.64.0.24"}}
+	in.NodeUpstreams = map[string][]string{"corp.example": {"100.64.0.11"}}
 	base, err := PlanDNSRevision(in, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	in.NodeUpstreams = map[string][]string{"corp.example": {"100.64.0.64"}}
+	in.NodeUpstreams = map[string][]string{"corp.example": {"100.64.0.12"}}
 	next, err := PlanDNSRevision(in, &DNSRevision{Serial: 1, ContentHash: base.ContentHash, ResourceVersion: "rv"})
 	if err != nil || !next.Changed || next.Serial != 2 {
 		t.Fatal("node address change did not advance the serial")
@@ -106,7 +106,7 @@ func TestFreshScopeUpstreamNodes(t *testing.T) {
 	g.Spec.Suspend = ptr.To(false)
 	g.ResourceVersion, tn.ResourceVersion = "10", "11"
 	tn.UID = "tailnet-uid"
-	g.Spec.DNS.ExtraZones = []tnv1.GatewayExtraZone{{Zone: "corp.example", UpstreamNodes: []tnv1.GatewayUpstreamNode{{Name: "kc-1-gw", Tag: "tag:gw"}}}}
+	g.Spec.DNS.ExtraZones = []tnv1.GatewayExtraZone{{Zone: "corp.example", UpstreamNodes: []tnv1.GatewayUpstreamNode{{Name: "prod-2-gw", Tag: "tag:gw"}}}}
 	initial, err := freshScope(g, tn, in.Namespace)
 	if err != nil {
 		t.Fatal(err)

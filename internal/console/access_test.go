@@ -355,11 +355,11 @@ func TestAccessPage(t *testing.T) {
 	})
 	policy, _ := json.Marshal(`{"groups":{"group:ops":["bob@"]},"grants":[` +
 		`{"src":["alice@","bob@example.com"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
-		`{"src":["alice@"],"dst":["tag:db-kc-1"],"ip":["tcp:5432"]},` +
+		`{"src":["alice@"],"dst":["tag:db-prod-2"],"ip":["tcp:5432"]},` +
 		`{"src":["group:ops"],"dst":["tag:secret-ops"],"ip":["tcp:9"]},` +
 		`{"src":["autogroup:member"],"dst":["bob@"],"ip":["tcp:22"]}]}`)
 	origins := `,"origins":[{"src":["alice@","bob@example.com"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetIngress","namespace":"apps","name":"wiki"},` +
-		`{"src":["alice@"],"dst":["tag:db-kc-1"],"ip":["tcp:5432"],"kind":"Spoke","name":"kc"}]`
+		`{"src":["alice@"],"dst":["tag:db-prod-2"],"ip":["tcp:5432"],"kind":"Spoke","name":"kc"}]`
 	op, _, _ := fakeOperator(t, string(users), string(policy)+origins)
 	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
 	sc := cookie(c.signIn(t, flow{returnTo: "/access"}, map[string]any{"groups": []string{"users"}}), sessionCookie)

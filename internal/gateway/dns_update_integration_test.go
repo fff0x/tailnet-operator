@@ -265,7 +265,7 @@ func TestDNSUpdateAPICAS(t *testing.T) {
 	t.Run("node-upstream-follows-address", func(t *testing.T) {
 		g, _, target := fixture(t, "dns-node-upstream")
 		must(t, admin.Get(ctx, client.ObjectKeyFromObject(g), g))
-		g.Spec.DNS.ExtraZones = []tnv1.GatewayExtraZone{{Zone: "corp.example", UpstreamNodes: []tnv1.GatewayUpstreamNode{{Name: "kc-1-gw", Tag: "tag:kc-1-gateway"}}}}
+		g.Spec.DNS.ExtraZones = []tnv1.GatewayExtraZone{{Zone: "corp.example", UpstreamNodes: []tnv1.GatewayUpstreamNode{{Name: "prod-2-gw", Tag: "tag:gw-prod-2-main"}}}}
 		must(t, admin.Update(ctx, g))
 		c := &dnsAPIExerciseClient{Client: newClient(t)}
 		must(t, UpdateDNSRevision(ctx, c, g.Name, g.Name, nil))
@@ -273,17 +273,17 @@ func TestDNSUpdateAPICAS(t *testing.T) {
 		if strings.Contains(unresolved.Data["Corefile"], "forward") || !strings.Contains(unresolved.Data["Corefile"], "corp.example {") {
 			t.Fatal("unresolved node upstream rendered a forward")
 		}
-		must(t, UpdateDNSRevision(ctx, c, g.Name, g.Name, map[string][]string{"corp.example": {"100.64.0.64"}}))
-		if !strings.Contains(assertRevision(t, target, 9, "tail.example").Data["Corefile"], "forward . 100.64.0.64 {") {
+		must(t, UpdateDNSRevision(ctx, c, g.Name, g.Name, map[string][]string{"corp.example": {"100.64.0.12"}}))
+		if !strings.Contains(assertRevision(t, target, 9, "tail.example").Data["Corefile"], "forward . 100.64.0.12 {") {
 			t.Fatal("resolved node address not forwarded")
 		}
 		// A new node identity moves the address: the next reconcile follows by reload.
-		must(t, UpdateDNSRevision(ctx, c, g.Name, g.Name, map[string][]string{"corp.example": {"100.64.0.24"}}))
+		must(t, UpdateDNSRevision(ctx, c, g.Name, g.Name, map[string][]string{"corp.example": {"100.64.0.11"}}))
 		moved := assertRevision(t, target, 10, "tail.example")
-		if !strings.Contains(moved.Data["Corefile"], "forward . 100.64.0.24 {") || strings.Contains(moved.Data["Corefile"], "100.64.0.64") {
+		if !strings.Contains(moved.Data["Corefile"], "forward . 100.64.0.11 {") || strings.Contains(moved.Data["Corefile"], "100.64.0.12") {
 			t.Fatal("moved node address not followed")
 		}
-		must(t, UpdateDNSRevision(ctx, c, g.Name, g.Name, map[string][]string{"corp.example": {"100.64.0.24"}}))
+		must(t, UpdateDNSRevision(ctx, c, g.Name, g.Name, map[string][]string{"corp.example": {"100.64.0.11"}}))
 		if readMap(t, client.ObjectKeyFromObject(target)).ResourceVersion != moved.ResourceVersion {
 			t.Fatal("unchanged node address churned the revision")
 		}

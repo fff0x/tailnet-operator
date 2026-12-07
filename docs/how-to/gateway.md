@@ -406,9 +406,10 @@ When the enforcer fails:
   The Pod is then not ready: the gateway reports `Ready=False`, and its Services lose their
   endpoint. The Pod still forwards the routes with the last copy.
 
-The kernel rules are tested in network namespaces, not in a cluster
-([Limitations](../reference/limitations.md#gateway-tailnetgateway)). Prove the path once before
-you rely on it:
+The CI gate tests the kernel rules in network namespaces. An opt-in kind run
+(`hack/e2e-kind-projection.sh --gateway-fresh-only`) proves them in a gateway Pod, for IPv4 and
+one revoked port ([Limitations](../reference/limitations.md#gateway-tailnetgateway)). Prove the
+path once in your cluster before you rely on it:
 
 1. Open a connection from a tailnet peer to a host behind the gateway, for example with `ssh`.
 2. Delete the grant that allows it, or set its `expiresAt` to a time in the past.
@@ -502,8 +503,8 @@ gets a new node identity; the node name and tag do not:
     extraZones:
       - zone: corp.example
         upstreamNodes:
-          - name: kc-1-gw
-            tag: tag:kc-1-gateway
+          - name: prod-2-gw
+            tag: tag:gw-prod-2-main
 ```
 
 Check `kubectl get tailnetgateway <name> -o jsonpath='{.status.conditions[?(@.type=="DNSUpstreams")]}'`:

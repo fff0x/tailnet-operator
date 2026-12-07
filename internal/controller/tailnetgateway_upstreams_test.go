@@ -29,18 +29,18 @@ func (upstreamNodesHeadscale) CreatePreAuthKey(context.Context, headscale.Create
 
 func TestDNSUpstreamsCondition(t *testing.T) {
 	g := &tnv1.TailnetGateway{Spec: tnv1.TailnetGatewaySpec{Hostname: "hub-gw", DNS: tnv1.GatewayDNS{ExtraZones: []tnv1.GatewayExtraZone{
-		{Zone: "corp.example", UpstreamNodes: []tnv1.GatewayUpstreamNode{{Name: "kc-1-gw", Tag: "tag:gw"}}},
+		{Zone: "corp.example", UpstreamNodes: []tnv1.GatewayUpstreamNode{{Name: "prod-2-gw", Tag: "tag:gw"}}},
 	}}}}
 	done := gateway.FreshObservation{Completed: true}
-	kc1 := headscale.Node{GivenName: "kc-1-gw", Tags: []string{"tag:gw"}, IPAddresses: []string{"100.64.0.24"}}
+	gw := headscale.Node{GivenName: "prod-2-gw", Tags: []string{"tag:gw"}, IPAddresses: []string{"100.64.0.11"}}
 
-	resolved, c, listed := dnsUpstreams(context.Background(), g, done, upstreamNodesHeadscale{nodes: []headscale.Node{kc1}})
-	if !listed || c == nil || c.Status != metav1.ConditionTrue || c.Reason != "Resolved" || !reflect.DeepEqual(resolved, map[string][]string{"corp.example": {"100.64.0.24"}}) {
+	resolved, c, listed := dnsUpstreams(context.Background(), g, done, upstreamNodesHeadscale{nodes: []headscale.Node{gw}})
+	if !listed || c == nil || c.Status != metav1.ConditionTrue || c.Reason != "Resolved" || !reflect.DeepEqual(resolved, map[string][]string{"corp.example": {"100.64.0.11"}}) {
 		t.Fatalf("resolved: %v %+v", resolved, c)
 	}
-	kc1.Tags = nil
-	_, c, listed = dnsUpstreams(context.Background(), g, done, upstreamNodesHeadscale{nodes: []headscale.Node{kc1}})
-	if !listed || c.Status != metav1.ConditionFalse || c.Reason != "NodeUnknown" || !strings.Contains(c.Message, "corp.example/kc-1-gw") {
+	gw.Tags = nil
+	_, c, listed = dnsUpstreams(context.Background(), g, done, upstreamNodesHeadscale{nodes: []headscale.Node{gw}})
+	if !listed || c.Status != metav1.ConditionFalse || c.Reason != "NodeUnknown" || !strings.Contains(c.Message, "corp.example/prod-2-gw") {
 		t.Fatalf("unknown: %+v", c)
 	}
 	_, c, listed = dnsUpstreams(context.Background(), g, done, upstreamNodesHeadscale{err: errors.New("down")})

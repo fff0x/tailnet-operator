@@ -20,6 +20,22 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## Node upstreams and policy rules (v0.31.0)
+
+Two CRDs change: `tailnetgateways` gains `dns.extraZones[].upstreamNodes`, and `tailnets` gains
+`policy.rules`. Both fields are optional. Without them an upgrade changes no rendered policy and
+recreates no gateway. The agent image is unchanged, so no agent rolls. Apply the CRDs before you
+use one of the fields.
+
+- `dns.extraZones[].upstreamNodes` is pinned identity: a gateway takes the field only when it is
+  created ([Upstream nodes](gateway.md#upstream-nodes-dnsextrazonesupstreamnodes)). An older
+  operator does not read the field. After a rollback it does not update the DNS of a gateway
+  with a zone that has only `upstreamNodes` (`DNSReady=False/DNSUpdateBlocked`); the last
+  Corefile stays in use and follows no new address.
+- An older operator does not read `policy.rules` and renders every grant without the check.
+  **Before a rollback, correct or delete each `TailnetGrant` that reports
+  `Ready=False/RuleViolated`:** the older operator renders it.
+
 ## Security settings (v0.30.0)
 
 Every new field is optional, and an upgrade changes no rendered policy and restarts no agent or
