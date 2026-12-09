@@ -25,6 +25,7 @@ import (
 type gatewayDataPlane struct {
 	pf           *httpPeerFixture
 	target, peer *corev1.Pod
+	second       *corev1.Pod // peer of another user; nil until the phase that needs it
 	prefix       string
 	gatewayIPv4  string
 }
@@ -56,7 +57,7 @@ func newGatewayDataPlane(t *testing.T, pf *httpPeerFixture) *gatewayDataPlane {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		for _, before := range []*corev1.Pod{d.target, d.peer} {
+		for _, before := range []*corev1.Pod{d.target, d.peer, d.second} {
 			if before == nil || before.UID == "" {
 				continue
 			}
@@ -96,17 +97,25 @@ func (d *gatewayDataPlane) startPeer(t *testing.T, gatewayIP string) {
 	}
 	d.pf.create(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "gateway-probe-config", Namespace: namespace}, Immutable: ptr.To(true), Data: map[string]string{"config.json": string(b)}})
 	d.pf.auth("gateway-probe-auth")
-	d.peer = gatewayProbePod("gateway-proof-peer", "peer", d.pf.image)
-	c := &d.peer.Spec.Containers[0]
-	c.Env = []corev1.EnvVar{{Name: "TS_AUTHKEY", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "gateway-probe-auth"}, Key: "key"}}}}
+	d.peer = d.newPeer(t, "gateway-proof-peer", "gateway-probe-auth")
+}
+
+// newPeer starts a probe peer that joins the tailnet with the pre-auth key in Secret auth and
+// accepts the gateway's routes.
+func (d *gatewayDataPlane) newPeer(t *testing.T, name, auth string) *corev1.Pod {
+	t.Helper()
+	peer := gatewayProbePod(name, "peer", d.pf.image)
+	c := &peer.Spec.Containers[0]
+	c.Env = []corev1.EnvVar{{Name: "TS_AUTHKEY", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: auth}, Key: "key"}}}}
 	c.VolumeMounts = []corev1.VolumeMount{{Name: "ca", MountPath: "/control-ca", ReadOnly: true}, {Name: "state", MountPath: "/state"}, {Name: "probe", MountPath: "/probe", ReadOnly: true}}
-	d.peer.Spec.Volumes = []corev1.Volume{fixtureConfigVolume("ca", d.pf.public.Name), fixtureStateVolume("state", "32Mi"), fixtureConfigVolume("probe", "gateway-probe-config")}
-	if kindfixture.AddNetworkGate(d.peer, d.pf.image) != nil {
+	peer.Spec.Volumes = []corev1.Volume{fixtureConfigVolume("ca", d.pf.public.Name), fixtureStateVolume("state", "32Mi"), fixtureConfigVolume("probe", "gateway-probe-config")}
+	if kindfixture.AddNetworkGate(peer, d.pf.image) != nil {
 		t.Fatal("gateway peer gate rejected")
 	}
-	d.pf.create(d.peer)
-	releaseFixturePod(t, d.pf.f, d.peer)
-	eventually(t, "gateway tsnet peer with route acceptance ready", func() bool { _, err := d.request(t, d.peer, "readyz", ""); return err == nil })
+	d.pf.create(peer)
+	releaseFixturePod(t, d.pf.f, peer)
+	eventually(t, "gateway tsnet peer with route acceptance ready", func() bool { _, err := d.request(t, peer, "readyz", ""); return err == nil })
+	return peer
 }
 
 func singleGatewayProbeStable(before, now *corev1.Pod) bool {
@@ -266,9 +275,9 @@ func (d *gatewayDataPlane) setApproval(t *testing.T, nodeID string, approve bool
 	})
 }
 
-func (d *gatewayDataPlane) hold(t *testing.T, action string, port int) probe.HoldResult {
+func (d *gatewayDataPlane) hold(t *testing.T, peer *corev1.Pod, action string, port int) probe.HoldResult {
 	t.Helper()
-	b, err := d.request(t, d.peer, "hold", probe.HoldRequestBody(action, port))
+	b, err := d.request(t, peer, "hold", probe.HoldRequestBody(action, port))
 	if err != nil {
 		t.Fatal("peer hold request failed")
 	}
@@ -288,13 +297,13 @@ func (d *gatewayDataPlane) holdAcrossRevoke(t *testing.T, nodeID string, enforce
 	t.Helper()
 	d.setApproval(t, nodeID, true)
 	for _, port := range []int{probe.HoldRevokedPort, probe.HoldKeptPort} {
-		eventually(t, "held connection through the gateway", func() bool { return d.hold(t, "open", port).OK })
+		eventually(t, "held connection through the gateway", func() bool { return d.hold(t, d.peer, "open", port).OK })
 	}
 	revokedAt := time.Now()
 	d.pf.cli("policy", "set", "--file", "/headscale-config/enforce-revoke-policy.json")
 	kept := func() {
 		t.Helper()
-		if r := d.hold(t, "exchange", probe.HoldKeptPort); !r.OK {
+		if r := d.hold(t, d.peer, "exchange", probe.HoldKeptPort); !r.OK {
 			t.Fatalf("connection the policy still allows ended: %s", r.Ended)
 		}
 	}
@@ -302,7 +311,7 @@ func (d *gatewayDataPlane) holdAcrossRevoke(t *testing.T, nodeID string, enforce
 	if enforced {
 		var ended probe.HoldResult
 		eventuallyWithin(t, 30*time.Second, "flow enforcement ends the revoked held connection", func() bool {
-			ended = d.hold(t, "exchange", probe.HoldRevokedPort)
+			ended = d.hold(t, d.peer, "exchange", probe.HoldRevokedPort)
 			if !ended.OK && ended.Ended != probe.HoldReset {
 				t.Fatalf("revoked held connection ended without a reset: %s", ended.Ended)
 			}
@@ -314,13 +323,13 @@ func (d *gatewayDataPlane) holdAcrossRevoke(t *testing.T, nodeID string, enforce
 	}
 	// The gateway applies the new filter: a new connection to the revoked port fails, one to the kept port opens.
 	eventually(t, "revoke policy reaches the gateway", func() bool {
-		return d.hold(t, "fresh", probe.HoldRevokedPort).Ended == probe.ErrorDial && d.hold(t, "fresh", probe.HoldKeptPort).OK
+		return d.hold(t, d.peer, "fresh", probe.HoldRevokedPort).Ended == probe.ErrorDial && d.hold(t, d.peer, "fresh", probe.HoldKeptPort).OK
 	})
 	evidence["revokeReachedGatewayAfter"] = time.Since(revokedAt).Round(time.Second).String()
 	if !enforced {
 		// The control: the held connection to the revoked port outlives the revoke.
 		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
-			if r := d.hold(t, "exchange", probe.HoldRevokedPort); !r.OK {
+			if r := d.hold(t, d.peer, "exchange", probe.HoldRevokedPort); !r.OK {
 				t.Fatalf("held connection ended without flow enforcement: %s", r.Ended)
 			}
 			kept()
@@ -329,6 +338,6 @@ func (d *gatewayDataPlane) holdAcrossRevoke(t *testing.T, nodeID string, enforce
 	}
 	kept()
 	d.pf.cli("policy", "set", "--file", "/headscale-config/seed-policy.json")
-	eventually(t, "seed policy reaches the gateway", func() bool { return d.hold(t, "fresh", probe.HoldRevokedPort).OK })
+	eventually(t, "seed policy reaches the gateway", func() bool { return d.hold(t, d.peer, "fresh", probe.HoldRevokedPort).OK })
 	return evidence
 }

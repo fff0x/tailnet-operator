@@ -46,6 +46,8 @@ import (
 	"tsunaro.io/tailnet-operator/internal/controller"
 	"tsunaro.io/tailnet-operator/internal/gateway"
 	"tsunaro.io/tailnet-operator/internal/headscale"
+	operatormetrics "tsunaro.io/tailnet-operator/internal/metrics"
+	probe "tsunaro.io/tailnet-operator/test/internal/gatewayprobe"
 	"tsunaro.io/tailnet-operator/test/internal/kindfixture"
 )
 
@@ -828,6 +830,7 @@ func TestGatewayFreshPod(t *testing.T) {
 			}
 			evidence["podUID"], evidence["nodeID"] = p.UID, binding.NodeID
 			pf.save("gateway-flow-enforced.json", evidence)
+			pf.save("gateway-user-grant.json", proveUserGrant(t, ctx, pf, dataPlane, tn, released))
 		}
 	}
 
@@ -897,7 +900,176 @@ func TestGatewayFreshPod(t *testing.T) {
 		t.Fatal("minted bootstrap key is not expired after teardown")
 	}
 	pf.save("gateway-teardown-result.json", map[string]any{"finalizerRecorded": true, "gatewayGone": true, "labelledInventoryEmpty": true, "nodeDeleted": first.NodeID, "keyExpired": keyID})
-	t.Log("gate: production fresh controller Ready, StatefulSet-created kernel Pod/preflight/images, non-ephemeral state binding and identity retained across recreation; real IPv4 /32 TCP forwarding with approval/revocation and distinct native control, known local UDP/TCP DNS via gateway tailnet IP; a held connection outlives a policy revoke without flow enforcement and ends with a reset with it, while an allowed one continues; deletionPolicy=Delete teardown removed every labelled object, the Headscale node and expired the bootstrap key; no IPv6 or adoption proof")
+	t.Log("gate: production fresh controller Ready, StatefulSet-created kernel Pod/preflight/images, non-ephemeral state binding and identity retained across recreation; real IPv4 /32 TCP forwarding with approval/revocation and distinct native control, known local UDP/TCP DNS via gateway tailnet IP; a held connection outlives a policy revoke without flow enforcement and ends with a reset with it, while an allowed one continues; granted: the operator's own policy gives one user a time-bound grant to the site host behind the enforcing gateway, a port outside the grant and a second user are refused; at expiresAt the held connection ends with a reset while another grant keeps the host's route, and within 30 s when the last grant to the host expires; deletionPolicy=Delete teardown removed every labelled object, the Headscale node and expired the bootstrap key; no IPv6 or adoption proof")
+}
+
+// grantedBase is the base policy of the granted phase: no rule in it reaches the target Pod.
+const grantedBase = `{"tagOwners":{"tag:fabric":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.1:443"]}]}`
+
+// proveUserGrant switches Headscale from the seed policy to the operator's own policy: a base that
+// reaches nothing behind the gateway, a TailnetSite for the target /32 and TailnetGrants for the
+// first peer's user: HoldRevokedPort, later also HoldKeptPort. The real policy reconciler writes
+// it; its clock is moved past expiresAt to end each grant. The gateway Pod and both peers must be
+// the same processes from the first to the last check.
+func proveUserGrant(t *testing.T, ctx context.Context, pf *httpPeerFixture, d *gatewayDataPlane, tn *tnv1.Tailnet, gw *corev1.Pod) map[string]any {
+	t.Helper()
+	f := pf.f
+	for _, resource := range []string{"tailnetsites", "tailnetgrants"} {
+		f.child(t, "", "kubectl", "--kubeconfig", f.config, "--context", f.context, "wait", "--for=condition=Established", "--timeout=30s", "crd/"+resource+".tsunaro.io")
+	}
+	var user struct {
+		ID uint64 `json:"id"`
+	}
+	if json.Unmarshal(pf.cli("users", "create", "fixture-second", "--output", "json"), &user) != nil || user.ID == 0 {
+		t.Fatal("second user missing")
+	}
+	var key struct {
+		Key string `json:"key"`
+	}
+	if json.Unmarshal(pf.cli("preauthkeys", "create", "--user", fmt.Sprint(user.ID), "--expiration", "1h", "--output", "json"), &key) != nil || key.Key == "" {
+		t.Fatal("second peer key missing")
+	}
+	pf.create(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "gateway-probe-auth-2", Namespace: namespace}, Data: map[string][]byte{"key": []byte(key.Key)}})
+	d.second = d.newPeer(t, "gateway-proof-peer-2", "gateway-probe-auth-2")
+	refused := func(r probe.HoldResult) bool { return r.Ended == probe.ErrorDial || r.Ended == probe.ErrorNoRoute }
+
+	// (a) Control under the seed policy: both users reach the port the grant will name.
+	for _, peer := range []*corev1.Pod{d.peer, d.second} {
+		eventually(t, "both users reach the held port under the seed policy", func() bool { return d.hold(t, peer, "fresh", probe.HoldRevokedPort).OK })
+	}
+	before := map[string]*corev1.Pod{}
+	for name, peer := range map[string]*corev1.Pod{"first": d.peer, "second": d.second} {
+		before[name] = &corev1.Pod{}
+		if f.kube.Get(ctx, client.ObjectKeyFromObject(peer), before[name]) != nil {
+			t.Fatal("peer unavailable before the grant")
+		}
+	}
+
+	// (b) The operator's policy: the grant alone lets the first user in.
+	pf.create(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "gateway-policy-base", Namespace: namespace}, Data: map[string]string{"policy": grantedBase}})
+	if f.kube.Get(ctx, client.ObjectKeyFromObject(tn), tn) != nil {
+		t.Fatal("tailnet unavailable before the grant")
+	}
+	tn.Spec.Policy.BaseConfigMap, tn.Spec.Policy.Mode, tn.Spec.Policy.RouteApprovers = "gateway-policy-base", "Apply", []string{"tag:fabric"}
+	if f.kube.Update(ctx, tn) != nil {
+		t.Fatal("policy mode Apply rejected")
+	}
+	site := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "gateway-proof-site"}}
+	site.Spec.TailnetRef.Name, site.Spec.Owner = tn.Name, "e2e"
+	site.Spec.Prefixes = []tnv1.GatewayPrefix{tnv1.GatewayPrefix(d.prefix)}
+	pf.create(site)
+	newGrant := func(name string, port int32, expires metav1.Time) *tnv1.TailnetGrant {
+		t.Helper()
+		g := &tnv1.TailnetGrant{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		g.Spec.TailnetRef.Name, g.Spec.Sources, g.Spec.ExpiresAt = tn.Name, []string{httpFixtureUser + "@"}, &expires
+		g.Spec.Target.Prefixes, g.Spec.Ports = site.Spec.Prefixes, []int32{port}
+		pf.create(g)
+		return g
+	}
+	now := time.Now
+	pr := &controller.TailnetPolicyReconciler{Client: f.kube, Scheme: f.kube.Scheme(), OperatorNamespace: namespace, Metrics: operatormetrics.New(), Now: func() time.Time { return now() }}
+	reconcile := func() {
+		t.Helper()
+		if _, err := pr.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(tn)}); err != nil {
+			t.Fatal("real policy reconciliation failed")
+		}
+	}
+	reason := func(g *tnv1.TailnetGrant) string {
+		current := &tnv1.TailnetGrant{}
+		if f.kube.Get(ctx, client.ObjectKeyFromObject(g), current) != nil {
+			return ""
+		}
+		if c := meta.FindStatusCondition(current.Status.Conditions, "Ready"); c != nil {
+			return c.Reason
+		}
+		return ""
+	}
+	applied := func(grants ...*tnv1.TailnetGrant) bool {
+		reconcile()
+		current := &tnv1.Tailnet{}
+		if f.kube.Get(ctx, client.ObjectKeyFromObject(tn), current) != nil || !meta.IsStatusConditionTrue(current.Status.Conditions, "PolicyApplied") {
+			return false
+		}
+		return !slices.ContainsFunc(grants, func(g *tnv1.TailnetGrant) bool { return reason(g) != "Granted" })
+	}
+	// expire moves the operator's clock past expiresAt of g and lets the reconciler write once.
+	expire := func(g *tnv1.TailnetGrant) {
+		t.Helper()
+		at := g.Spec.ExpiresAt.Add(time.Second)
+		now = func() time.Time { return at }
+		reconcile()
+	}
+	// ended waits up to 30 s for the held connection to port to end and returns how it ended.
+	ended := func(port int, allowed ...string) (probe.HoldResult, string) {
+		t.Helper()
+		started := time.Now()
+		var r probe.HoldResult
+		eventuallyWithin(t, 30*time.Second, "the expired grant's held connection ends", func() bool {
+			r = d.hold(t, d.peer, "exchange", port)
+			if !r.OK && !slices.Contains(allowed, r.Ended) {
+				t.Fatalf("expired held connection to %d ended with %s", port, r.Ended)
+			}
+			return !r.OK
+		})
+		return r, time.Since(started).Round(time.Second).String()
+	}
+	gone := func(g *tnv1.TailnetGrant, port int) probe.HoldResult {
+		t.Helper()
+		var fresh probe.HoldResult
+		eventually(t, "a new connection after the expiry is refused and the grant Expired", func() bool {
+			reconcile()
+			fresh = d.hold(t, d.peer, "fresh", port)
+			return refused(fresh) && reason(g) == "Expired"
+		})
+		return fresh
+	}
+	start := time.Now().Truncate(time.Second)
+	revoked := newGrant("gateway-proof-grant", probe.HoldRevokedPort, metav1.NewTime(start.Add(time.Hour)))
+	eventually(t, "operator policy applied and the grant Granted", func() bool { return applied(revoked) })
+	eventually(t, "first user holds a connection to the granted port", func() bool { return d.hold(t, d.peer, "open", probe.HoldRevokedPort).OK })
+	var otherPort, otherUser probe.HoldResult
+	eventually(t, "a port outside the grant and the second user are refused", func() bool {
+		otherPort, otherUser = d.hold(t, d.peer, "fresh", probe.HoldKeptPort), d.hold(t, d.second, "fresh", probe.HoldRevokedPort)
+		return refused(otherPort) && refused(otherUser)
+	})
+	if r := d.hold(t, d.peer, "exchange", probe.HoldRevokedPort); !r.OK {
+		t.Fatalf("granted held connection ended: %s", r.Ended)
+	}
+
+	// (c) Expiry while a second grant keeps the host's route on the device: the enforcer resets
+	// the held connection of the expired grant, the other one goes on.
+	kept := newGrant("gateway-proof-grant-kept", probe.HoldKeptPort, metav1.NewTime(start.Add(2*time.Hour)))
+	eventually(t, "second grant Granted", func() bool { return applied(revoked, kept) })
+	eventually(t, "first user holds a connection to the second granted port", func() bool { return d.hold(t, d.peer, "open", probe.HoldKeptPort).OK })
+	expire(revoked)
+	reset, resetAfter := ended(probe.HoldRevokedPort, probe.HoldReset)
+	if r := d.hold(t, d.peer, "exchange", probe.HoldKeptPort); !r.OK {
+		t.Fatalf("connection of the grant that did not expire ended: %s", r.Ended)
+	}
+	freshRevoked := gone(revoked, probe.HoldRevokedPort)
+
+	// (c) Expiry of the person's last grant to the host: Headscale withdraws the route from the
+	// device, so the held connection ends there, with a timeout when no reset reaches it.
+	expire(kept)
+	last, lastAfter := ended(probe.HoldKeptPort, probe.HoldReset, probe.HoldTimeout)
+	freshKept := gone(kept, probe.HoldKeptPort)
+
+	// (d) Nothing was restarted to get there.
+	for name, peer := range map[string]*corev1.Pod{"first": d.peer, "second": d.second} {
+		current := &corev1.Pod{}
+		if f.kube.Get(ctx, client.ObjectKeyFromObject(peer), current) != nil || !singleGatewayProbeStable(before[name], current) {
+			t.Fatalf("%s peer changed during the grant", name)
+		}
+	}
+	current := &corev1.Pod{}
+	if f.kube.Get(ctx, client.ObjectKeyFromObject(gw), current) != nil || !gatewayProcessesStable(gw, current) {
+		t.Fatal("gateway Pod restarted during the grant")
+	}
+	return map[string]any{"gatewayPodUID": gw.UID, "firstPeerUID": d.peer.UID, "secondPeerUID": d.second.UID, "controlBothUsers": true,
+		"otherPort": otherPort, "otherUser": otherUser,
+		"routeKept":       map[string]any{"ended": reset.Ended, "endedAfter": resetAfter, "otherConnectionOK": true, "fresh": freshRevoked, "grantReason": "Expired"},
+		"lastGrant":       map[string]any{"ended": last.Ended, "endedAfter": lastAfter, "fresh": freshKept, "grantReason": "Expired"},
+		"processesStable": true}
 }
 
 // templateRoutes returns the TS_ROUTES of the tailscale container in the StatefulSet template.

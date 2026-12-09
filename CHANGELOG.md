@@ -15,6 +15,13 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 - The console takes up to 512 addresses of a site in a text area, separated by commas or line
   breaks. Lists with more than eight entries are folded with their count.
+- The opt-in kind run of the gateway (`hack/e2e-kind-projection.sh --gateway-fresh-only`) also
+  proves a person's `TailnetGrant` to a site host through the real policy reconciler: another
+  port and another person are refused, and the held connection carries no data after `expiresAt`.
+  With a second grant to the host it ends with a reset. When the last grant expires, Headscale
+  withdraws the route: the connection is not closed, but its data stops and a new connection has
+  no route. The documentation said before that such a connection continues without flow
+  enforcement; that holds only while another rule keeps the route.
 - The example base policy `deploy/examples/policy-base.jsonc` gives members ICMP only to tailnet
   nodes (`autogroup:member`, `autogroup:tagged`) instead of to `*`. The old grant broke the
   default `policy.rules`, so a copy of the example stopped every write once the rules were on. A

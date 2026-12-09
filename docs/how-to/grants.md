@@ -185,11 +185,16 @@ The agent does not close these connections:
 
 - **A target inside a `TailnetSite`.** The path goes through the `TailnetGateway`, and no agent is
   in it. The Tailscale packet filter checks the packet that opens a TCP connection and accepts the
-  later packets of that connection (source of `tailscale.com` v1.94.1). Not measured; assume that
-  the connection continues while another rule keeps the client and the gateway peers. A gateway
-  with `spec.flowEnforcement` ends such a connection with the next packet
+  later packets of that connection (source of `tailscale.com` v1.94.1). Measured in the kind run:
+  while another rule keeps the host's route on the client, the connection continues, and a gateway
+  with `spec.flowEnforcement` ends it with a reset at the next packet, here after 1 s
   ([Gateway § End open connections when access ends](gateway.md#end-open-connections-when-access-ends)).
-  Without that field, end the session at the service if it must end at `expiresAt`. The web
+  When the person's last grant to the host expires, Headscale withdraws the route from the client.
+  The connection is not closed, but its data stops: the next exchange got no answer within the
+  test's limit of 5 s, and a new connection had no route. The client keeps the connection until
+  its own timeout. The host side was not observed, so the session can stay open at the service.
+  Without that field, or where the session must also end on the host at `expiresAt`, end it at
+  the service. The web
   console shows a note about this on the grant form, the request form and the confirmation page
   when the target is a site. The console does not know which gateway serves a target, so the note
   does not depend on `flowEnforcement`.
@@ -251,8 +256,8 @@ Status messages, logs and metric labels never contain a user reference. Group na
 - **Open connections to a site target are cut only with `flowEnforcement`.** The agent of a
   `TailnetIngress` closes an open connection that the policy no longer permits. No agent is in the
   path to a host inside a `TailnetSite`; such a connection can continue after the expiry or the
-  deletion of the grant, unless the gateway in that path runs with `spec.flowEnforcement`
-  ([Expiry](#expiry)).
+  deletion of the grant while another rule keeps the host's route on the client, unless the
+  gateway in that path runs with `spec.flowEnforcement` ([Expiry](#expiry)).
 - **`Expired` is kept.** A grant that reported `Expired` keeps this reason while its `spec` is
   unchanged, also when a later reconcile cannot compare the live policy. The operator never
   renders an expired grant again.

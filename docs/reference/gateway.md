@@ -874,7 +874,12 @@ The opt-in kind run `hack/e2e-kind-projection.sh --gateway-fresh-only` runs the 
 gateway Pod with kernel Tailscale and Headscale. A peer holds two connections through the
 gateway, and Headscale switches to a policy that drops the port of one of them. Without
 `flowEnforcement` that connection keeps exchanging; with it, the connection ends with a reset
-within 30 seconds, and the other one goes on. The run is not part of the CI gate
+within 30 seconds, and the other one goes on. Then the operator's own policy gives one person
+a `TailnetGrant` to the target host: another port and another person are refused. When the grant
+expires while a second grant keeps the host's route on the person's device, the held connection
+ends with a reset. When the last grant to the host expires, Headscale withdraws the route: the
+connection is not closed, but its next exchange gets no answer within the test's limit of 5 s,
+and a new connection has no route. The run is not part of the CI gate
 ([kind suite](https://app.radicle.xyz/nodes/seed.this-is-fine.io/rad:z46fGxuhyvDV57psA8s6Q6PdHJrsX/tree/test/e2e-kind/README.md)).
 
 ## Pod labels
