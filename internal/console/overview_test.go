@@ -25,7 +25,7 @@ func sampleObjects() []client.Object {
 		&tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "lab"},
 			Spec: tnv1.TailnetSpec{Server: "https://hs.example", Policy: tnv1.PolicySpec{BaseConfigMap: "base", Mode: "Apply",
 				Spokes: []tnv1.SpokeRef{{Name: "zeta"}, {Name: "alpha"}}}},
-			Status: tnv1.TailnetStatus{Version: "0.29.6",
+			Status: tnv1.TailnetStatus{Version: "0.29.7",
 				Policy:     &tnv1.PolicyStatus{Generated: tnv1.PolicyGenerated{Tags: 7, Grants: 12, Routes: 2}},
 				Conditions: []metav1.Condition{cond("PolicyApplied", "True", "Applied")},
 				Spokes: []tnv1.SpokeStatus{

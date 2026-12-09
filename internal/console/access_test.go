@@ -240,7 +240,7 @@ func TestAccessRuleAtInName(t *testing.T) {
 	}
 }
 
-// The first five expectations are Headscale's own (hscontrol/types/users_test.go at v0.29.6); the
+// The first five expectations are Headscale's own (hscontrol/types/users_test.go at v0.29.7); the
 // next two are subjects that the URL encoding changes.
 func TestProviderID(t *testing.T) {
 	for _, tc := range [][3]string{

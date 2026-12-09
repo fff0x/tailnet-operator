@@ -10,6 +10,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   nodes (`autogroup:member`, `autogroup:tagged`) instead of to `*`. The old grant broke the
   default `policy.rules`, so a copy of the example stopped every write once the rules were on. A
   unit test now checks the example against the default rules. Installed policies are not changed.
+- The tests run against Headscale 0.29.7 instead of 0.29.6: Tier 1 with the pinned release
+  binaries, the kind suites with the image pinned by digest. 0.28.0 stays the oldest tested
+  version. The console's `providerID` still matches Headscale, whose `hscontrol/types/users.go` is
+  the same in both releases.
 
 ## [0.31.0] - 2026-12-07
 

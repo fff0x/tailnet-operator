@@ -82,8 +82,8 @@ podman build --network=none --pull=never --tag "$E2E_KIND_IMAGE" \
   --file "$root/test/e2e-kind/Dockerfile" "$work/image"
 podman save --format docker-archive --output "$work/operator.tar" "$E2E_KIND_IMAGE"
 kind load image-archive "$work/operator.tar" --name "$cluster"
-# Verified using skopeo inspect --no-creds against the official v0.29.6 GHCR release.
-headscale_source=ghcr.io/juanfont/headscale:0.29.6@sha256:cabe84f0699913dbca9320f0883dca7565dd08df3c5be29edfabbebeff763966
+# Verified using skopeo inspect --no-creds against the official v0.29.7 GHCR release.
+headscale_source=ghcr.io/juanfont/headscale:0.29.7@sha256:11f81665e842809db9fe3006a38c56a66e968baa5abd4bac498e86445572b970
 podman pull "$headscale_source"
 podman image inspect --format 'Headscale provenance: {{.RepoDigests}}' "$headscale_source"
 podman tag "$headscale_source" "$E2E_KIND_HEADSCALE_IMAGE"

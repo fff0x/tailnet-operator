@@ -76,11 +76,11 @@ func runSuite(m *testing.M) (code int) {
 	os.Setenv("SSL_CERT_FILE", roots.Name())
 	versions = strings.Fields(os.Getenv("HEADSCALE_VERSIONS"))
 	if len(versions) == 0 {
-		versions = []string{"v0.28.0", "v0.29.6"}
+		versions = []string{"v0.28.0", "v0.29.7"}
 	}
 	for _, v := range versions {
-		if v != "v0.28.0" && v != "v0.29.6" {
-			fmt.Fprintln(os.Stderr, "unsupported HEADSCALE_VERSIONS row; use v0.28.0 and/or v0.29.6")
+		if v != "v0.28.0" && v != "v0.29.7" {
+			fmt.Fprintln(os.Stderr, "unsupported HEADSCALE_VERSIONS row; use v0.28.0 and/or v0.29.7")
 			return
 		}
 		if _, err := headscaleBinary(v); err != nil {

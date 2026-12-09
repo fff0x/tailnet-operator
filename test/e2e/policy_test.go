@@ -119,7 +119,7 @@ func driftCount(t *testing.T, tailnet string) (float64, bool) {
 // Without another trigger the comparison runs after policy.driftCheckInterval.
 func TestPolicyDrift(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.7", "database", false)
 	name := createTailnet(t, ctx, hs)
 	enablePolicy(t, ctx, name, policyBase("accept", "192.0.2.1:443"), "Apply")
 	waitApplied(t, ctx, name, "192.0.2.1:443", hs)
@@ -160,7 +160,7 @@ func TestPolicyDrift(t *testing.T) {
 // pre-auth key from the API can carry it.
 func TestPolicyTagWithoutOwner(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.7", "database", false)
 	name := createTailnet(t, ctx, hs)
 	enablePolicy(t, ctx, name, policyBase("accept", "192.0.2.1:443"), "Apply")
 	waitApplied(t, ctx, name, "192.0.2.1:443", hs)

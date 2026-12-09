@@ -98,7 +98,7 @@ func resolveUser(ref string, users []headscale.User) *headscale.User {
 	return found
 }
 
-// providerID builds the identifier exactly as Headscale does (hscontrol/types at v0.29.6,
+// providerID builds the identifier exactly as Headscale does (hscontrol/types at v0.29.7,
 // OIDCClaims.Identifier and CleanIdentifier): issuer and subject joined by one "/", empty path
 // segments dropped, the scheme lowered and the URL encoded again, so "auth0|x" becomes "auth0%7Cx".
 // Unlike Headscale, an empty issuer or subject gives "", which names nobody.

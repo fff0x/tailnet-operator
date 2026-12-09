@@ -30,7 +30,7 @@ import (
 // after a withdrawal its token is worth nothing.
 func TestHubBroker(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.7", "database", false)
 	// Headscale tags a node only with a tag the policy declares.
 	if err := hs.client().SetPolicy(ctx, `{"tagOwners":{"tag:fabric":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.1:443"]}]}`); err != nil {
 		t.Fatal(err)

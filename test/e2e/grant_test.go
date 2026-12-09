@@ -75,7 +75,7 @@ func grantTailnet(t *testing.T, ctx context.Context, hs *headscaleProcess) strin
 
 func onlyGrantVersion(t *testing.T, version string) {
 	t.Helper()
-	if version != "v0.29.6" {
+	if version != "v0.29.7" {
 		t.Skip("unsupported capability row; grants need Headscale 0.29")
 	}
 }

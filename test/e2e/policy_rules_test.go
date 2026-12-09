@@ -140,7 +140,7 @@ func TestPolicyRulesGrants(t *testing.T) {
 // an invalid one; the last approved fragment stays. Without the rules the same fragment is merged.
 func TestPolicyRulesSpokeFragment(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.7", "database", false)
 	name := createTailnet(t, ctx, hs)
 	enablePolicy(t, ctx, name, `{"groups":{"group:ops":["ops@"]},"tagOwners":{"tag:fabric":["group:ops"]},"grants":[{"src":["tag:fabric"],"dst":["192.0.2.1"],"ip":["tcp:443"]}]}`, "Apply")
 	updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) {

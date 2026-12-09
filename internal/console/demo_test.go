@@ -99,7 +99,7 @@ func TestDemo(t *testing.T) {
 	// A second Tailnet that writes its policy and does not permit grants for everyone.
 	objs = append(objs, &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "edge"},
 		Spec:   tnv1.TailnetSpec{Server: "https://hs-edge.example", Policy: tnv1.PolicySpec{BaseConfigMap: "base", Mode: "Apply"}},
-		Status: tnv1.TailnetStatus{Version: "0.29.6", Conditions: []metav1.Condition{cond("PolicyApplied", "True", "Applied")}}},
+		Status: tnv1.TailnetStatus{Version: "0.29.7", Conditions: []metav1.Condition{cond("PolicyApplied", "True", "Applied")}}},
 		&tnv1.TailnetIngress{ObjectMeta: metav1.ObjectMeta{Namespace: "edge", Name: "portal"},
 			Spec: tnv1.TailnetIngressSpec{TailnetRef: tnv1.TailnetRef{Name: "edge"}, Exposes: []tnv1.Expose{{Name: "web", Mode: "http", Port: 443}}},
 			Status: tnv1.TailnetIngressStatus{Tag: "tag:portal", Hosts: []string{"portal.edge.example"},

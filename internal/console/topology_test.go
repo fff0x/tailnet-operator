@@ -15,7 +15,7 @@ func mapTailnet() *tnv1.Tailnet {
 	return &tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "lab"},
 		Spec: tnv1.TailnetSpec{Server: "https://hs.example", Policy: tnv1.PolicySpec{BaseConfigMap: "base", Mode: "Apply",
 			Spokes: []tnv1.SpokeRef{{Name: "zeta"}, {Name: "alpha", TagPatterns: []string{"tag:shared-*"}}}}},
-		Status: tnv1.TailnetStatus{Version: "0.29.6", Conditions: []metav1.Condition{cond("PolicyApplied", "True", "Applied")},
+		Status: tnv1.TailnetStatus{Version: "0.29.7", Conditions: []metav1.Condition{cond("PolicyApplied", "True", "Applied")},
 			Spokes: []tnv1.SpokeStatus{
 				{Name: "zeta", PendingHash: "sha256:1", Conditions: []metav1.Condition{cond("SpokeReachable", "True", "Fetched"),
 					cond("SpokeFragmentValid", "True", "Valid"), cond("SpokeFragmentApproved", "True", "Approved")}},
@@ -56,7 +56,7 @@ func TestMapRules(t *testing.T) {
 		t.Fatalf("spokes %+v", m.Spokes)
 	}
 	// Tailnet rows, ingress with Ready and node state, site with Ready only.
-	if m.Hub.Sub != "https://hs.example" || m.Hub.Rows[0].Value.Text != "0.29.6" || m.Hub.Rows[1].Value.Text != "Apply" ||
+	if m.Hub.Sub != "https://hs.example" || m.Hub.Rows[0].Value.Text != "0.29.7" || m.Hub.Rows[1].Value.Text != "Apply" ||
 		m.Hub.Rows[2].Value != (state{"Applied", "ok"}) {
 		t.Errorf("hub rows %+v", m.Hub.Rows)
 	}

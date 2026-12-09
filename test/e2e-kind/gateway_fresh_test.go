@@ -182,7 +182,7 @@ func agentImageIDs(t *testing.T, agentImage string) []string {
 	return cri.Status.Digests
 }
 
-// Headscale CLI v0.29.6 uses encoding/json on protobuf structs: numeric IDs
+// Headscale CLI v0.29.7 uses encoding/json on protobuf structs: numeric IDs
 // and snake_case fields. Kept for the unchanged independent forwarding proof.
 func decodeGatewayCLINodes(b []byte) ([]headscale.Node, bool) {
 	var rows []struct {

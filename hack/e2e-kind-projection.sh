@@ -61,13 +61,13 @@ state=${XDG_STATE_HOME:-${HOME:?}/.local/state}
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 modules=${GOMODCACHE:-$state/go/pkg/mod}
 case $(uname -m) in
-    x86_64) hs_arch=amd64; hs_sha=7477c374949eea6fb7cf3cbff14dbef49e4d118d9a33557d6764a77ece617e53 ;;
-    aarch64) hs_arch=arm64; hs_sha=7b3c792ebe10e1a81a0c8d9674aee8eb540e7dbb7ccb80a98b71024da4c72a48 ;;
+    x86_64) hs_arch=amd64; hs_sha=e827fc9b12d958bc95b081c4401dd63f8e0471d025b45b508535a920532150a8 ;;
+    aarch64) hs_arch=arm64; hs_sha=4357b38ac63c1e425f190819fd2ee078f13e01a6d7559b15811154e2475df5e4 ;;
     *) reject ;;
 esac
 cm_cache=${XDG_CACHE_HOME:-$HOME/.cache}/tailnet-operator-e2e/cert-manager/v1.21.2/immutable-ref/linux-$hs_arch
 gateway_cache=${XDG_CACHE_HOME:-$HOME/.cache}/tailnet-operator-e2e/gateway/v1.104.4-coredns1.15.0/immutable-ref/linux-$hs_arch
-headscale=${XDG_CACHE_HOME:-$HOME/.cache}/tailnet-operator-e2e/headscale/0.29.6/headscale-linux-$hs_arch
+headscale=${XDG_CACHE_HOME:-$HOME/.cache}/tailnet-operator-e2e/headscale/0.29.7/headscale-linux-$hs_arch
 [[ -f $headscale && $(sha256sum "$headscale") == "$hs_sha  $headscale" ]] || reject
 [[ $state == /* && $data == /* && $modules == /* && $modules != *:* ]] || reject
 # Resolve parents before choosing an evidence location; never write under source.

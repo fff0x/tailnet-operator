@@ -86,7 +86,7 @@ func spokeStatus(tn *tnv1.Tailnet, name string) *tnv1.SpokeStatus {
 // stays live; the stored token never shows up in status.
 func TestHubSpokePull(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.7", "database", false)
 	// The spoke's router: a node with a tag of the spoke that offers the spoke's host route.
 	if err := hs.client().SetPolicy(ctx, `{"tagOwners":{"tag:egress-prod-2-db":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.1:443"]}]}`); err != nil {
 		t.Fatal(err)

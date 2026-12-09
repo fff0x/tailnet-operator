@@ -40,8 +40,8 @@ func siteCond(s *tnv1.TailnetSite, typ string, status metav1.ConditionStatus, re
 func TestSiteApprovalReplay(t *testing.T) {
 	for _, version := range versions {
 		t.Run(version, func(t *testing.T) {
-			if version != "v0.29.6" {
-				t.Skip("unsupported capability row; route fixture is verified only on v0.29.6")
+			if version != "v0.29.7" {
+				t.Skip("unsupported capability row; route fixture is verified only on v0.29.7")
 			}
 			ctx := testContext(t)
 			hs := startHeadscale(t, ctx, version, "database", false)
@@ -138,7 +138,7 @@ func TestSiteApprovalReplay(t *testing.T) {
 // and naming it as well approves it.
 func TestRouteBindingNode(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.6", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.7", "database", false)
 	const site = "192.0.2.0/24"
 	const base = `{"tagOwners":{"tag:fabric":[],"tag:route-fixture":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.7:443"]}]}`
 	if err := hs.client().SetPolicy(ctx, base); err != nil {
