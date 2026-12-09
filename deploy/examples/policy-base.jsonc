@@ -33,9 +33,9 @@
   },
 
   "grants": [
-    // Members: own devices, ICMP everywhere, the site resolver.
+    // Members: own devices, ICMP to tailnet nodes, the site resolver.
     { "src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"] },
-    { "src": ["autogroup:member"], "dst": ["*"], "ip": ["icmp:*"] },
+    { "src": ["autogroup:member"], "dst": ["autogroup:member", "autogroup:tagged"], "ip": ["icmp:*"] },
     { "src": ["autogroup:member", "tag:fabric"], "dst": ["site-dns"], "ip": ["udp:53", "tcp:53"] },
     // Kubernetes API through the gateway.
     { "src": ["autogroup:member"], "dst": ["tag:fabric"], "ip": ["tcp:6443"] }

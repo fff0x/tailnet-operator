@@ -2,6 +2,7 @@ package policy
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,8 @@ func TestCheckGrant(t *testing.T) {
 	}{
 		{"member to host", RuleGrant{Src: []string{"autogroup:member"}, Dst: []string{"192.168.1.10", "192.168.1.11/32", "nas", "fd00::1/128"}}, nil},
 		{"member to identities", RuleGrant{Src: []string{"autogroup:member"}, Dst: []string{"tag:web", "group:ops", "alice@", "autogroup:self"}}, nil},
+		{"member to every node", RuleGrant{Src: []string{"autogroup:member"}, Dst: []string{"autogroup:member", "autogroup:tagged"}}, nil},
+		{"star to every node", RuleGrant{Src: []string{"*"}, Dst: []string{"autogroup:tagged"}}, nil},
 		{"member to prefix", RuleGrant{Src: []string{"autogroup:member"}, Dst: []string{"192.168.2.0/24"}}, []string{RuleBroadSource}},
 		{"member to v6 alias", RuleGrant{Src: []string{"group:ops", "autogroup:member"}, Dst: []string{"v6lan"}}, []string{RuleBroadSource}},
 		{"member to internet", RuleGrant{Src: []string{"autogroup:member"}, Dst: []string{"autogroup:internet"}}, []string{RuleBroadSource}},
@@ -87,5 +90,18 @@ func TestValidateFragmentRules(t *testing.T) {
 	base.Rules = &Rules{}
 	if err := ValidateFragment(frag, base); !errors.Is(err, ErrFragment) || !strings.Contains(err.Error(), "policy.rules") || !strings.Contains(err.Error(), "10.30.0.0/24") {
 		t.Fatalf("fragment breaking policy.rules accepted: %v", err)
+	}
+}
+
+// The example base is what new installations copy. It must pass the default rules, so that
+// switching policy.rules on does not first stop the write.
+func TestExampleBasePassesDefaultRules(t *testing.T) {
+	doc, err := os.ReadFile("../../deploy/examples/policy-base.jsonc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := CheckDocument(doc, Rules{})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("violations %v, %v", got, err)
 	}
 }

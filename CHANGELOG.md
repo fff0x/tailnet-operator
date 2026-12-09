@@ -4,6 +4,13 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Changed
+
+- The example base policy `deploy/examples/policy-base.jsonc` gives members ICMP only to tailnet
+  nodes (`autogroup:member`, `autogroup:tagged`) instead of to `*`. The old grant broke the
+  default `policy.rules`, so a copy of the example stopped every write once the rules were on. A
+  unit test now checks the example against the default rules. Installed policies are not changed.
+
 ## [0.31.0] - 2026-12-07
 
 ### Added
