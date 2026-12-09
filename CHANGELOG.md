@@ -15,6 +15,13 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   version. The console's `providerID` still matches Headscale, whose `hscontrol/types/users.go` is
   the same in both releases.
 
+### Fixed
+
+- The conditions in `Tailnet.status.spokes[]` kept their `lastTransitionTime` only within one
+  reconcile: every reconcile set it to the current time, also when the status stayed the same. The
+  time now changes only when the status of the condition changes, not on a changed reason or
+  message.
+
 ## [0.31.0] - 2026-12-07
 
 ### Added

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -399,6 +400,63 @@ func TestSpokeFailuresKeepApproved(t *testing.T) {
 		if e := <-h.events.Events; strings.Contains(e, spokeToken) {
 			t.Fatalf("event leaks token: %s", e)
 		}
+	}
+}
+
+// The rule: lastTransitionTime of a spoke condition changes exactly when its status changes, not
+// on a changed reason or message.
+func TestSpokeConditionsTransitionTime(t *testing.T) {
+	api := newSpokeAPI(t, prod2V1)
+	h := newSpokeHarness(t, api, "Auto", "")
+	h.reconcile()
+	old := metav1.NewTime(metav1.Now().Add(-24 * time.Hour).Truncate(time.Second))
+	kinds := []string{"SpokeReachable", "SpokeFragmentValid", "SpokeFragmentApproved"}
+	age := func() {
+		t.Helper()
+		var tn tnv1.Tailnet
+		if err := h.c.Get(context.Background(), types.NamespacedName{Name: "corp"}, &tn); err != nil {
+			t.Fatal(err)
+		}
+		for i := range tn.Status.Spokes[0].Conditions {
+			tn.Status.Spokes[0].Conditions[i].LastTransitionTime = old
+		}
+		if err := h.c.Status().Update(context.Background(), &tn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cond := func(st tnv1.SpokeStatus, typ string) metav1.Condition {
+		t.Helper()
+		c := meta.FindStatusCondition(st.Conditions, typ)
+		if c == nil {
+			t.Fatalf("condition %s missing: %+v", typ, st.Conditions)
+		}
+		return *c
+	}
+
+	age()
+	st := h.spoke(h.reconcile())
+	for _, typ := range kinds {
+		if c := cond(st, typ); !c.LastTransitionTime.Equal(&old) {
+			t.Fatalf("unchanged %s got a new transition time: %+v", typ, c)
+		}
+	}
+
+	api.code.Store(403)
+	st = h.spoke(h.reconcile())
+	for _, typ := range []string{"SpokeReachable", "SpokeFragmentValid"} {
+		if c := cond(st, typ); c.Status != metav1.ConditionFalse || c.LastTransitionTime.Equal(&old) {
+			t.Fatalf("status change of %s kept the old transition time: %+v", typ, c)
+		}
+	}
+	if c := cond(st, "SpokeFragmentApproved"); c.Status != metav1.ConditionTrue || !c.LastTransitionTime.Equal(&old) {
+		t.Fatalf("unchanged SpokeFragmentApproved got a new transition time: %+v", c)
+	}
+
+	age()
+	api.code.Store(500)
+	st = h.spoke(h.reconcile())
+	if c := cond(st, "SpokeReachable"); c.Status != metav1.ConditionFalse || c.Reason != "Unreachable" || !c.LastTransitionTime.Equal(&old) {
+		t.Fatalf("reason change kept status but moved the transition time: %+v", c)
 	}
 }
 

@@ -65,7 +65,8 @@ func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.T
 		sp := &spokes[i]
 		prev := spokeStatusOf(tn, sp.Name)
 		st := tnv1.SpokeStatus{Name: sp.Name, FetchedHash: prev.FetchedHash, FetchedAt: prev.FetchedAt,
-			ApprovedHash: prev.ApprovedHash, ApprovedAt: prev.ApprovedAt, HubKey: prev.HubKey}
+			ApprovedHash: prev.ApprovedHash, ApprovedAt: prev.ApprovedAt, HubKey: prev.HubKey,
+			Conditions: slices.Clone(prev.Conditions)}
 		set := func(typ string, ok bool, reason, msg string) {
 			s := metav1.ConditionFalse
 			if ok {
