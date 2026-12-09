@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,7 +26,8 @@ import (
 const (
 	managedByLabel = "app.kubernetes.io/managed-by"
 	managedBy      = "tailnet-console"
-	maxListItems   = 16 // sources, ports and prefixes, as the CRD allows
+	maxListItems   = 16  // sources and ports, as the CRD allows
+	maxPrefixes    = 512 // target prefixes, as the CRD allows
 	// everyone is the one recipient that is not a person or a group: every person signed in to
 	// the tailnet. A Tailnet must permit it in policy.grantSourceAllowlist.
 	everyone = "autogroup:member"
@@ -328,7 +330,7 @@ func parsePrefixes(v string, site []string) ([]tnv1.GatewayPrefix, string) {
 		}
 	}
 	var out []tnv1.GatewayPrefix
-	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' }) {
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
 		p, err := netip.ParsePrefix(f)
 		if !strings.Contains(f, "/") {
 			var a netip.Addr
@@ -347,8 +349,8 @@ func parsePrefixes(v string, site []string) ([]tnv1.GatewayPrefix, string) {
 		}
 	}
 	slices.Sort(out)
-	if len(out) == 0 || len(out) > maxListItems {
-		return nil, fmt.Sprintf("Give 1 to %d addresses or prefixes inside the site.", maxListItems)
+	if len(out) == 0 || len(out) > maxPrefixes {
+		return nil, fmt.Sprintf("Give 1 to %d addresses or prefixes inside the site.", maxPrefixes)
 	}
 	return out, ""
 }

@@ -46,6 +46,9 @@ const (
 	// originsKey of the rendered ConfigMap holds what added each grant (policy.GrantOrigin, JSON).
 	// A fragment ConfigMap has none.
 	originsKey = "origins"
+	// maxRenderBytes bounds the rendered policy and its origin record together, below the 1 MiB
+	// of a ConfigMap (rule 5 of the TailnetGrant rule in grants.go).
+	maxRenderBytes = 900 << 10
 	// roleLabel tells the operator's ConfigMaps apart (dns hosts file vs rendered policy) so one
 	// feature switching off never deletes the other's output.
 	roleLabel        = "tsunaro.io/role"
@@ -232,6 +235,22 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 		setCond(&t.Status.Conditions, t.Generation, "SpokesReady", s, reason, msg)
 	}
 	rendered, origins, sum, err := policy.RenderOrigins([]byte(base), in, fragments)
+	if err == nil && renderSize(rendered, origins) > maxRenderBytes && len(in.Grants) > 0 {
+		bare := in
+		bare.Grants = nil
+		if out, o, _, bareErr := policy.RenderOrigins([]byte(base), bare, fragments); bareErr == nil && renderSize(out, o) <= maxRenderBytes {
+			// ponytail: one render per left-out grant; a bisection would need log2(n) renders.
+			for err == nil && renderSize(rendered, origins) > maxRenderBytes {
+				size := renderSize(rendered, origins)
+				g := in.Grants[len(in.Grants)-1]
+				in.Grants = in.Grants[:len(in.Grants)-1]
+				run.verdicts[g.Name] = grantVerdict{reason: "PolicyTooLarge", message: fmt.Sprintf(
+					"with this grant the rendered policy of Tailnet %s and its origin record take %d KiB, more than the limit of %d KiB; the youngest grants are left out first, and this grant is rendered once it fits",
+					tn.Name, size>>10, maxRenderBytes>>10)}
+				rendered, origins, sum, err = policy.RenderOrigins([]byte(base), in, fragments)
+			}
+		}
+	}
 	if err != nil {
 		reason := "BaseInvalid"
 		switch {
@@ -650,6 +669,13 @@ func (r *TailnetPolicyReconciler) observeNodes(ctx context.Context, tn *tnv1.Tai
 		return nil
 	}
 	return append([]headscale.Node{}, nodes...)
+}
+
+// renderSize is what publishRender writes into the rendered ConfigMap: the policy and the JSON of
+// its origin record.
+func renderSize(rendered []byte, origins []policy.GrantOrigin) int {
+	record, _ := json.Marshal(origins)
+	return len(rendered) + len(record)
 }
 
 func truncateList(ss []string, n int) []string {

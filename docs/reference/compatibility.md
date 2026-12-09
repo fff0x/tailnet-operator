@@ -20,6 +20,20 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## Larger grants and flow enforcement (v0.32.0)
+
+The CRDs `tailnetgrants` and `tailnetaccessrequests` raise the limit of `target.prefixes` from 16
+to 512. Apply the CRDs before you upgrade the operator; the console offers 512 addresses only
+with the new CRDs.
+
+- After a rollback the old CRD refuses to create or change a grant with more than 16 prefixes.
+  Existing grants stay rendered.
+- A grant that would make the rendered policy larger than 900 KiB reports
+  `Ready=False/PolicyTooLarge`. An older operator renders it and the write of the rendered
+  ConfigMap fails once it exceeds 1 MiB.
+- A gateway gets the new enforcer only with a new `spec.flowEnforcement.image`, which recreates its
+  Pod. An enforcer up to v0.31.0 stops mirroring at about 48 destinations in the node's filter.
+
 ## Node upstreams and policy rules (v0.31.0)
 
 Two CRDs change: `tailnetgateways` gains `dns.extraZones[].upstreamNodes`, and `tailnets` gains

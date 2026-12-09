@@ -222,6 +222,7 @@ equals the render. Otherwise it is `False` with the first reason that applies, i
 | `TargetUnknown` | The target tag is neither the tag of a bound `TailnetIngress` nor an ingress tag of a merged fragment. | Correct the tag, or wait for the hub to merge the spoke fragment. |
 | `TargetOutsideSites` | A target prefix lies in no unblocked `TailnetSite`; the message names the prefixes. | Declare the network as a site, or resolve the `RouteConflict` of the site. |
 | `SourceNotAllowed` | A source is `autogroup:member`, and `policy.grantSourceAllowlist` of the `Tailnet` does not contain it. Nothing is rendered for the grant. | Add the entry to the `Tailnet`, or name groups or persons. |
+| `PolicyTooLarge` | With this grant the rendered policy and its origin record would exceed 900 KiB; the message names the size. The younger grants are left out first, and this one is rendered once it fits. | Wait for older grants to expire, merge grants, or name prefixes instead of single hosts ([Limits](#limits)). |
 | `SourceGroupUnknown` | A source group is not declared in the base `groups`; the other sources are granted. | Declare the group in the base policy. |
 | `PolicyPending` | Rendered, but the live policy does not equal the render: mode `DryRun`, a rejected or failed write. | Read `PolicyApplied` on the `Tailnet`. |
 
@@ -230,6 +231,12 @@ Status messages, logs and metric labels never contain a user reference. Group na
 ## Limits
 
 - **TCP only.** A grant lists 1 to 16 TCP ports. UDP, ICMP and "all ports" are not available.
+- **Size.** A grant lists 1 to 512 prefixes. The rendered policy and its origin record of a
+  `Tailnet` share one ConfigMap and are at most 900 KiB together; a grant to 339 hosts takes about
+  16 KiB, so about 50 such grants fit beside a small base. While the render is larger, the operator
+  leaves out the youngest grant (`metadata.creationTimestamp`, then the name) and renders again.
+  A left-out grant reports `PolicyTooLarge` and is rendered once it fits; no older grant and no
+  expiry waits for it.
 - **One writer.** Only the `Tailnet` that owns the policy renders grants. On a spoke the grant
   reports `NotPolicyWriter`.
 - **No status without a `Tailnet`.** A grant whose `tailnetRef` names a missing `Tailnet` gets no

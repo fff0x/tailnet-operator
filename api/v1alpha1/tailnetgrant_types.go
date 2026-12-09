@@ -12,11 +12,11 @@ type GrantTarget struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^tag:[a-z][a-z0-9-]*$`
 	Tag string `json:"tag,omitempty"`
-	// Prefixes inside an unblocked TailnetSite of the same Tailnet. A /32 or /128 is a single
-	// host. One prefix outside every site blocks the whole grant (TargetOutsideSites).
+	// Prefixes inside an unblocked TailnetSite of the same Tailnet, at most 512. A /32 or /128 is
+	// a single host. One prefix outside every site blocks the whole grant (TargetOutsideSites).
 	// +optional
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:MaxItems=512
 	// +listType=set
 	Prefixes []GatewayPrefix `json:"prefixes,omitempty"`
 }
@@ -66,7 +66,7 @@ type TailnetGrantStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// Conditions: Ready. True/Granted when the grant is rendered and the live policy equals the
 	// render; otherwise False with NotPolicyWriter, Expired, ExpiryPending, TargetUnknown,
-	// TargetOutsideSites, SourceNotAllowed, SourceGroupUnknown or PolicyPending.
+	// TargetOutsideSites, SourceNotAllowed, PolicyTooLarge, SourceGroupUnknown or PolicyPending.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

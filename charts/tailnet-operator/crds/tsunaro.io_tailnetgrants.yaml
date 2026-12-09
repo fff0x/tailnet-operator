@@ -122,8 +122,8 @@ spec:
                 properties:
                   prefixes:
                     description: |-
-                      Prefixes inside an unblocked TailnetSite of the same Tailnet. A /32 or /128 is a single
-                      host. One prefix outside every site blocks the whole grant (TargetOutsideSites).
+                      Prefixes inside an unblocked TailnetSite of the same Tailnet, at most 512. A /32 or /128 is
+                      a single host. One prefix outside every site blocks the whole grant (TargetOutsideSites).
                     items:
                       description: |-
                         GatewayPrefix is a canonical, non-default subnet route. Network ownership and
@@ -139,7 +139,7 @@ spec:
                         rule: isCIDR(self) && !self.startsWith('::ffff:') && ['0.0.0.0/32',
                           '127.0.0.0/8', '224.0.0.0/4', '::/128', '::1/128', 'ff00::/8'].all(r,
                           !cidr(self).containsIP(cidr(r).ip()) && !cidr(r).containsCIDR(cidr(self)))
-                    maxItems: 16
+                    maxItems: 512
                     minItems: 1
                     type: array
                     x-kubernetes-list-type: set
@@ -168,7 +168,7 @@ spec:
                 description: |-
                   Conditions: Ready. True/Granted when the grant is rendered and the live policy equals the
                   render; otherwise False with NotPolicyWriter, Expired, ExpiryPending, TargetUnknown,
-                  TargetOutsideSites, SourceNotAllowed, SourceGroupUnknown or PolicyPending.
+                  TargetOutsideSites, SourceNotAllowed, PolicyTooLarge, SourceGroupUnknown or PolicyPending.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

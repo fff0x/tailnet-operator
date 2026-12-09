@@ -35,7 +35,13 @@ import (
 //  4. Ready is True/Granted when the grant is rendered and the live policy equals the render.
 //     Otherwise False with the first reason that applies: NotPolicyWriter, Expired (the live policy
 //     has dropped the grant) or ExpiryPending (not confirmed yet), TargetUnknown,
-//     TargetOutsideSites, SourceNotAllowed, SourceGroupUnknown, PolicyPending.
+//     TargetOutsideSites, SourceNotAllowed, RuleViolated, PolicyTooLarge, SourceGroupUnknown,
+//     PolicyPending.
+//  5. The rendered policy and its origin record of a Tailnet are together at most
+//     maxRenderBytes. While they are larger, the youngest rendered grant (creationTimestamp, then
+//     name) is left out and the policy rendered again. A left-out grant reports PolicyTooLarge and
+//     is rendered once it fits. No older grant and no expiry waits for a younger grant. When the
+//     policy does not fit without grants either, it is written as before.
 //
 // Status messages, logs and metric labels never name a user reference; group names are allowed.
 
@@ -97,7 +103,8 @@ func nextExpiry(now time.Time, grants []tnv1.TailnetGrant) time.Time {
 // fragmentTags the grant dst tags of the merged fragments, sitePrefixes the prefixes of the
 // unblocked sites, sourceAllowlist the Tailnet's policy.grantSourceAllowlist, rules its
 // policy.rules (nil: none). A grant that breaks a rule is not rendered, so it cannot stop the
-// write of every other grant.
+// write of every other grant. The rendered grants come oldest first (creationTimestamp, then
+// name), the order in which rule 5 keeps them.
 func resolveGrants(now time.Time, grants []tnv1.TailnetGrant, ingressTags, fragmentTags, sitePrefixes, sourceAllowlist []string, rules *policy.Rules) ([]policy.Grant, map[string]grantVerdict, time.Time) {
 	tags := map[string]bool{}
 	for _, t := range ingressTags {
@@ -114,8 +121,17 @@ func resolveGrants(now time.Time, grants []tnv1.TailnetGrant, ingressTags, fragm
 	}
 	var in []policy.Grant
 	verdicts := make(map[string]grantVerdict, len(grants))
+	order := make([]*tnv1.TailnetGrant, len(grants))
 	for i := range grants {
-		g := &grants[i]
+		order[i] = &grants[i]
+	}
+	slices.SortStableFunc(order, func(a, b *tnv1.TailnetGrant) int {
+		if c := a.CreationTimestamp.Compare(b.CreationTimestamp.Time); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	for _, g := range order {
 		v := grantVerdict{expired: grantExpired(now, g)}
 		v.reason, v.message = grantTarget(g, tags, sites)
 		if v.reason == "" && slices.Contains(g.Spec.Sources, everyoneSource) && !slices.Contains(sourceAllowlist, everyoneSource) {

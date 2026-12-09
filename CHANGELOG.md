@@ -4,8 +4,17 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Added
+
+- A `TailnetGrant` or `TailnetAccessRequest` lists up to 512 target prefixes instead of 16.
+- The rendered policy and its origin record of a `Tailnet` are at most 900 KiB. While they are
+  larger, the operator leaves out the youngest grant and reports `Ready=False/PolicyTooLarge` on
+  it; the grant is rendered once it fits. Before, a large render failed the write for every grant.
+
 ### Changed
 
+- The console takes up to 512 addresses of a site in a text area, separated by commas or line
+  breaks. Lists with more than eight entries are folded with their count.
 - The example base policy `deploy/examples/policy-base.jsonc` gives members ICMP only to tailnet
   nodes (`autogroup:member`, `autogroup:tagged`) instead of to `*`. The old grant broke the
   default `policy.rules`, so a copy of the example stopped every write once the rules were on. A

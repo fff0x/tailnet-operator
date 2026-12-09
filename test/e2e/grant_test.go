@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -162,8 +163,8 @@ func TestGrantLifecycle(t *testing.T) {
 	}
 }
 
-// TestGrantSiteTarget: a host inside a TailnetSite is granted; a host outside every site is not
-// rendered and reports TargetOutsideSites.
+// TestGrantSiteTarget: a host inside a TailnetSite is granted, and so is a grant of 512 site hosts;
+// a host outside every site is not rendered and reports TargetOutsideSites.
 func TestGrantSiteTarget(t *testing.T) {
 	for _, version := range versions {
 		t.Run(version, func(t *testing.T) {
@@ -174,7 +175,7 @@ func TestGrantSiteTarget(t *testing.T) {
 			site := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: name + "-branch"}}
 			site.Spec.TailnetRef.Name = name
 			site.Spec.Owner = "e2e"
-			site.Spec.Prefixes = []tnv1.GatewayPrefix{"198.51.100.0/24"}
+			site.Spec.Prefixes = []tnv1.GatewayPrefix{"198.51.100.0/24", "10.96.0.0/23"}
 			if err := kube.Create(ctx, site); err != nil {
 				t.Fatal(err)
 			}
@@ -187,9 +188,20 @@ func TestGrantSiteTarget(t *testing.T) {
 			const inside, outside = "grant-inside@example.com", "grant-outside@example.com"
 			in := createGrant(t, ctx, name+"-inside", name, inside, tnv1.GrantTarget{Prefixes: []tnv1.GatewayPrefix{"198.51.100.5/32"}}, nil, 22, 443)
 			out := createGrant(t, ctx, name+"-outside", name, outside, tnv1.GrantTarget{Prefixes: []tnv1.GatewayPrefix{"203.0.113.5/32"}}, nil, 22)
-			eventually(t, ctx, "site host granted, outside host not rendered", func() bool {
+			// The largest grant the CRD allows: 512 hosts of the site.
+			var many tnv1.GrantTarget
+			for i := range 512 {
+				many.Prefixes = append(many.Prefixes, tnv1.GatewayPrefix(fmt.Sprintf("10.96.%d.%d/32", i/256, i%256)))
+			}
+			big := createGrant(t, ctx, name+"-many", name, inside, many, nil, 5432)
+			eventually(t, ctx, "site hosts granted, outside host not rendered", func() bool {
 				live := livePolicy(t, ctx, hs)
-				return strings.Contains(live, inside) && strings.Contains(live, `"198.51.100.5/32"`) &&
+				for _, p := range many.Prefixes {
+					if !strings.Contains(live, `"`+string(p)+`"`) {
+						return false
+					}
+				}
+				return strings.Contains(live, inside) && strings.Contains(live, `"198.51.100.5/32"`) && grantIs(t, ctx, big.Name, "Granted") &&
 					grantIs(t, ctx, in.Name, "Granted") && grantIs(t, ctx, out.Name, "TargetOutsideSites") && policyInSync(t, ctx, name)
 			})
 			if live := livePolicy(t, ctx, hs); strings.Contains(live, outside) || strings.Contains(live, "203.0.113.5") {

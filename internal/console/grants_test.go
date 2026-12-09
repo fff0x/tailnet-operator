@@ -2,6 +2,8 @@ package console
 
 import (
 	"context"
+	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -537,7 +539,7 @@ func TestGrantForms(t *testing.T) {
 			[]string{"apps/wiki", "tag:api-zeta-2", "tag:many-zeta-3"}},
 		{"advanced form, known ports", "/requests/new?mode=advanced&target=lab/ingress/apps/wiki", uma, nil, []string{"2. Access to", "Choose a target from the list."}},
 		{"advanced form, site", "/requests/new?mode=advanced&target=lab/site/office", uma,
-			[]string{`name="prefixes" value="10.20.0.0/16"`, `id="ports" name="ports" value=""`, siteNote, `name="mode" value="advanced"`}, []string{`type="checkbox"`}},
+			[]string{`name="prefixes" rows="4" required>10.20.0.0/16</textarea>`, `id="ports" name="ports" value=""`, siteNote, `name="mode" value="advanced"`}, []string{`type="checkbox"`}},
 		{"advanced form, no port", "/requests/new?mode=advanced&target=lab/spoke/tag:db-zeta-1", uma,
 			[]string{`id="ports" name="ports" value=""`, "The target has no known port."}, []string{`type="checkbox"`}},
 		{"admin form", "/grants/new?target=lab/ingress/apps/wiki&people=um", ada,
@@ -569,7 +571,7 @@ func TestGrantForms(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("advanced request outside the site: %d", resp.StatusCode)
 	}
-	contains(t, "error in the advanced form", string(body), []string{"outside the site", `name="mode" value="advanced"`, `name="prefixes" value="10.99.0.1"`, `value="22"`}, nil)
+	contains(t, "error in the advanced form", string(body), []string{"outside the site", `name="mode" value="advanced"`, `name="prefixes" rows="4" required>10.99.0.1</textarea>`, `value="22"`}, nil)
 	// A port that is not ticked is not in the request.
 	c.expect(t, "request without port 22", c.post(t, "/requests", uma,
 		url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"443"}, "duration": {"8h"}}), http.StatusSeeOther)
@@ -621,4 +623,54 @@ func manyPeople(n int) string {
 	}
 	b.WriteString("]")
 	return b.String()
+}
+
+func hosts(n int, sep string) string {
+	var hs []string
+	for i := range n {
+		hs = append(hs, fmt.Sprintf("10.20.%d.%d", i/250, i%250+1))
+	}
+	return strings.Join(hs, sep)
+}
+
+// A site grant takes up to 512 addresses, separated by commas or line breaks. One with 339 hosts
+// for everyone goes through the form, its confirmation and the four-eyes request, and the lists
+// fold it.
+func TestGrantManyPrefixes(t *testing.T) {
+	site := []string{"10.20.0.0/16"}
+	if ps, msg := parsePrefixes(hosts(512, "\r\n"), site); len(ps) != 512 || msg != "" {
+		t.Fatalf("512 addresses: %d, %q", len(ps), msg)
+	}
+	if _, msg := parsePrefixes(hosts(513, ","), site); !strings.Contains(msg, "1 to 512") {
+		t.Fatalf("513 addresses: %q", msg)
+	}
+	if ps, _ := parsePrefixes("10.20.0.1,\n10.20.0.2\t10.20.0.0/30 ", site); len(ps) != 3 {
+		t.Fatalf("mixed separators: %v", ps)
+	}
+
+	c := newRequestConsole(t, true)
+	c.permitEveryone(t, true)
+	uma, ada, bea := c.as(t, "uma", false), c.as(t, "ada", true), c.as(t, "bea", true)
+	form := url.Values{"target": {"lab/site/office"}, "prefixes": {hosts(339, "\r\n")}, "ports": {"5432"}, "sources": {everyone}, "duration": {"8h"}}
+	resp := c.post(t, "/grants", ada, form)
+	body, _ := io.ReadAll(resp.Body)
+	contains(t, "confirmation page", string(body), []string{"<details><summary>339 entries</summary>", "<code>10.20.1.89/32</code>"}, nil)
+	hidden := regexp.MustCompile(`name="prefixes" value="([^"]*)"`).FindStringSubmatch(string(body))
+	if resp.StatusCode != http.StatusOK || hidden == nil || len(c.requests(t)) != 0 {
+		t.Fatalf("confirmation page: %d, %d requests", resp.StatusCode, len(c.requests(t)))
+	}
+	form.Set("prefixes", html.UnescapeString(hidden[1]))
+	form.Set("confirm", "yes")
+	c.expect(t, "confirmed", c.post(t, "/grants", ada, form), http.StatusSeeOther)
+	req := c.latest(t)
+	if len(req.Spec.Target.Prefixes) != 339 {
+		t.Fatalf("request names %d prefixes", len(req.Spec.Target.Prefixes))
+	}
+	contains(t, "requests", c.page(t, "/requests", bea), []string{"<details><summary>339 entries</summary>"}, nil)
+	c.expect(t, "approval", c.post(t, "/requests/"+req.Name+"/approve", bea, nil), http.StatusSeeOther)
+	if gs := c.consoleGrants(t); len(gs) != 1 || len(gs[0].Spec.Target.Prefixes) != 339 {
+		t.Fatalf("grants %+v", gs)
+	}
+	contains(t, "grants", c.page(t, "/grants", ada), []string{"<details><summary>339 entries</summary>"}, nil)
+	c.page(t, "/access", uma)
 }

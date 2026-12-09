@@ -46,8 +46,8 @@
     {{if $.Body.Self}}<input type="hidden" name="mode" value="{{$.Body.Form.Mode}}">{{end}}
     {{if .Site}}
     <label for="prefixes">Addresses or prefixes inside the site</label>
-    <input id="prefixes" name="prefixes" value="{{$.Body.Form.Prefixes}}" required>
-    <p class="form__hint">Comma-separated, within {{range $i, $p := .Site}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}.</p>
+    <textarea id="prefixes" name="prefixes" rows="4" required>{{$.Body.Form.Prefixes}}</textarea>
+    <p class="form__hint">Separated by commas or line breaks, at most 512, within {{range $i, $p := .Site}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}.</p>
     {{template "site"}}
     {{end}}
     {{if $.Body.Ports}}

@@ -168,7 +168,7 @@ TailnetAccessRequestSpec is what a person asked for. The console writes it once;
 | `tailnetRef` | object | yes | TailnetRef selects a cluster-scoped Tailnet by name. |
 | `tailnetRef.name` | string | yes |  |
 | `target` | object | no | GrantTarget is what a TailnetGrant gives access to: one ingress node by tag, or hosts and networks inside a TailnetSite by prefix. |
-| `target.prefixes[]` | []string | no | Prefixes inside an unblocked TailnetSite of the same Tailnet. A /32 or /128 is a single host. One prefix outside every site blocks the whole grant (TargetOutsideSites). Items 1–16. |
+| `target.prefixes[]` | []string | no | Prefixes inside an unblocked TailnetSite of the same Tailnet, at most 512. A /32 or /128 is a single host. One prefix outside every site blocks the whole grant (TargetOutsideSites). Items 1–512. |
 | `target.tag` | string | no | Tag of a TailnetIngress bound to the same Tailnet (TailnetIngress.status.tag), or an ingress tag a merged spoke fragment grants to. An unknown tag is never rendered (TargetUnknown). Max length 63. |
 
 ### Status
@@ -357,7 +357,7 @@ TailnetGrantSpec gives people or policy groups TCP access to one target, permane
 | `tailnetRef` | object | yes | TailnetRef selects a cluster-scoped Tailnet by name. |
 | `tailnetRef.name` | string | yes |  |
 | `target` | object | yes | GrantTarget is what a TailnetGrant gives access to: one ingress node by tag, or hosts and networks inside a TailnetSite by prefix. |
-| `target.prefixes[]` | []string | no | Prefixes inside an unblocked TailnetSite of the same Tailnet. A /32 or /128 is a single host. One prefix outside every site blocks the whole grant (TargetOutsideSites). Items 1–16. |
+| `target.prefixes[]` | []string | no | Prefixes inside an unblocked TailnetSite of the same Tailnet, at most 512. A /32 or /128 is a single host. One prefix outside every site blocks the whole grant (TargetOutsideSites). Items 1–512. |
 | `target.tag` | string | no | Tag of a TailnetIngress bound to the same Tailnet (TailnetIngress.status.tag), or an ingress tag a merged spoke fragment grants to. An unknown tag is never rendered (TargetUnknown). Max length 63. |
 
 ### Status
@@ -366,7 +366,7 @@ TailnetGrantStatus reports whether the grant is in the live policy.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `conditions[]` | []object | no | Conditions: Ready. True/Granted when the grant is rendered and the live policy equals the render; otherwise False with NotPolicyWriter, Expired, ExpiryPending, TargetUnknown, TargetOutsideSites, SourceNotAllowed, SourceGroupUnknown or PolicyPending. |
+| `conditions[]` | []object | no | Conditions: Ready. True/Granted when the grant is rendered and the live policy equals the render; otherwise False with NotPolicyWriter, Expired, ExpiryPending, TargetUnknown, TargetOutsideSites, SourceNotAllowed, PolicyTooLarge, SourceGroupUnknown or PolicyPending. |
 | `conditions[].lastTransitionTime` | string | yes | lastTransitionTime is the last time the condition transitioned from one status to another. This should be when the underlying condition changed. If that is not known, then using the time when the API field changed is acceptable. Format `date-time`. |
 | `conditions[].message` | string | yes | message is a human readable message indicating details about the transition. This may be an empty string. Max length 32768. |
 | `conditions[].observedGeneration` | integer | no | observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance. Range ≥ 0. Format `int64`. |

@@ -152,7 +152,7 @@ func TestAdmission(t *testing.T) {
 		site.Object["spec"].(map[string]any)["target"] = map[string]any{"prefixes": []any{"203.0.113.5/32", "2001:db8::/64"}}
 		delete(site.Object["spec"].(map[string]any), "expiresAt")
 		accept(t, site)
-		// Upper bounds: 16 sources, ports and prefixes, and port 65535.
+		// Upper bounds: 16 sources and ports, 512 prefixes, and port 65535.
 		many := func(n int, item func(int) any) []any {
 			out := make([]any, n)
 			for i := range out {
@@ -162,22 +162,23 @@ func TestAdmission(t *testing.T) {
 		}
 		source := func(i int) any { return fmt.Sprintf("user-%d@", i) }
 		port := func(i int) any { return int64(65535 - i) }
-		prefix := func(i int) any { return fmt.Sprintf("203.0.113.%d/32", i) }
+		prefix := func(i int) any { return fmt.Sprintf("10.0.%d.%d/32", i>>8, i&255) }
 		for _, tc := range []struct {
 			name string
+			max  int
 			set  func(spec map[string]any, n int)
 		}{
-			{"sources", func(spec map[string]any, n int) { spec["sources"] = many(n, source) }},
-			{"ports", func(spec map[string]any, n int) { spec["ports"] = many(n, port) }},
-			{"prefixes", func(spec map[string]any, n int) { spec["target"] = map[string]any{"prefixes": many(n, prefix)} }},
+			{"sources", 16, func(spec map[string]any, n int) { spec["sources"] = many(n, source) }},
+			{"ports", 16, func(spec map[string]any, n int) { spec["ports"] = many(n, port) }},
+			{"prefixes", 512, func(spec map[string]any, n int) { spec["target"] = map[string]any{"prefixes": many(n, prefix)} }},
 		} {
 			full := templates["tailnetgrant"].DeepCopy()
-			tc.set(full.Object["spec"].(map[string]any), 16)
+			tc.set(full.Object["spec"].(map[string]any), tc.max)
 			accept(t, full)
 			over := templates["tailnetgrant"].DeepCopy()
-			tc.set(over.Object["spec"].(map[string]any), 17)
+			tc.set(over.Object["spec"].(map[string]any), tc.max+1)
 			if err := c.Create(ctx, over, client.DryRunAll); !apierrors.IsInvalid(err) {
-				t.Fatalf("17 %s accepted: %v", tc.name, err)
+				t.Fatalf("%d %s accepted: %v", tc.max+1, tc.name, err)
 			}
 		}
 		high := templates["tailnetgrant"].DeepCopy()

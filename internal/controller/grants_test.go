@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -387,5 +388,71 @@ func TestGrantsApplyWithoutKey(t *testing.T) {
 	h.reconcile()
 	if c := h.ready("active"); c == nil || c.Reason != "PolicyPending" {
 		t.Fatalf("grant: %+v", c)
+	}
+}
+
+// Rule 5: 45 grants of 512 hosts each do not fit into one ConfigMap. The youngest are left out with
+// PolicyTooLarge, every older one stays rendered, and an expiry makes room for the oldest left out.
+func TestGrantsPolicyTooLarge(t *testing.T) {
+	const n = 45
+	var grants []tnv1.TailnetGrant
+	for i := range n {
+		var ps []string
+		for j := range 512 {
+			ps = append(ps, fmt.Sprintf("10.%d.%d.%d/32", i, j/256, j%256))
+		}
+		expires := time.Duration(0)
+		if i == 0 {
+			expires = time.Hour
+		}
+		g := grantFixture(fmt.Sprintf("g%02d", i), expires, prefixes(ps...))
+		g.CreationTimestamp = metav1.NewTime(grantClock.Add(time.Duration(i-n) * time.Minute))
+		grants = append(grants, g)
+	}
+	h := newGrantHarness(t, "DryRun", "base", grants...)
+	if err := h.c.Create(context.Background(), siteFixture("dc", "corp", grantClock.Add(-24*time.Hour), []string{"tag:fabric"}, "10.0.0.0/8")); err != nil {
+		t.Fatal(err)
+	}
+	host := func(i int) string { return fmt.Sprintf(`"10.%d.0.0/32"`, i) }
+	check := func() int {
+		t.Helper()
+		var cm corev1.ConfigMap
+		if err := h.c.Get(context.Background(), types.NamespacedName{Namespace: "operator", Name: "base-rendered"}, &cm); err != nil {
+			t.Fatal(err)
+		}
+		if size := len(cm.Data[policyKey]) + len(cm.Data[originsKey]); size > maxRenderBytes {
+			t.Fatalf("rendered ConfigMap holds %d bytes, more than %d", size, maxRenderBytes)
+		}
+		first := -1
+		for i := 1; i < n; i++ {
+			c := h.ready(grants[i].Name)
+			left := c.Reason == "PolicyTooLarge"
+			if left && first < 0 {
+				first = i
+			}
+			if left != (first >= 0) || left == strings.Contains(cm.Data[policyKey], host(i)) {
+				t.Fatalf("grant %d: %s/%s, rendered %v, first left out %d", i, c.Reason, c.Message, !left, first)
+			}
+		}
+		if first < 0 {
+			t.Fatal("no grant left out")
+		}
+		return first
+	}
+	h.reconcile()
+	first := check()
+	if c := h.ready("g00"); c.Reason != "PolicyPending" || !strings.Contains(h.rendered(), host(0)) {
+		t.Fatalf("oldest grant: %+v", c)
+	}
+	if c := h.ready(grants[first].Name); !strings.Contains(c.Message, "900 KiB") {
+		t.Fatalf("message does not name the limit: %s", c.Message)
+	}
+	h.now = grantClock.Add(time.Hour)
+	h.reconcile()
+	if after := check(); after != first+1 {
+		t.Fatalf("after the expiry the first left-out grant is %d, want %d", after, first+1)
+	}
+	if strings.Contains(h.rendered(), host(0)) {
+		t.Fatal("expired grant still rendered")
 	}
 }

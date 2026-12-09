@@ -141,7 +141,7 @@ func TestGrantPagesEscapeAndLog(t *testing.T) {
 			`href="/grants/new?target=lab%2Fsite%2Foffice"`},
 		"/grants/new?target=lab/ingress/apps/wiki": {`name="ports" value="443" checked> 443 · web`, "Alice A · alice@example.com", "group:staff",
 			"Choose another target"},
-		"/grants/new?target=lab/site/office": {`name="prefixes" value="10.20.0.0/16"`, `id="ports" name="ports" value=""`},
+		"/grants/new?target=lab/site/office": {`name="prefixes" rows="4" required>10.20.0.0/16</textarea>`, `id="ports" name="ports" value=""`},
 		"/audit":                             {"intact", "grant.create", testName, "&lt;img src=x", ` data-grant="console-`},
 	}
 	for path, wants := range pages {

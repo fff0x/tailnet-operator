@@ -1,4 +1,4 @@
-{{define "list"}}{{range $i, $v := .}}{{if $i}}<br>{{end}}<code>{{$v}}</code>{{else}}<span class="muted">—</span>{{end}}{{end}}
+{{define "list"}}{{$long := gt (len .) 8}}{{if $long}}<details><summary>{{len .}} entries</summary>{{end}}{{range $i, $v := .}}{{if $i}}<br>{{end}}<code>{{$v}}</code>{{else}}<span class="muted">—</span>{{end}}{{if $long}}</details>{{end}}{{end}}
 {{define "content"}}
 <div class="heading">
   <h1>Requests</h1>
