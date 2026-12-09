@@ -75,3 +75,40 @@ func FromMatches(matches []filter.Match) Plan {
 	}
 	return p
 }
+
+// Targets are the destination networks of a Rule that share one inclusive TCP port range, as
+// disjoint, ascending ranges. All is true when they cover the whole address family.
+type Targets struct {
+	First, Last uint16
+	Nets        []netipx.IPRange
+	All         bool
+}
+
+// targets groups the destinations of r by port range, in the order the ranges first appear. A
+// connection matches r exactly when its target address lies in Nets of a group and its target
+// port in that group's range.
+func (r Rule) targets() []Targets {
+	type ports struct{ first, last uint16 }
+	builders := map[ports]*netipx.IPSetBuilder{}
+	var order []ports
+	for _, d := range r.Dsts {
+		k := ports{d.First, d.Last}
+		if builders[k] == nil {
+			builders[k] = &netipx.IPSetBuilder{}
+			order = append(order, k)
+		}
+		builders[k].AddPrefix(d.Net)
+	}
+	out := make([]Targets, 0, len(order))
+	for _, k := range order {
+		// IPSet drops an invalid prefix and reports it; dropping only narrows what passes.
+		set, _ := builders[k].IPSet()
+		nets := set.Ranges()
+		all := len(nets) == 1 && nets[0] == netipx.RangeOfPrefix(netip.PrefixFrom(nets[0].From(), 0))
+		if all {
+			nets = nil
+		}
+		out = append(out, Targets{First: k.first, Last: k.last, Nets: nets, All: all})
+	}
+	return out
+}

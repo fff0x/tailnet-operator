@@ -5,10 +5,11 @@ package enforce
 import (
 	"encoding/binary"
 	"fmt"
-	"net/netip"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
+	"github.com/mdlayher/netlink"
+	"go4.org/netipx"
 	"golang.org/x/sys/unix"
 )
 
@@ -17,6 +18,8 @@ const (
 	TableName = "tsunaro_enforce"
 	// tunnel is the interface of kernel-mode tailscaled.
 	tunnel = "tailscale0"
+	// netlinkBuffer is the send and receive buffer of the netlink socket.
+	netlinkBuffer = 32 << 20
 )
 
 // Apply replaces the table with the rules of p in one netlink batch: the kernel swaps the old
@@ -30,11 +33,23 @@ const (
 // jump. A packet that conntrack assigns to no connection matches neither jump, too; it cannot
 // belong to a forwarded connection, because the gateway forwards with source NAT.
 //
-// ponytail: one rule per destination, evaluated in order, so the cost per packet is linear in the
-// number of destinations of the node's filter. The upgrade path is a verdict map keyed by
-// destination and port per source set.
+// Each filter rule becomes one set of sources and, per port range of its destinations, one set of
+// target networks and one rule in each chain. The kernel looks addresses up in the sets, so the
+// number of destinations hardly changes the cost per packet.
+//
+// ponytail: the chains are evaluated in order, so the cost per packet grows with the number of
+// filter rules and port ranges, and every set and rule is one message of about 1.5 KiB that the
+// receive buffer of the netlink socket must hold. The upgrade path is to merge filter rules with
+// the same destinations.
 func Apply(p Plan) error {
-	c, err := nftables.New()
+	// Large buffers keep the kernel's answers to a big batch; with CAP_NET_ADMIN the size is
+	// forced, otherwise net.core.rmem_max and wmem_max cap it. A refused size is not an error:
+	// the batch may still fit.
+	c, err := nftables.New(nftables.WithSockOptions(func(nc *netlink.Conn) error {
+		_ = nc.SetReadBuffer(netlinkBuffer)
+		_ = nc.SetWriteBuffer(netlinkBuffer)
+		return nil
+	}))
 	if err != nil {
 		return err
 	}
@@ -74,47 +89,42 @@ func Apply(p Plan) error {
 		}
 		var sources *nftables.Set
 		if !r.Any {
-			sources = &nftables.Set{Table: t, Name: fmt.Sprintf("src%d", i), KeyType: key, Interval: true}
-			var elements []nftables.SetElement
-			for _, s := range r.Srcs {
-				elements = append(elements, nftables.SetElement{Key: s.From().AsSlice()})
-				// The interval ends before the next address; the last address of the family has none.
-				if end := s.To().Next(); end.IsValid() {
-					elements = append(elements, nftables.SetElement{Key: end.AsSlice(), IntervalEnd: true})
-				}
-			}
-			if err := c.AddSet(sources, elements); err != nil {
+			if sources, err = addSet(c, t, fmt.Sprintf("src%d", i), key, r.Srcs); err != nil {
 				return err
 			}
 		}
-		// peer is the tailnet side of the packet, target the side behind the gateway.
-		rule := func(chain *nftables.Chain, peerOffset, targetOffset, portOffset uint32, d Dst) {
-			exprs := []expr.Any{
-				&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
-				&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{family}},
-			}
-			if sources != nil {
-				exprs = append(exprs,
-					&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: peerOffset, Len: size},
-					&expr.Lookup{SourceRegister: 1, SetName: sources.Name, SetID: sources.ID})
-			}
-			if d.Net.Bits() > 0 {
-				exprs = append(exprs, &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: targetOffset, Len: size})
-				if d.Net.Bits() < int(size)*8 {
-					exprs = append(exprs, &expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: size, Mask: mask(d.Net), Xor: make([]byte, size)})
+		for j, g := range r.targets() {
+			var targets *nftables.Set
+			if !g.All {
+				if targets, err = addSet(c, t, fmt.Sprintf("dst%d_%d", i, j), key, g.Nets); err != nil {
+					return err
 				}
-				exprs = append(exprs, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: d.Net.Addr().AsSlice()})
 			}
-			if d.First != 0 || d.Last != 0xffff {
-				exprs = append(exprs,
-					&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: portOffset, Len: 2},
-					&expr.Range{Op: expr.CmpOpEq, Register: 1, FromData: binary.BigEndian.AppendUint16(nil, d.First), ToData: binary.BigEndian.AppendUint16(nil, d.Last)})
+			// peer is the tailnet side of the packet, target the side behind the gateway.
+			rule := func(chain *nftables.Chain, peerOffset, targetOffset, portOffset uint32) {
+				exprs := []expr.Any{
+					&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
+					&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{family}},
+				}
+				if g.First != 0 || g.Last != 0xffff {
+					exprs = append(exprs,
+						&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: portOffset, Len: 2},
+						&expr.Range{Op: expr.CmpOpEq, Register: 1, FromData: binary.BigEndian.AppendUint16(nil, g.First), ToData: binary.BigEndian.AppendUint16(nil, g.Last)})
+				}
+				for _, s := range []struct {
+					set    *nftables.Set
+					offset uint32
+				}{{sources, peerOffset}, {targets, targetOffset}} {
+					if s.set != nil {
+						exprs = append(exprs,
+							&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: s.offset, Len: size},
+							&expr.Lookup{SourceRegister: 1, SetName: s.set.Name, SetID: s.set.ID})
+					}
+				}
+				c.AddRule(&nftables.Rule{Table: t, Chain: chain, Exprs: append(exprs, &expr.Verdict{Kind: expr.VerdictAccept})})
 			}
-			c.AddRule(&nftables.Rule{Table: t, Chain: chain, Exprs: append(exprs, &expr.Verdict{Kind: expr.VerdictAccept})})
-		}
-		for _, d := range r.Dsts {
-			rule(original, srcOffset, dstOffset, 2, d) // saddr in sources, daddr and dport the target
-			rule(reply, dstOffset, srcOffset, 0, d)    // daddr in sources, saddr and sport the target
+			rule(original, srcOffset, dstOffset, 2) // saddr in sources, daddr and dport the target
+			rule(reply, dstOffset, srcOffset, 0)    // daddr in sources, saddr and sport the target
 		}
 	}
 	for _, chain := range []*nftables.Chain{original, reply} {
@@ -129,10 +139,28 @@ func Apply(p Plan) error {
 	return c.Flush()
 }
 
-func mask(p netip.Prefix) []byte {
-	m := make([]byte, p.Addr().BitLen()/8)
-	for i := 0; i < p.Bits(); i++ {
-		m[i/8] |= 0x80 >> (i % 8)
+// setChunk bounds the elements of one netlink message; a message must fit the socket buffer.
+const setChunk = 512
+
+// addSet adds an interval set of the ranges to the batch, in messages of at most setChunk
+// elements. Each range ends before the next address; the last address of the family has no end.
+func addSet(c *nftables.Conn, t *nftables.Table, name string, key nftables.SetDatatype, ranges []netipx.IPRange) (*nftables.Set, error) {
+	s := &nftables.Set{Table: t, Name: name, KeyType: key, Interval: true}
+	var elements []nftables.SetElement
+	for _, r := range ranges {
+		elements = append(elements, nftables.SetElement{Key: r.From().AsSlice()})
+		if end := r.To().Next(); end.IsValid() {
+			elements = append(elements, nftables.SetElement{Key: end.AsSlice(), IntervalEnd: true})
+		}
 	}
-	return m
+	first := elements[:min(setChunk, len(elements))]
+	if err := c.AddSet(s, first); err != nil {
+		return nil, err
+	}
+	for rest := elements[len(first):]; len(rest) > 0; rest = rest[min(setChunk, len(rest)):] {
+		if err := c.SetAddElements(s, rest[:min(setChunk, len(rest))]); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }

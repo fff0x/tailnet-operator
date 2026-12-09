@@ -4,6 +4,7 @@ package enforce
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -79,6 +80,43 @@ func TestApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules(map[string]int{"forward": 2, "original": 2, "reply": 2})
+
+	// Hundreds of destinations: one set and one rule per chain each. Spaced addresses keep every
+	// destination a range of its own; the old layout stopped answering at about 48.
+	spaced := func(n int, f func(int) string) []Dst {
+		var out []Dst
+		for i := 0; i < n; i++ {
+			out = append(out, Dst{netip.MustParsePrefix(f(i)), 5432, 5432})
+		}
+		return out
+	}
+	big := Plan{Rules: []Rule{
+		{Srcs: []netipx.IPRange{r("100.64.0.1-100.64.0.1")}, Dsts: spaced(512, func(i int) string { return fmt.Sprintf("10.1.%d.%d/32", i>>7, 2*(i&127)) })},
+		{V6: true, Srcs: []netipx.IPRange{r("fd7a:115c:a1e0::1-fd7a:115c:a1e0::1")}, Dsts: spaced(64, func(i int) string { return fmt.Sprintf("2001:db8::%x/128", 2*i+1) })},
+	}}
+	for i := 0; i < 8; i++ {
+		big.Rules = append(big.Rules, Rule{Srcs: []netipx.IPRange{r(fmt.Sprintf("100.64.1.%d-100.64.1.%d", i, i))},
+			Dsts: []Dst{{netip.MustParsePrefix(fmt.Sprintf("192.0.2.%d/32", i)), 443, 443}}})
+	}
+	if err := Apply(big); err != nil {
+		t.Fatal(err)
+	}
+	rules(map[string]int{"forward": 2, "original": 12, "reply": 12})
+	c, err := nftables.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: TableName}
+	for name, want := range map[string]int{"dst0_0": 1024, "dst1_0": 128, "src0": 2, "dst9_0": 2} {
+		set, err := c.GetSetByName(table, name)
+		if err != nil {
+			t.Fatalf("set %s: %v", name, err)
+		}
+		elements, err := c.GetSetElements(set)
+		if err != nil || len(elements) != want {
+			t.Fatalf("set %s: %d elements (%v), want %d", name, len(elements), err, want)
+		}
+	}
 }
 
 // namespace is a goroutine on a thread with a network namespace of its own.
@@ -291,4 +329,34 @@ func TestForwardedConnections(t *testing.T) {
 	}
 	reset("nothing allowed", keptPeer, true)
 	carries("nothing allowed, from the LAN", fromLAN, atPeer)
+
+	// The target is the last of 339 destinations of one rule. Dropping it alone ends the
+	// connection; the other 338 destinations do not let it through.
+	many := func(withTarget bool) Plan {
+		r := Rule{Srcs: []netipx.IPRange{netipx.RangeOfPrefix(netip.MustParsePrefix(peer + "/32"))}}
+		for i := 0; i < 338; i++ {
+			r.Dsts = append(r.Dsts, Dst{netip.MustParsePrefix(fmt.Sprintf("10.9.%d.%d/32", i>>7, 2*(i&127))), 8082, 8082})
+		}
+		if withTarget {
+			r.Dsts = append(r.Dsts, Dst{netip.MustParsePrefix(target + "/32"), 8082, 8082})
+		}
+		return Plan{Rules: []Rule{r}}
+	}
+	wide := listen(server, target+":8082")
+	if err := Apply(many(true)); err != nil {
+		t.Fatal(err)
+	}
+	widePeer, wideTarget := connect(client, wide)
+	carries("339 destinations", widePeer, wideTarget)
+	if err := Apply(many(false)); err != nil {
+		t.Fatal(err)
+	}
+	reset("target dropped from 339 destinations", widePeer, true)
+	silent("target dropped from 339 destinations, at the target", wideTarget)
+	if conn, err := dial(client, wide.Addr().String()); !errors.Is(err, syscall.ECONNREFUSED) {
+		if err == nil {
+			conn.Close()
+		}
+		t.Fatalf("new connection after the target was dropped: %v, want refused", err)
+	}
 }

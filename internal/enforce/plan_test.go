@@ -75,3 +75,50 @@ func TestFromMatches(t *testing.T) {
 		})
 	}
 }
+
+// The rule: grouping by port range allows a target address and port exactly when one
+// destination of the rule allows them.
+func TestTargetsMatchDestinations(t *testing.T) {
+	for name, r := range map[string]Rule{
+		"overlapping prefixes and two port ranges": {Dsts: []Dst{
+			dst("10.0.0.0/24", 5432, 5432), dst("10.0.0.7/32", 5432, 5432), dst("10.0.0.0/30", 443, 443),
+			dst("10.0.1.0/25", 5432, 5432), dst("10.0.0.128/25", 8000, 8100), dst("10.0.2.9/32", 443, 443)}},
+		"whole family": {Dsts: []Dst{dst("0.0.0.0/0", 22, 22), dst("10.0.0.1/32", 0, 0xffff)}},
+		"ipv6":         {V6: true, Dsts: []Dst{dst("2001:db8::/120", 80, 81), dst("2001:db8::5/128", 443, 443), dst("2001:db8:1::/64", 80, 81)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			groups := r.targets()
+			addrs := []string{"10.0.0.0", "10.0.0.3", "10.0.0.4", "10.0.0.7", "10.0.0.127", "10.0.0.128", "10.0.0.255",
+				"10.0.1.0", "10.0.1.127", "10.0.1.128", "10.0.2.9", "10.0.2.10", "192.0.2.1", "0.0.0.0", "255.255.255.255"}
+			if r.V6 {
+				addrs = []string{"2001:db8::", "2001:db8::5", "2001:db8::ff", "2001:db8::100", "2001:db8:1::1", "2001:db8:2::", "::"}
+			}
+			for _, s := range addrs {
+				a := netip.MustParseAddr(s)
+				for _, port := range []uint16{0, 22, 80, 81, 82, 443, 5432, 7999, 8000, 8050, 8100, 8101, 0xffff} {
+					want := false
+					for _, d := range r.Dsts {
+						want = want || (d.Net.Contains(a) && d.First <= port && port <= d.Last)
+					}
+					got := false
+					for _, g := range groups {
+						in := g.All
+						for _, n := range g.Nets {
+							in = in || n.Contains(a)
+						}
+						got = got || (in && g.First <= port && port <= g.Last)
+					}
+					if got != want {
+						t.Fatalf("%s:%d: groups allow %t, destinations %t (groups %+v)", a, port, got, want, groups)
+					}
+				}
+			}
+		})
+	}
+	if g := (Rule{Dsts: []Dst{dst("0.0.0.0/0", 22, 22)}}).targets(); len(g) != 1 || !g[0].All || g[0].Nets != nil {
+		t.Fatalf("whole family = %+v", g)
+	}
+	if g := (Rule{Dsts: []Dst{dst("10.0.0.0/25", 1, 1), dst("10.0.0.128/25", 1, 1)}}).targets(); len(g) != 1 || len(g[0].Nets) != 1 || g[0].Nets[0].String() != "10.0.0.0-10.0.0.255" {
+		t.Fatalf("adjacent prefixes not merged: %+v", g)
+	}
+}

@@ -14,6 +14,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   binaries, the kind suites with the image pinned by digest. 0.28.0 stays the oldest tested
   version. The console's `providerID` still matches Headscale, whose `hscontrol/types/users.go` is
   the same in both releases.
+- The flow enforcer puts the target networks of a filter rule in one set per port range instead
+  of one rule per destination. Measured in a network namespace: a round trip through the
+  forward path takes 24 µs with 20679 destinations in 61 filter rules, against 15 µs without the
+  table; before, 2034 destinations took 358 µs. It writes sets in messages of at most 512
+  elements and asks for netlink buffers of 32 MiB. `github.com/google/nftables` is now v0.3.0,
+  which reports an overflowed receive buffer as an error.
 
 ### Fixed
 
@@ -21,6 +27,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   reconcile: every reconcile set it to the current time, also when the status stayed the same. The
   time now changes only when the status of the condition changes, not on a changed reason or
   message.
+- The flow enforcer of a gateway stopped at about 48 destinations in the node's packet filter:
+  the kernel's answers to the netlink batch overflowed the socket buffer, `Apply` waited for them
+  without end, the container `flow-enforcer` became not ready and later policy changes were not
+  mirrored. A gateway gets the fix only with a new `spec.flowEnforcement.image`, which recreates
+  its Pod.
 
 ## [0.31.0] - 2026-12-07
 
