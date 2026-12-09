@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-09
+
 ### Added
 
 - A `TailnetGrant` or `TailnetAccessRequest` lists up to 512 target prefixes instead of 16.
