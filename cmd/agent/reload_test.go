@@ -219,8 +219,14 @@ func TestRevokedL4ConnectionEnds(t *testing.T) {
 	if err := echo(kept); err != nil {
 		t.Fatalf("permitted connection closed with the revoked one: %v", err)
 	}
-	if got := metricValue(t, m, "tailnet_agent_connections_active", "", ""); got != 1 {
-		t.Fatalf("active connections = %v, want 1", got)
+	// The agent closes the revoked connection before it lowers the gauge, so the client can see
+	// the end first.
+	deadline := time.Now().Add(3 * time.Second)
+	for got := metricValue(t, m, "tailnet_agent_connections_active", "", ""); got != 1; got = metricValue(t, m, "tailnet_agent_connections_active", "", "") {
+		if time.Now().After(deadline) {
+			t.Fatalf("active connections = %v, want 1", got)
+		}
+		time.Sleep(time.Millisecond)
 	}
 	ln.Close() // the target is removed or changed
 	if err := echo(kept); err != nil {
