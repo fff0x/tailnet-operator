@@ -266,6 +266,26 @@ func TestHubBroker(t *testing.T) {
 	if err := through.SetPolicy(ctx, `{}`); status(err) != http.StatusNotFound {
 		t.Fatalf("policy write through the hub: %v", err)
 	}
+	// An own node: the hub renames and deletes it at the control server.
+	mineNode := hs.registerRouteNode(t, ctx, "edge-own", "tag:egress-edge-db")
+	if err := through.RenameNode(ctx, mineNode, "edge-renamed"); err != nil {
+		t.Fatalf("rename of an own node: %v", err)
+	}
+	if got := routeNode(t, ctx, hs, mineNode); got.GivenName != "edge-renamed" {
+		t.Fatalf("own node not renamed at the control server: %q", got.GivenName)
+	}
+	if err := through.DeleteNode(ctx, mineNode); err != nil {
+		t.Fatalf("delete of an own node: %v", err)
+	}
+	all, err := hs.client().ListNodes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range all {
+		if n.ID == mineNode {
+			t.Fatal("own node still at the control server after the delete")
+		}
+	}
 
 	// Withdrawn: the token ends with the next call, and the spoke waits again.
 	if code := consoleCall(http.MethodDelete, ""); code != http.StatusNoContent {
