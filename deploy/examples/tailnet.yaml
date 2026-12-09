@@ -44,8 +44,17 @@ spec:
   policy:
     baseConfigMap: headscale-policy
     mode: DryRun
-    tagOwners: [group:operator]
+    # No owners: only a pre-auth key from the API carries a generated tag.
+    # An owner could tag any of their own devices and obtain the grants and
+    # route approvals of an egress, an ingress or a gateway.
+    tagOwners: []
     routeApprovers: [tag:fabric]
+    # Approve routes only on known routers (the operator's gateways, adopted
+    # spoke routers, advertisedBy.nodes), not on any node with a router tag.
+    routeBinding: Node
+    # Default rules: a grant from a broad source reaches only single hosts,
+    # and a policy with an acls block is not written.
+    rules: {}
     ingressSourceAllowlist: ["group:*"]
   # Address space that never becomes a tailnet route (optional): the node
   # prefix of this control server and, per cluster, the pod and service

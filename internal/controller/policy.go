@@ -1058,9 +1058,9 @@ func (r *TailnetPolicyReconciler) byPolicyConfigMap(ctx context.Context, o clien
 }
 
 // ruleViolations checks the whole render against policy.rules and returns the PolicyRendered
-// message, or "" when the Tailnet sets no rules or nothing breaks them. TailnetGrants and spoke
-// fragments were checked one by one before; what is left comes from the base, a Git fragment or
-// a generated grant. Each violation names its origin.
+// message, or "" when the Tailnet sets no rules or nothing breaks them. TailnetGrants and every
+// fragment, from Git or from a spoke, were checked one by one before; what is left comes from the
+// base or a generated grant. Each violation names its origin.
 func ruleViolations(tn *tnv1.Tailnet, rendered []byte, origins []policy.GrantOrigin) string {
 	rules := policyRules(tn)
 	if rules == nil {

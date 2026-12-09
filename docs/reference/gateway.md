@@ -860,10 +860,11 @@ from either side. Both tests need `CAP_NET_ADMIN` in a network namespace of thei
 | Result | Condition | Tests |
 | --- | --- | --- |
 | `enforce nft: both` | `unshare -Urn` works, the `ip` command exists and `/proc/sys` is writable in the namespace | `TestApply`, `TestForwardedConnections` |
-| `enforce nft: apply-only` | Only `unshare -Urn` works, as in the rootless CI container | `TestApply` |
-| `enforce nft: not-run` | `unshare -Urn` fails | none |
+| `enforce nft: apply-only` | Only `unshare -Urn` works, as in the rootless container of `task ci-local` | `TestApply` |
+| `enforce nft: not-run` | `unshare -Urn` fails, as on the CI broker | none |
 
-The CI gate accepts every result; a failing test fails the gate. `task e2e-full` sets
+The CI gate accepts every result; a failing test fails the gate. On the CI broker neither test
+runs, so only `task e2e-full` before a release proves the rules: it sets
 `ENFORCE_NFT_REQUIRE=both` and fails on any other result. To run the tests alone:
 
 ```bash

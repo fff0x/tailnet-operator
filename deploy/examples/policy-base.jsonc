@@ -16,8 +16,9 @@
   },
 
   "tagOwners": {
-    // Subnet routers (your gateways). Everything the operator generates is owned by group:operator.
-    "tag:fabric": ["group:operator"]
+    // Subnet routers (your gateways). No owner: only a pre-auth key from the API carries the tag.
+    // An owner could tag any of their own devices and receive the traffic for a site.
+    "tag:fabric": []
   },
 
   "hosts": {
