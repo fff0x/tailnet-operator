@@ -78,7 +78,9 @@ spec:
   policy:                                   # optional: operator-owned policy
     baseConfigMap: headscale-policy
     mode: Apply
-    tagOwners: [group:operator]
+    tagOwners: []
+    routeBinding: Node
+    rules: {}
     routeApprovers: [tag:fabric]
     ingressSourceAllowlist: ["group:*"]
 ---
