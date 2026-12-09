@@ -79,7 +79,6 @@ spec:
     baseConfigMap: headscale-policy
     mode: Apply
     tagOwners: []
-    routeBinding: Node
     rules: {}
     routeApprovers: [tag:fabric]
     ingressSourceAllowlist: ["group:*"]

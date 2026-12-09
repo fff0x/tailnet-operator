@@ -4,6 +4,14 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Fixed
+
+- The `Tailnet` in the README set `policy.routeBinding: Node`. With it the operator approves the
+  routes of the `TailnetEgress` only on known routers, and the three manifests name none. The
+  README no longer sets the field. The example `TailnetSite` now lists a router in
+  `advertisedBy.nodes`, which the example `Tailnet` needs once it is in mode `Apply`, and the
+  egress guide names the binding as a cause of `NotApproved`.
+
 ## [0.32.0] - 2026-12-09
 
 ### Added
