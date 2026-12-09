@@ -34,6 +34,9 @@ govulncheck ./...
 # Disable Go's successful-result cache too, not just the container layer cache.
 go test ./... -count=1 -timeout=10m
 
+printf '\n== Flow enforcer packet filter (private network namespace) ==\n'
+bash hack/enforce-nft-test.sh
+
 printf '\n== Helm chart contracts and RBAC reference ==\n'
 bash hack/dashboard-lint.sh
 bash hack/rbac-diff.sh --check

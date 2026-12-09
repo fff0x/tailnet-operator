@@ -854,10 +854,20 @@ successful comparison is older than 30 seconds
 Unit tests cover the reduction and the Pod template. `TestForwardedConnections` covers the kernel
 rules. It builds a peer, a router that forwards with source NAT and a target in three network
 namespaces. It holds connections open, changes the rules and expects a reset on the next packet
-from either side. The test needs `CAP_NET_ADMIN` and is not part of the CI gate:
+from either side. Both tests need `CAP_NET_ADMIN` in a network namespace of their own.
+`hack/enforce-nft-test.sh` runs them in one and prints the result:
+
+| Result | Condition | Tests |
+| --- | --- | --- |
+| `enforce nft: both` | `unshare -Urn` works, the `ip` command exists and `/proc/sys` is writable in the namespace | `TestApply`, `TestForwardedConnections` |
+| `enforce nft: apply-only` | Only `unshare -Urn` works, as in the rootless CI container | `TestApply` |
+| `enforce nft: not-run` | `unshare -Urn` fails | none |
+
+The CI gate accepts every result; a failing test fails the gate. `task e2e-full` sets
+`ENFORCE_NFT_REQUIRE=both` and fails on any other result. To run the tests alone:
 
 ```bash
-ENFORCE_NFT_TEST=1 unshare -Urn go test ./internal/enforce -run 'TestApply|TestForwardedConnections' -count=1
+ENFORCE_NFT_REQUIRE=both bash hack/enforce-nft-test.sh
 ```
 
 The opt-in kind run `hack/e2e-kind-projection.sh --gateway-fresh-only` runs the container in a

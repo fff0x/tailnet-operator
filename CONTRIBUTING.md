@@ -35,10 +35,11 @@ It requires local rootless Podman, kind and suitable cgroup delegation.
 See [the runner's safety boundaries](https://app.radicle.xyz/nodes/seed.this-is-fine.io/rad:z46fGxuhyvDV57psA8s6Q6PdHJrsX/tree/test/e2e-kind/README.md).
 
 The complete local run is `task e2e-full`: the exact CI gate (`hack/ci-test.sh` — gofmt/vet,
-govulncheck, unit, chart, admission against envtest 1.31, Tier 1 against real Headscale 0.28.0 and
-0.29.6) followed by every Tier-2 kind suite (`hack/e2e-kind.sh`, the projection runner with its
+govulncheck, unit, the packet filter tests of the flow enforcer, chart, admission against envtest
+1.31, Tier 1 against real Headscale 0.28.0 and 0.29.6) followed by every Tier-2 kind suite (`hack/e2e-kind.sh`, the projection runner with its
 default, `--rest-only`, `--gateway-preflight-only` and `--gateway-fresh-only` selections). Budget
-about 45 minutes; a failing stage stops the run. Each kind stage needs the delegated scope, so
+about 45 minutes; a failing stage stops the run. Here the packet filter stage must run both of its
+tests (`enforce nft: both`); in CI it may run only `TestApply`. Each kind stage needs the delegated scope, so
 start the whole task inside one:
 
 ```sh
