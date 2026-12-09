@@ -24,6 +24,9 @@ func desiredIngressCertificate(in *tnv1.TailnetIngress, plan ingressTLSPlan) *un
 		"spec": map[string]any{
 			"secretName": plan.secretName,
 			"dnsNames":   names,
+			// cert-manager's default key usages plus the extended key usage that Apple platforms
+			// require of a TLS server certificate. Without the field the leaf carries none.
+			"usages": []any{"digital signature", "key encipherment", "server auth"},
 			"issuerRef": map[string]any{
 				"name": plan.issuer.Name, "kind": plan.issuer.Kind, "group": plan.issuer.Group,
 			},

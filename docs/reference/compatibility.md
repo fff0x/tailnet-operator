@@ -20,6 +20,24 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## Server authentication on issued certificates (unreleased)
+
+The operator sets `usages` (`digital signature`, `key encipherment`, `server auth`) on the
+cert-manager Certificate of a `TailnetIngress`. Before, the leaf carried no extended key usage,
+which Apple platforms require of a TLS server certificate. No CRD changes.
+
+- After the upgrade cert-manager issues every Certificate of the operator again, all at the same
+  time. An ingress reports `TLSReady=False` for about two minutes, first `TLSCertificatePending`
+  and then `TLSCertificateMismatch`, and its agent serves the previous leaf until it reads the new
+  one. With an ACME issuer the new certificates count against the limits of the CA.
+- A value that you set in `usages` of such a Certificate is overwritten.
+- The new leaf is valid for server authentication only. A leaf without the extension was valid
+  for every purpose.
+- An issuer policy that does not permit `server auth` holds the request
+  (`TLSReady=False/TLSCertificatePending`).
+- An older operator does not read `usages`. After a rollback the field stays and nothing is issued
+  again.
+
 ## Larger grants and flow enforcement (v0.32.0)
 
 The CRDs `tailnetgrants` and `tailnetaccessrequests` raise the limit of `target.prefixes` from 16

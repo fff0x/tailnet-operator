@@ -145,6 +145,12 @@ the Certificate `<ingress>-tls` in the ingress namespace), or `Tailnet.spec.defa
 `secretName` and `issuerRef` are mutually exclusive; an invalid explicit source does not fall back
 to the default. The operator never adopts a foreign Certificate or overwrites an existing Secret.
 
+On its Certificate the operator sets four fields: `secretName`, `dnsNames`, `issuerRef` and
+`usages` (`digital signature`, `key encipherment`, `server auth`). It overwrites a different value
+in one of them and leaves every other field, such as `duration` or `renewBefore`, as it is. With
+your own Secret, the extended key usage of the leaf is your decision: the agent serves a leaf
+without the extension, or with `serverAuth` or `anyExtendedKeyUsage` in it.
+
 ```sh
 kubectl -n shop-dev get tailnetingress shop -o jsonpath='{.status.tlsSecretName} {.status.tlsNotAfter}{"\n"}'
 curl -sI https://shop-shop-dev.prod-1.tailnet.example.internal | head -1      # from a tailnet device

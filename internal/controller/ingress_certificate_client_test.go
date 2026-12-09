@@ -404,7 +404,7 @@ func TestEnsureIngressCertificateUnrelatedSpec(t *testing.T) {
 }
 
 func TestEnsureIngressCertificatePatch(t *testing.T) {
-	for _, field := range []string{"secretName", "dnsNames", "issuerRef", "issuerRef-extra"} {
+	for _, field := range []string{"secretName", "dnsNames", "usages", "usages-other", "issuerRef", "issuerRef-extra"} {
 		t.Run(field, func(t *testing.T) {
 			in, plan, cert := certificateClientFixture()
 			spec := cert.Object["spec"].(map[string]any)
@@ -416,6 +416,10 @@ func TestEnsureIngressCertificatePatch(t *testing.T) {
 				spec[field] = "previous-secret"
 			case "dnsNames":
 				spec[field] = []any{"previous.invalid", "extra.invalid"}
+			case "usages": // a Certificate of a release that did not set the field
+				delete(spec, field)
+			case "usages-other":
+				spec["usages"] = []any{"client auth"}
 			case "issuerRef":
 				spec[field] = map[string]any{"name": "old", "kind": "ClusterIssuer", "group": "old.invalid"}
 			case "issuerRef-extra":

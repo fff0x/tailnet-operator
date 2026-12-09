@@ -160,11 +160,11 @@ func ingressOwnsCertificate(in *tnv1.TailnetIngress, cert *unstructured.Unstruct
 	return owned
 }
 
-// Only these three spec fields are managed; merge-patch nulls remove obsolete issuerRef keys,
+// Only these four spec fields are managed; merge-patch nulls remove obsolete issuerRef keys,
 // while unrelated spec (duration, renewBefore, etc.) and metadata stay untouched.
 func ingressCertificateSpecPatch(cert, desired *unstructured.Unstructured) ([]byte, error) {
 	oldSpec := make(map[string]any)
-	for _, key := range []string{"secretName", "dnsNames", "issuerRef"} {
+	for _, key := range []string{"secretName", "dnsNames", "usages", "issuerRef"} {
 		value, found, err := unstructured.NestedFieldNoCopy(cert.Object, "spec", key)
 		if err != nil {
 			return nil, err

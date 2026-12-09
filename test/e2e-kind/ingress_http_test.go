@@ -5,12 +5,14 @@ package e2ekind
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -258,6 +260,10 @@ func TestIngressHTTP(t *testing.T) {
 		pair, err := certificates.ParseServingPair(secret.Data["tls.crt"], secret.Data["tls.key"], ingress.Status.DNSName)
 		if err != nil {
 			t.Fatal("managed serving pair invalid")
+		}
+		// ParseServingPair also accepts a leaf without the extension; cert-manager must set it.
+		if !slices.Contains(pair.Leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) {
+			t.Fatal("managed serving leaf lacks the server-auth extended key usage")
 		}
 		sum := sha256.Sum256(pair.Leaf.Raw)
 		return leafObservation{hex.EncodeToString(sum[:]), pair.Leaf.NotBefore, pair.Leaf.NotAfter}

@@ -33,6 +33,7 @@ func TestDesiredIngressCertificate(t *testing.T) {
 			wantSpec := map[string]any{
 				"secretName": "app-tls",
 				"dnsNames":   []any{in.Status.DNSName},
+				"usages":     []any{"digital signature", "key encipherment", "server auth"},
 				"issuerRef":  map[string]any{"name": "internal", "kind": kind, "group": "cert-manager.io"},
 			}
 			if !reflect.DeepEqual(cert.Object["spec"], wantSpec) {

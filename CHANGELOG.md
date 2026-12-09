@@ -6,6 +6,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ### Fixed
 
+- The certificate that the operator requests for a `TailnetIngress` carries the extended key usage
+  `server auth`. Before, the leaf had none, and Apple platforms require it of a TLS server
+  certificate. The operator now sets `usages` on its Certificate, so cert-manager issues every
+  such certificate again after the upgrade
+  ([Compatibility](docs/reference/compatibility.md)).
 - The `Tailnet` in the README set `policy.routeBinding: Node`. With it the operator approves the
   routes of the `TailnetEgress` only on known routers, and the three manifests name none. The
   README no longer sets the field. The example `TailnetSite` now lists a router in
