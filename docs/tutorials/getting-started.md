@@ -18,7 +18,8 @@ Replace them with your values as you go.
 You need:
 
 - A Kubernetes cluster ≥ 1.31 with a CNI that enforces NetworkPolicy, `kubectl` and `helm`.
-- A Headscale 0.29.x server reachable from the cluster, and shell access to its CLI
+- A Headscale 0.29.x server reachable from the cluster (0.29.8 or later once a client runs
+  Tailscale 1.106 or later, see [Compatibility](../reference/compatibility.md)), and shell access to its CLI
   (`headscale …`; in-cluster: `kubectl -n <ns> exec deploy/headscale -- headscale …`).
 - A subnet router on the tailnet tagged `tag:fabric` that advertises the site network
   containing `10.0.10.20` (for example `--advertise-routes=10.0.10.0/24`), approved in Headscale.

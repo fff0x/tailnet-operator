@@ -4,6 +4,10 @@ weight: 20
 description: "Bootstrap API key, the policy entries every CR needs, policy mode, PostgreSQL TLS and what the preflight conditions mean."
 ---
 
+The operator needs Headscale 0.29.x. Once a client runs Tailscale 1.106 or later, use 0.29.8 or
+later: an older server makes such a client unable to reach gateways and agents
+([Compatibility](../reference/compatibility.md)).
+
 ## Bootstrap API key
 
 The operator authenticates with a **bootstrap** key it only reads; from it it mints its own working

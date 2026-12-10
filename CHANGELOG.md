@@ -16,6 +16,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   README no longer sets the field. The example `TailnetSite` now lists a router in
   `advertisedBy.nodes`, which the example `Tailnet` needs once it is in mode `Apply`, and the
   egress guide names the binding as a cause of `NotApproved`.
+- The compatibility matrix names Headscale 0.29.8 as the lower bound once a client runs Tailscale
+  1.106 or later, and has a row for Tailscale: the gateway image needs 1.102.4 or later with
+  `flowEnforcement`, the agents embed tsnet 1.94.1. The integration tests still run against
+  0.28.0 and 0.29.7 ([Compatibility](docs/reference/compatibility.md)).
 
 ## [0.32.0] - 2026-12-09
 

@@ -12,7 +12,8 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Component | Supported | Notes |
 | --- | --- | --- |
 | Kubernetes | ≥ 1.31 | CRD admission uses the CEL IP library; tested against 1.31 and 1.37 |
-| Headscale | 0.29.x | REST API for nodes, keys and policy; `POST /api/v1/policy/check` is required for operator-owned policy |
+| Headscale | 0.29.x; 0.29.8 or later once a client runs Tailscale 1.106 or later | REST API for nodes, keys and policy; `POST /api/v1/policy/check` is required for operator-owned policy. Up to 0.29.7 Headscale tells each client its own capability version for every peer. A client on Tailscale 1.106 then starts a handshake that gateways and agents do not answer: `tailscale ping` answers, `tailscale ping --tsmp` does not |
+| Tailscale | gateway image (`TailnetGateway.spec.image`) 1.102.4 or later with `flowEnforcement`; clients: no requirement | Agents embed tsnet 1.94.1. The examples pin the gateway image to 1.104.4 |
 | Headscale 0.28.x | detected, not supported | Preflight reports `HeadscaleCompatible=False/Incompatible`; L4 egress/ingress with a hand-maintained policy still works |
 | Headscale policy mode | `database` for operator-owned policy; `file` for read-only operation | In `file` mode the operator renders but never writes (`PolicyApplied=False/PolicyModeFile`) |
 | cert-manager | any release serving `cert-manager.io/v1` | Only needed for `TailnetIngress.spec.tls.issuerRef`; `Issuer` and `ClusterIssuer` |
@@ -352,7 +353,7 @@ or no online agent binds the Tailnet. See [preflight](../how-to/install-headscal
 | Unit and chart contracts | `task test`, `task chart` | Policy rendering, key rotation, port assignment, route diagnosis, Helm rendering, alert rules |
 | Flow enforcer packet filter | `hack/enforce-nft-test.sh` | The nftables rules in a private network namespace: the kernel accepts and replaces them, and a revoked forwarded connection ends while an allowed one goes on. `task ci-local` runs only the first and the CI broker neither; `task e2e-full` requires both ([how the tests run](gateway.md#flow-enforcement)) |
 | Admission | `task test-validation` | Every CRD validation rule against a disposable API server (envtest), including the negative fixtures in `deploy/examples/invalid/` |
-| Headscale integration | `task e2e` | The production manager against envtest plus real Headscale 0.28.0 and 0.29.7 binaries: preflight, policy lifecycle, retry/backoff, key rotation, approval replay, DNS hosts rendering, credential redaction |
+| Headscale integration | `task e2e` | The production manager against envtest plus real Headscale 0.28.0 and 0.29.7 binaries (0.29.8 is verified in operation, not in this suite): preflight, policy lifecycle, retry/backoff, key rotation, approval replay, DNS hosts rendering, credential redaction |
 | Cluster | `task e2e-kind` | Rootless kind: Helm installation, two-replica leader failover, agent-to-peer HTTPS, Headscale over HTTPS, HTTP ingress with cert-manager issuance and renewal |
 
 `task e2e-full` chains all of the above, in the order CI runs the first three, and then every kind
