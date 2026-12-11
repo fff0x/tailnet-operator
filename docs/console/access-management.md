@@ -83,22 +83,34 @@ A user revokes a console grant that names them alone on **Requests**; it acts at
 ## Requests
 
 **Requests** shows a user their own requests and the console grants that name them alone, and an
-admin every request. A request asks for a new grant or for a new expiry of a console grant.
+admin every request. Pending requests come first. For admins, **Needs my decision (N)** lists the
+requests they can approve, including requests they can close after the grant was written. **All
+requests** lists these first, followed by requests the admin already approved and can still reject,
+other pending requests, then history. An admin's own requests never count toward **Needs my decision**.
+
+Review the target, ports, duration and recipients on the request itself before choosing **Approve** or **Reject**. For a pending extension, admins
+see the current grant's scope when it is available. **Simple** keeps the request ID and history
+under **Request details**. **Advanced** opens those details for every request; it does not change
+who may see the approvers or take an action.
 
 1. **New request** has the two steps of **New grant**. The only recipient is the person who asks,
    as `<providerId>@`. The tables hold only Tailnets whose Headscale knows that person by the
    provider identifier (see [My access](use.md#my-access)); whoever never signed in to the
-   tailnet with the identity provider is offered nothing. The form has two modes, and a target
-   stands in one of them:
-   - The **simple request** lists the ingresses and spoke tags with known ports. The ports stand
-     in a list to tick, as in **New grant**: all ticked with 1 to 16 ports, none with more. The
-     person can untick ports but not add any.
-   - The **advanced request** (`/requests/new?mode=advanced`) lists the sites and the targets
-     without known ports. A site has the address field and the note on open connections; the
-     ports go into a port field.
+   tailnet with the identity provider is offered nothing. Select a target by its name, or switch
+   modes above the target list. Neither step needs JavaScript. With JavaScript, **Find a target**
+   filters by name, address or tailnet within the selected mode.
+   - The **simple request** opens by default. It lists ingresses and spoke tags with known ports.
+     Select 1 to 16 ports. If the target lists only one port, it is selected for you. Otherwise,
+     none are selected. You cannot add an unlisted port here.
+   - The **advanced request** (`/requests/new?mode=advanced`) lists sites and targets without
+     known ports. Enter the TCP ports you need. For a site, the address field starts empty:
+     enter only the addresses or prefixes you need within the allowed prefixes shown below it.
+     Read the note about connections that stay open after expiry or revocation.
 
-   The mode decides what the form shows. The server checks a request of either mode in the same
-   way.
+   Choose a duration. The optional **Description** lets you tell the admins why you need access.
+   **Request grant** submits the request for approval; it does not grant access. The duration
+   starts at the last approval. After submission, the list highlights your new request.
+   The server checks both modes in the same way.
 2. **Ask to extend** and **Revoke** are offered for console grants whose `sources` are exactly the
    person's own reference. Admins extend on **Grants**.
 3. A request needs approvals by admins other than the requester:
@@ -122,7 +134,7 @@ admin every request. A request asks for a new grant or for a new expiry of a con
    `tsunaro.io/access-request: <request>`. An extended grant gets
    `tsunaro.io/extended-by: <request>`.
 7. When the last approval wrote the grant but not the request's status, the request stays pending
-   with "grant written; approve to close". It counts as decided: **Reject** and **Withdraw** answer
+   with a notice that the grant was written. It counts as decided: **Reject** and **Withdraw** answer
    "Request not changed" (409), and **Approve** by any admin other than the requester only closes
    it (`request.close`), without a new check and without changing the grant. To take the access
    back, revoke the grant. When a later extension has replaced `tsunaro.io/extended-by`, the older
