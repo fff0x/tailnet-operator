@@ -130,7 +130,8 @@ document.addEventListener("pointerover", (e) => { if (e.pointerType !== "touch" 
 document.addEventListener("pointerout", (e) => { if (active && nodeOf(e) === active && !active.contains(document.activeElement)) hide(); });
 document.addEventListener("focusin", (e) => { if (nodeOf(e)) show(nodeOf(e)); else hide(); });
 document.addEventListener("focusout", (e) => { if (nodeOf(e) === active) hide(); });
-document.addEventListener("click", (e) => { if (nodeOf(e)) show(nodeOf(e)); });
+// Activating a map link uses native fragment navigation, including on touch.
+document.addEventListener("click", (e) => { if (nodeOf(e)) hide(); });
 document.addEventListener("pointerdown", (e) => { if (!nodeOf(e)) hide(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
 window.addEventListener("blur", hide);

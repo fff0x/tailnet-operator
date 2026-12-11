@@ -40,6 +40,7 @@ type mapCell struct {
 	Tip     string
 	Ready   state
 	Nodes   string
+	Target  string // inventory row ID
 	More    bool
 }
 
@@ -54,6 +55,7 @@ type mapList struct {
 type mapBox struct {
 	X, Y, W, H int
 	Title, Sub string
+	Target     string
 	Rows       []mapRow
 	Lists      []mapList
 	Dashed     bool // a spoke the hub cannot reach
@@ -71,15 +73,49 @@ type tailnetMap struct {
 	Hub     mapBox
 	Spokes  []mapBox
 	Links   []mapLink
-	Problem bool // the operator's console API gave no nodes or no readable policy
+	Tags    []tagRow // full inventory, including tags beyond the map cap
+	Problem bool     // the operator's console API gave no nodes or no readable policy
 }
 
 // entry is a cell before layout.
 type entry struct {
-	label, tip string
-	ready      state
-	nodes      string
-	notReady   bool
+	label, qualifier, tip, target string
+	ready                         state
+	nodes                         string
+	notReady                      bool
+}
+
+type tagRow struct {
+	Spoke, Tag, ID string
+	Ports          []string
+	Nodes          state
+}
+
+// A node being online is distinct from Kubernetes Ready and is not an end-to-end probe.
+func (d tailnetData) nodeState(tag string) state {
+	st := state{"unknown", "unknown"}
+	if tag != "" {
+		for _, n := range d.Nodes {
+			if slices.Contains(n.Tags, tag) {
+				if n.Online {
+					return state{"online", "ok"}
+				}
+				st = state{"offline", "bad"}
+			}
+		}
+	}
+	return st
+}
+
+// Only remove known generated prefixes. A custom tag need not name a Kubernetes object.
+func tagLabel(tag, spoke string) string {
+	name := strings.TrimPrefix(tag, "tag:")
+	for _, kind := range []string{"ingress-", "egress-"} {
+		if short, ok := strings.CutPrefix(name, kind+spoke+"-"); ok && short != "" {
+			return short
+		}
+	}
+	return name
 }
 
 // buildMap draws one Tailnet by the rules of the map:
@@ -99,21 +135,6 @@ func buildMap(tn *tnv1.Tailnet, ins []tnv1.TailnetIngress, sites []tnv1.TailnetS
 	if err != nil {
 		m.Problem, rules = true, nil
 	}
-	nodes := func(tag string) string {
-		seen, online := false, false
-		for _, n := range data.Nodes {
-			if slices.Contains(n.Tags, tag) {
-				seen, online = true, online || n.Online
-			}
-		}
-		switch {
-		case online:
-			return "online"
-		case seen:
-			return "offline"
-		}
-		return "unknown"
-	}
 
 	hubTags := map[string]bool{}
 	var ingressEntries, siteEntries []entry
@@ -123,17 +144,14 @@ func buildMap(tn *tnv1.Tailnet, ins []tnv1.TailnetIngress, sites []tnv1.TailnetS
 			hubTags[in.Status.Tag] = true
 		}
 		ready := condState(in.Status.Conditions, "Ready")
-		ns := nodes(in.Status.Tag)
-		if in.Status.Tag == "" {
-			ns = "unknown"
-		}
+		ns := data.nodeState(in.Status.Tag).Text
 		tip := []string{"ingress " + in.Namespace + "/" + in.Name, "tag: " + or(in.Status.Tag, "—"),
 			"ports: " + strings.Join(exposePorts(in), ", ")}
 		if len(in.Status.Hosts) > 0 {
 			tip = append(tip, "hosts: "+strings.Join(in.Status.Hosts, ", "))
 		}
 		tip = append(tip, "ready: "+ready.Text, "nodes: "+ns)
-		ingressEntries = append(ingressEntries, entry{label: in.Namespace + "/" + in.Name, tip: strings.Join(tip, "\n"),
+		ingressEntries = append(ingressEntries, entry{label: in.Name, qualifier: in.Namespace, target: "ingress/" + in.Namespace + "/" + in.Name, tip: strings.Join(tip, "\n"),
 			ready: ready, nodes: ns, notReady: ready.Class != "ok"})
 	}
 	for i := range sites {
@@ -143,12 +161,12 @@ func buildMap(tn *tnv1.Tailnet, ins []tnv1.TailnetIngress, sites []tnv1.TailnetS
 		for _, p := range st.Spec.Prefixes {
 			prefixes = append(prefixes, string(p))
 		}
-		siteEntries = append(siteEntries, entry{label: st.Name, ready: ready, notReady: ready.Class != "ok",
+		siteEntries = append(siteEntries, entry{label: st.Name, target: "site/" + st.Name, ready: ready, notReady: ready.Class != "ok",
 			tip: strings.Join([]string{"site " + st.Name, "prefixes: " + strings.Join(prefixes, ", "), "ready: " + ready.Text}, "\n")})
 	}
 
 	ver := or(tn.Status.Version, "—")
-	m.Hub = mapBox{X: hubX, Y: mapMargin, W: hubW, Title: "Hub · " + tn.Name, Sub: tn.Spec.Server}
+	m.Hub = mapBox{X: hubX, Y: mapMargin, W: hubW, Title: "Hub · " + tn.Name, Target: "tailnet/" + tn.Name, Sub: tn.Spec.Server}
 	y := m.Hub.header([]mapRow{{Label: "Headscale", Value: state{Text: ver}}, {Label: "Policy mode", Value: state{Text: policyMode(tn)}},
 		{Label: "Policy", Value: policyState(tn.Status.Conditions)}})
 	y = m.Hub.list(y, "Ingresses", ingressEntries, "No TailnetIngress.")
@@ -159,10 +177,12 @@ func buildMap(tn *tnv1.Tailnet, ins []tnv1.TailnetIngress, sites []tnv1.TailnetS
 	slices.SortFunc(refs, func(a, b tnv1.SpokeRef) int { return strings.Compare(a.Name, b.Name) })
 	owned := map[string][]entry{}
 	for _, st := range spokeTags(tn, hubTags, data, rules) {
-		ns := nodes(st.tag)
-		tip := []string{st.tag, "spoke " + st.spoke, "ports: " + or(strings.Join(st.ports, ", "), "— (no live rule)"), "nodes: " + ns}
-		owned[st.spoke] = append(owned[st.spoke], entry{label: st.tag, tip: strings.Join(tip, "\n"),
-			ready: state{Text: ns, Class: map[string]string{"online": "ok", "offline": "bad", "unknown": "unknown"}[ns]}, notReady: ns != "online"})
+		ns := data.nodeState(st.tag)
+		id := "tag/" + tn.Name + "/" + st.spoke + "/" + st.tag
+		m.Tags = append(m.Tags, tagRow{Spoke: st.spoke, Tag: st.tag, ID: id, Ports: st.ports, Nodes: ns})
+		tip := []string{st.tag, "spoke " + st.spoke, "ports: " + or(strings.Join(st.ports, ", "), "— (no live rule)"), "nodes: " + ns.Text}
+		owned[st.spoke] = append(owned[st.spoke], entry{label: tagLabel(st.tag, st.spoke), qualifier: strings.TrimPrefix(st.tag, "tag:"), target: id, tip: strings.Join(tip, "\n"),
+			ready: ns, notReady: ns.Class != "ok"})
 	}
 
 	statuses := map[string]tnv1.SpokeStatus{}
@@ -173,6 +193,9 @@ func buildMap(tn *tnv1.Tailnet, ins []tnv1.TailnetIngress, sites []tnv1.TailnetS
 	for _, sp := range refs {
 		st := statuses[sp.Name]
 		b := mapBox{X: spokeX, Y: y, W: spokeW, Title: "Spoke · " + sp.Name}
+		if st.Name != "" {
+			b.Target = "spoke/" + tn.Name + "/" + sp.Name
+		}
 		reach := condState(st.Conditions, "SpokeReachable")
 		b.Dashed = reach.Class != "ok"
 		pending := "no"
@@ -268,7 +291,12 @@ func (b *mapBox) header(rows []mapRow) int {
 // list places a heading and the cells in two columns and returns the y below them. Above mapCap
 // entries it shows the first by name and one cell that counts the rest.
 func (b *mapBox) list(y int, heading string, entries []entry, empty string) int {
-	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.label, b.label) })
+	slices.SortFunc(entries, func(a, b entry) int {
+		if a.label == b.label {
+			return strings.Compare(a.target, b.target)
+		}
+		return strings.Compare(a.label, b.label)
+	})
 	l := mapList{Y: y + 22, Heading: fmt.Sprintf("%s (%d)", heading, len(entries))}
 	y += 32
 	if len(entries) == 0 {
@@ -290,7 +318,7 @@ func (b *mapBox) list(y int, heading string, entries []entry, empty string) int 
 		if bad > 0 {
 			text += fmt.Sprintf(", %d not ready", bad)
 		}
-		more = &mapCell{Label: text, Tip: text + "; the tables below list every entry.", More: true}
+		more = &mapCell{Label: text, Tip: text + "; the tables below list every entry.", More: true, Target: entries[mapCap].target}
 	}
 	w := (b.W - 2*boxPad - cellGap) / 2
 	place := func(i int, c mapCell) {
@@ -298,7 +326,11 @@ func (b *mapBox) list(y int, heading string, entries []entry, empty string) int 
 		l.Cells = append(l.Cells, c)
 	}
 	for i, e := range shown {
-		place(i, mapCell{Label: shorten(e.label), Tip: e.tip, Ready: e.ready, Nodes: e.nodes})
+		label := e.label
+		if e.qualifier != "" && ((i > 0 && entries[i-1].label == label) || (i+1 < len(entries) && entries[i+1].label == label)) {
+			label += " · " + e.qualifier
+		}
+		place(i, mapCell{Label: shorten(label), Tip: e.tip, Target: e.target, Ready: e.ready, Nodes: e.nodes})
 	}
 	n := len(shown)
 	if more != nil {
@@ -314,7 +346,7 @@ func shorten(s string) string {
 	if len(r) <= labelMax {
 		return s
 	}
-	return string(r[:labelMax-1]) + "…"
+	return string(r[:8]) + "…" + string(r[len(r)-(labelMax-9):])
 }
 
 func or(s, fallback string) string {

@@ -59,18 +59,39 @@ func TestBrowserLive(t *testing.T) {
 	}
 	const shownNotice, hiddenNotice = `role="status">The list changed`, `role="status" hidden="">The list changed`
 	checks := map[string]check{
-		"update": {path: "/", keepSession: true, setup: overview, change: addSite, verify: func(t *testing.T, _ *testConsole, dom string) {
-			for _, want := range []string{"added-after-load", "Live: updated", "data-tip=", `<details class="panel" open="">`,
-				"<summary><h2>Map</h2></summary>", "<summary><h2>Sites</h2></summary>"} {
+		"overview defaults": {path: "/", keepSession: true, setup: overview, verify: func(t *testing.T, _ *testConsole, dom string) {
+			if strings.Count(dom, `<details `) != 6 || strings.Contains(dom, ` open=""`) || !strings.Contains(dom, `<section id="map"`) {
+				t.Error("the map must remain visible and inventories closed after polling")
+			}
+		}},
+		"overview map fragment": {path: "/", query: "#map", keepSession: true, setup: overview, verify: func(t *testing.T, _ *testConsole, dom string) {
+			if strings.Contains(dom, ` open=""`) || !strings.Contains(dom, `<section id="map" class="panel overview-section overview-map" aria-label="Tailnet topology">`) {
+				t.Error("#map should target the permanent map without opening an inventory")
+			}
+		}},
+		"update": {path: "/", query: "#site/office", keepSession: true, setup: overview, change: addSite, verify: func(t *testing.T, _ *testConsole, dom string) {
+			for _, want := range []string{"added-after-load", "Live: updated", "data-tip=",
+				`<summary><h2>Sites <span class="overview-count" data-live="">2 known · <span class="overview-negative">1 to check</span> · 1 unknown</span>`,
+				`<a href="#inventory">Jump to inventory</a><span class="overview-count" data-live="">6 known · <span class="overview-negative">2 to check</span> · 2 unknown · API data incomplete</span>`} {
 				if !strings.Contains(dom, want) {
 					t.Errorf("DOM lacks %q", want)
 				}
 			}
-			if n := strings.Count(dom, `<details class="panel" open="">`); n != 6 {
-				t.Errorf("%d open sections, want 6", n)
+			if strings.Count(dom, ` open=""`) != 1 || !strings.Contains(dom, "open=\"\">\n  <summary><h2>Sites ") {
+				t.Error("updating the rows and counts must leave only the targeted inventory open")
 			}
 			if strings.Contains(dom, "<title>ingress") {
 				t.Error("native tooltips not replaced")
+			}
+		}},
+		"spoke tag deep link": {path: "/", query: "#tag%2flab%2fzeta%2ftag%3adb-zeta-1", keepSession: true, setup: func(t *testing.T) (*testConsole, []*http.Cookie) {
+			c, cookies := overview(t)
+			op, _, _ := fakeOperator(t, `[]`, `"{}"`)
+			c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
+			return c, cookies
+		}, verify: func(t *testing.T, _ *testConsole, dom string) {
+			if strings.Count(dom, ` open=""`) != 1 || !strings.Contains(dom, "open=\"\">\n  <summary><h2>Spoke tags ") || !strings.Contains(dom, `id="tag/lab/zeta/tag:db-zeta-1"`) {
+				t.Error("fragment did not reveal the spoke tag inventory")
 			}
 		}},
 		"session expired": {path: "/", setup: overview, change: addSite, verify: func(t *testing.T, _ *testConsole, dom string) {
@@ -79,7 +100,7 @@ func TestBrowserLive(t *testing.T) {
 				t.Errorf("no session notice:\n%s", dom)
 			}
 		}},
-		"scrollbar": {path: "/", keepSession: true, window: "480,800", setup: overview, verify: func(t *testing.T, _ *testConsole, dom string) {
+		"scrollbar": {path: "/", query: "#ingress/apps/wiki", keepSession: true, window: "480,800", setup: overview, verify: func(t *testing.T, _ *testConsole, dom string) {
 			// The table stands at its left edge: a handle in the bar and a fade on the right only.
 			if !strings.Contains(dom, `class="scroll scroll--bar scroll--right"`) || strings.Contains(dom, "scroll--left") ||
 				!regexp.MustCompile(`<div class="hbar" aria-hidden="true"><div class="hbar__thumb" style="width: [1-9][0-9]*px; transform: translateX\(0px\);">`).MatchString(dom) {

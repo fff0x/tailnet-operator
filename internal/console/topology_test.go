@@ -60,7 +60,7 @@ func TestMapRules(t *testing.T) {
 		m.Hub.Rows[2].Value != (state{"Applied", "ok"}) {
 		t.Errorf("hub rows %+v", m.Hub.Rows)
 	}
-	if c := cells(m.Hub.Lists[0])["apps/web"]; c.Ready.Class != "ok" || c.Nodes != "online" || !strings.Contains(c.Tip, "443/http") {
+	if c := cells(m.Hub.Lists[0])["web"]; c.Target != "ingress/apps/web" || c.Ready.Class != "ok" || c.Nodes != "online" || !strings.Contains(c.Tip, "443/http") {
 		t.Errorf("ingress cell %+v", c)
 	}
 	if c := cells(m.Hub.Lists[1])["office"]; c.Ready != (state{"NoGateway", "bad"}) || c.Nodes != "" || !strings.Contains(c.Tip, "10.20.0.0/16") {
@@ -76,17 +76,17 @@ func TestMapRules(t *testing.T) {
 	}
 	// Tags from nodes and live rules, first matching spoke, hub ingress tags never; ports; node state.
 	z := cells(zeta.Lists[0])
-	if len(z) != 3 || z["tag:web-zeta-1"].Label != "" || z["tag:shared-zeta-1"].Label != "" || z["tag:ci"].Label != "" {
+	if len(z) != 3 || z["web-zeta-1"].Label != "" || z["shared-zeta-1"].Label != "" || z["ci"].Label != "" {
 		t.Errorf("zeta tags %v", z)
 	}
 	for tag, want := range map[string]struct{ ready, ports string }{
 		"tag:db-zeta-1": {"ok", "tcp:5432, tcp:6432"}, "tag:cache-zeta-1": {"bad", "— (no live rule)"}, "tag:api-zeta-2": {"unknown", "tcp:6432"},
 	} {
-		if c := z[tag]; c.Ready.Class != want.ready || !strings.Contains(c.Tip, "ports: "+want.ports) {
+		if c := z[strings.TrimPrefix(tag, "tag:")]; c.Target != "tag/lab/zeta/"+tag || c.Ready.Class != want.ready || !strings.Contains(c.Tip, "ports: "+want.ports) {
 			t.Errorf("%s = %+v, want %+v", tag, c, want)
 		}
 	}
-	if a := cells(alpha.Lists[0]); len(a) != 2 || a["tag:shared-zeta-1"].Ready.Class != "unknown" || a["tag:shared-a"].Ready.Class != "bad" {
+	if a := cells(alpha.Lists[0]); len(a) != 2 || a["shared-zeta-1"].Ready.Class != "unknown" || a["shared-a"].Ready.Class != "bad" {
 		t.Errorf("alpha tags %v", a)
 	}
 	// No user reference, source or owner in any text of the map.
@@ -95,6 +95,24 @@ func TestMapRules(t *testing.T) {
 		if strings.Contains(text, leak) {
 			t.Errorf("map contains %q", leak)
 		}
+	}
+}
+
+func TestMapInventoryLabels(t *testing.T) {
+	ins := []tnv1.TailnetIngress{
+		{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "api"}},
+		{ObjectMeta: metav1.ObjectMeta{Namespace: "ops", Name: "api"}},
+	}
+	data := tailnetData{Nodes: []taggedNode{{Tags: []string{"tag:ingress-zeta-billing"}}}}
+	m := buildMap(mapTailnet(), ins, nil, data, nil)
+	for _, ns := range []string{"ops", "shop"} {
+		if c := cells(m.Hub.Lists[0])["api · "+ns]; c.Target != "ingress/"+ns+"/api" {
+			t.Errorf("ambiguous ingress in %s: %+v", ns, c)
+		}
+	}
+	c := cells(m.Spokes[1].Lists[0])["billing"]
+	if len(m.Tags) != 1 || m.Tags[0].Tag != "tag:ingress-zeta-billing" || c.Target != m.Tags[0].ID || !strings.Contains(c.Tip, m.Tags[0].Tag) {
+		t.Errorf("short label lost tag identity: %+v, %+v", c, m.Tags)
 	}
 }
 
@@ -141,7 +159,7 @@ func TestMapCap(t *testing.T) {
 				t.Errorf("order %s … %s", l.Cells[0].Label, l.Cells[11].Label)
 			}
 			last := l.Cells[len(l.Cells)-1]
-			if (tc.more == "") == last.More || (tc.more != "" && last.Label != tc.more) {
+			if (tc.more == "") == last.More || (tc.more != "" && (last.Label != tc.more || last.Target != "site/s12")) {
 				t.Errorf("last cell %+v, want %q", last, tc.more)
 			}
 		})
@@ -184,7 +202,7 @@ func TestMapLayout(t *testing.T) {
 			}
 		}
 	}
-	if c := m.Hub.Lists[1].Cells[0]; c.Label != "site-with-a-very-l…" || !strings.Contains(c.Tip, "site-with-a-very-long-name-00") {
+	if c := m.Hub.Lists[1].Cells[0]; c.Label != "site-wit…ng-name-00" || !strings.Contains(c.Tip, "site-with-a-very-long-name-00") {
 		t.Errorf("shortened cell %+v", c)
 	}
 }
@@ -193,7 +211,7 @@ func TestMapLayout(t *testing.T) {
 func TestMapWithoutAPIData(t *testing.T) {
 	ins := []tnv1.TailnetIngress{{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "web"}, Status: tnv1.TailnetIngressStatus{Tag: "tag:web"}}}
 	m := buildMap(mapTailnet(), ins, nil, tailnetData{}, errors.New("console API nodes: HTTP 502"))
-	if !m.Problem || cells(m.Hub.Lists[0])["apps/web"].Nodes != "unknown" || len(m.Spokes[1].Lists[0].Cells) != 0 {
+	if !m.Problem || cells(m.Hub.Lists[0])["web"].Nodes != "unknown" || len(m.Spokes[1].Lists[0].Cells) != 0 {
 		t.Fatalf("map = %+v", m)
 	}
 	if !buildMap(mapTailnet(), nil, nil, tailnetData{Policy: "{"}, nil).Problem {

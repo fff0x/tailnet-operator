@@ -16,7 +16,7 @@ import (
 // state is one condition as the page shows it: the reason, coloured by status.
 type state struct {
 	Text  string
-	Class string // ok, bad, unknown
+	Class string // ok, bad, unknown, or neutral for a chosen policy mode
 }
 
 func condState(conds []metav1.Condition, t string) state {
@@ -37,7 +37,7 @@ func condState(conds []metav1.Condition, t string) state {
 func policyState(conds []metav1.Condition) state {
 	st := condState(conds, "PolicyApplied")
 	if st.Class == "bad" && slices.Contains([]string{"DryRun", "PolicyModeFile", "Export"}, st.Text) {
-		st.Class = "unknown"
+		st.Class = "neutral"
 	}
 	return st
 }
@@ -60,7 +60,7 @@ type ingressRow struct {
 	Namespace, Name, Tailnet, Tag string
 	Hosts, Ports, AllowFrom       []string
 	Broad                         bool // BroadSource=True: a source names everyone or a class of nodes
-	Ready                         state
+	Ready, Nodes                  state
 }
 
 type siteRow struct {
@@ -77,6 +77,35 @@ type overview struct {
 	Ingresses []ingressRow
 	Sites     []siteRow
 	Needs     needsAttention
+	Counts    overviewCounts
+}
+
+type overviewCounts struct {
+	Map, Tailnets, Spokes, Gateways, Ingresses, Sites, Tags sectionCount
+}
+
+type sectionCount struct {
+	Total, Negative, Unknown int
+	Incomplete               bool // API data for this section could not be read
+}
+
+// A negative condition or an offline node takes precedence over an unknown signal.
+// A chosen policy mode is neither a failure nor missing information.
+func (c *sectionCount) add(states ...state) {
+	c.Total++
+	unknown := false
+	for _, st := range states {
+		switch st.Class {
+		case "bad":
+			c.Negative++
+			return
+		case "unknown":
+			unknown = true
+		}
+	}
+	if unknown {
+		c.Unknown++
+	}
 }
 
 // needsAttention is what the overview repeats at the top: a gateway whose Pod does not run what
@@ -144,6 +173,13 @@ func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error
 			row.Generated = fmt.Sprintf("%d tags, %d grants, %d routes", p.Generated.Tags, p.Generated.Grants, p.Generated.Routes)
 		}
 		o.Tailnets = append(o.Tailnets, row)
+		o.Counts.Tailnets.add(row.Policy)
+		o.Counts.Map.add(row.Policy)
+		// The map draws configured spokes, even before their first status arrives.
+		mapped := make(map[string]bool, len(tn.Spec.Policy.Spokes))
+		for _, ref := range tn.Spec.Policy.Spokes {
+			mapped[ref.Name] = true
+		}
 		for _, sp := range tn.Status.Spokes {
 			spoke := spokeRow{Tailnet: tn.Name, Name: sp.Name,
 				Reachable: condState(sp.Conditions, "SpokeReachable"), Valid: condState(sp.Conditions, "SpokeFragmentValid"),
@@ -157,10 +193,19 @@ func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error
 				spoke.Link = spokeLink(tn.Name, sp.Name)
 			}
 			o.Spokes = append(o.Spokes, spoke)
+			o.Counts.Spokes.add(spoke.Reachable, spoke.Valid, spoke.Approved)
+			if mapped[sp.Name] {
+				o.Counts.Map.add(spoke.Reachable, spoke.Valid, spoke.Approved)
+				delete(mapped, sp.Name)
+			}
+		}
+		for range mapped {
+			o.Counts.Map.add(state{Class: "unknown"})
 		}
 		gws, err := s.gatewayViews(ctx, tn.Name, manage)
 		if err != nil {
 			s.log.Info("gateway read failed", "tailnet", tn.Name)
+			o.Counts.Gateways.Incomplete = true
 		}
 		o.Gateways = append(o.Gateways, gws...)
 	}
@@ -180,6 +225,7 @@ func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error
 		}
 		o.Sites = append(o.Sites, row)
 	}
+	dataByTailnet := map[string]tailnetData{}
 	for i := range tns.Items {
 		tn := &tns.Items[i]
 		var tIns []tnv1.TailnetIngress
@@ -195,7 +241,35 @@ func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error
 			}
 		}
 		data, err := s.dir.get(ctx, tn.Name)
-		o.Maps = append(o.Maps, buildMap(tn, tIns, tSites, data, err))
+		dataByTailnet[tn.Name] = data
+		m := buildMap(tn, tIns, tSites, data, err)
+		o.Maps = append(o.Maps, m)
+		if m.Problem {
+			o.Counts.Map.Incomplete = true
+			o.Counts.Tags.Incomplete = true
+		}
+		if err != nil && len(tIns) > 0 {
+			o.Counts.Ingresses.Incomplete = true
+		}
+		for _, tag := range m.Tags {
+			o.Counts.Tags.add(tag.Nodes)
+			o.Counts.Map.add(tag.Nodes)
+		}
+	}
+	for i := range o.Ingresses {
+		in := &o.Ingresses[i]
+		data, mapped := dataByTailnet[in.Tailnet]
+		in.Nodes = data.nodeState(in.Tag)
+		o.Counts.Ingresses.add(in.Ready, in.Nodes)
+		if mapped {
+			o.Counts.Map.add(in.Ready, in.Nodes)
+		}
+	}
+	for _, site := range o.Sites {
+		o.Counts.Sites.add(site.Ready)
+		if _, mapped := dataByTailnet[site.Tailnet]; mapped {
+			o.Counts.Map.add(site.Ready)
+		}
 	}
 	slices.SortFunc(o.Maps, func(a, b tailnetMap) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(o.Tailnets, func(a, b tailnetRow) int { return strings.Compare(a.Name, b.Name) })
@@ -205,6 +279,7 @@ func (s *Server) loadOverview(ctx context.Context, manage bool) (overview, error
 	})
 	slices.SortFunc(o.Sites, func(a, b siteRow) int { return strings.Compare(a.Tailnet+"/"+a.Name, b.Tailnet+"/"+b.Name) })
 	for _, g := range o.Gateways {
+		o.Counts.Gateways.add(g.Ready, g.Workload)
 		if g.Stale {
 			o.Needs.Gateways = append(o.Needs.Gateways, g)
 		}

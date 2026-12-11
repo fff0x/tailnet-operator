@@ -133,6 +133,11 @@ th, td {
   padding: .5rem .625rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--site-border);
   white-space: nowrap;
 }
+/* Keep identity and health together even when the remaining inventory columns scroll. */
+.identity { white-space: normal; overflow-wrap: anywhere; min-width: 9rem; max-width: 18rem; scroll-margin-top: 5rem; }
+.identity > .state { display: block; white-space: normal; }
+tr:has(> .identity:target) { background: var(--site-selected); }
+.identity:target { box-shadow: inset 3px 0 var(--site-link); }
 .wrap { white-space: normal; overflow-wrap: anywhere; }
 td.wrap { min-width: 16rem; }
 /* A description under a name wraps between its words only, so its column is never narrower than
@@ -169,10 +174,21 @@ h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
 h3:first-of-type { margin-top: 0; }
 
 .heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-/* What waits for somebody, above the panels: a table like the others, one row per item. The link
-   at the end of a row leads to a page that asks again. */
+.entry { padding: .75rem 0; overflow-wrap: anywhere; }
+.entry + .entry { border-top: 1px solid var(--site-border); }
+.entry .record__facts { margin-bottom: 0; }
 .attention h2 { display: flex; align-items: center; gap: .5rem; }
-.attention td.wrap { width: 100%; }
+.attention__labels { display: none; }
+.attention .entry { display: grid; gap: .35rem; }
+.attention .entry :is(h3, p) { margin: 0; }
+.attention .entry .button { justify-self: start; }
+@media (min-width: 48rem) {
+  .attention__labels, .attention .entry {
+    display: grid; grid-template-columns: minmax(10rem, 1fr) minmax(0, 2.5fr) 6rem;
+    align-items: baseline; gap: 1.25rem;
+  }
+  .attention__labels { color: var(--site-muted); font-size: .8125rem; padding-bottom: .375rem; border-bottom: 1px solid var(--site-border); }
+}
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .375rem 1rem; margin: 0 0 1.25rem; }
 .facts dt { color: var(--site-muted); font-size: .875rem; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -240,6 +256,8 @@ p > .state { font-size: inherit; }
 .legend li { display: flex; align-items: center; gap: .4rem; }
 .legend__icon { flex: none; width: .875rem; height: .875rem; overflow: visible; }
 .legend__icon--wide { width: 1.75rem; }
+.map-index { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin-bottom: .75rem; }
+.overview-map h3[id] { scroll-margin-top: 5rem; }
 .map { margin: 0 0 1.5rem; }
 .map svg {
   display: block; width: 100%; height: auto; color: var(--site-text);
@@ -258,6 +276,8 @@ p > .state { font-size: inherit; }
 .map svg .map__value--ok { fill: var(--state-ok); }
 .map svg .map__value--bad { fill: var(--state-bad); }
 .map__cell { fill: currentColor; fill-opacity: .07; stroke: currentColor; stroke-opacity: .45; stroke-width: 1; }
+.map a { color: inherit; cursor: pointer; }
+.map a:is(:hover, :focus-visible) .map__title { text-decoration: underline; }
 .map__node { outline: none; }
 .map__node:is(:hover, :focus) .map__cell { fill: var(--site-brand); fill-opacity: .12; stroke: var(--site-brand); stroke-opacity: 1; }
 .map__node:focus-visible .map__cell { stroke-width: 2; }
@@ -286,3 +306,11 @@ p > .state { font-size: inherit; }
   .button, .nav a, tbody tr { transition: background-color .12s, border-color .12s, color .12s; }
   .hbar__thumb { transition: padding .12s, background-color .12s; }
 }
+
+/* The map and inventories are compact disclosure rows, not action panels. */
+.overview-section.panel { margin-bottom: .5rem; border-top: 1px solid var(--site-border); }
+.overview-section > summary h2 { display: flex; flex: 1; align-items: baseline; flex-wrap: wrap; gap: .125rem 1rem; }
+.overview-section .overview-count { margin-inline-start: auto; font-size: .875rem; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--site-muted); }
+.overview-section .overview-negative { color: var(--state-bad); }
+.overview-section .map svg .map__value--neutral { fill: var(--site-muted); }
+#map, #attention, #inventory { scroll-margin-top: 5rem; }

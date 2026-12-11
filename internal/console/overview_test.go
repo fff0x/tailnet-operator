@@ -52,6 +52,15 @@ func TestOverviewModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantCounts := overviewCounts{
+		Map:      sectionCount{Total: 5, Negative: 2, Unknown: 1, Incomplete: true},
+		Tailnets: sectionCount{Total: 1}, Spokes: sectionCount{Total: 2, Negative: 1},
+		Gateways: sectionCount{Incomplete: true}, Tags: sectionCount{Incomplete: true},
+		Ingresses: sectionCount{Total: 1, Unknown: 1, Incomplete: true}, Sites: sectionCount{Total: 1, Negative: 1},
+	}
+	if o.Counts != wantCounts {
+		t.Errorf("counts with no API: %+v, want %+v", o.Counts, wantCounts)
+	}
 	if len(o.Tailnets) != 1 || o.Tailnets[0].Mode != "Apply" || o.Tailnets[0].Generated != "7 tags, 12 grants, 2 routes" ||
 		o.Tailnets[0].Policy != (state{"Applied", "ok"}) {
 		t.Fatalf("tailnets %+v", o.Tailnets)
@@ -86,7 +95,7 @@ func TestOverviewModel(t *testing.T) {
 func TestPolicyStateColours(t *testing.T) {
 	for reason, want := range map[string]struct{ status, class string }{
 		"Applied": {"True", "ok"}, "InSync": {"True", "ok"}, "HubMerged": {"True", "ok"},
-		"DryRun": {"False", "unknown"}, "PolicyModeFile": {"False", "unknown"}, "Export": {"False", "unknown"},
+		"DryRun": {"False", "neutral"}, "PolicyModeFile": {"False", "neutral"}, "Export": {"False", "neutral"},
 		"HubPending": {"False", "bad"}, "NoAPIKey": {"False", "bad"}, "AnyOtherFailure": {"False", "bad"},
 	} {
 		got := policyState([]metav1.Condition{cond("PolicyApplied", want.status, reason)})
@@ -100,6 +109,37 @@ func TestPolicyStateColours(t *testing.T) {
 	// The rule is about PolicyApplied only: another condition with a mode-like reason stays red.
 	if got := condState([]metav1.Condition{cond("Ready", "False", "DryRun")}, "Ready"); got.Class != "bad" {
 		t.Errorf("Ready=False/DryRun: %+v", got)
+	}
+}
+
+func TestOverviewCountsMixedSignals(t *testing.T) {
+	objs := sampleObjects()
+	tn := objs[0].(*tnv1.Tailnet)
+	tn.Status.Conditions = []metav1.Condition{cond("PolicyApplied", "False", "DryRun")}
+	tn.Spec.Policy.Spokes = append(tn.Spec.Policy.Spokes, tnv1.SpokeRef{Name: "new"}) // no status yet
+	objs[1].(*tnv1.TailnetIngress).Status.Conditions = []metav1.Condition{cond("Ready", "False", "NotReady")}
+	c := newTestConsole(t, nil, objs...)
+	op, _, _ := fakeOperator(t, `[]`, `"{\"grants\":[{\"dst\":[\"tag:unseen-zeta-1\"],\"ip\":[\"tcp:80\"]}]}"`)
+	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
+	o, err := c.loadOverview(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ingress is both not ready and offline. The negative spoke has two missing
+	// conditions. Neither contributes more than once. A live tag without nodes is unknown.
+	want := overviewCounts{
+		Map: sectionCount{Total: 8, Negative: 4, Unknown: 2}, Tailnets: sectionCount{Total: 1},
+		Spokes: sectionCount{Total: 2, Negative: 1}, Gateways: sectionCount{Incomplete: true},
+		Ingresses: sectionCount{Total: 1, Negative: 1}, Sites: sectionCount{Total: 1, Negative: 1},
+		Tags: sectionCount{Total: 2, Negative: 1, Unknown: 1},
+	}
+	if o.Counts != want {
+		t.Errorf("counts %+v, want %+v", o.Counts, want)
+	}
+	gw, _ := newSpokeConsole(t, false)
+	o, err = gw.loadOverview(context.Background(), false)
+	if err != nil || o.Counts.Gateways != (sectionCount{Total: 2, Negative: 1}) {
+		t.Errorf("gateway counts %+v, err %v", o.Counts.Gateways, err)
 	}
 }
 
@@ -138,7 +178,9 @@ func TestOverviewPageMasksAndEscapes(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	for _, want := range []string{"tag:wiki", "wiki.tail.example", "2 user(s)", "group:staff", "NoGateway", "&lt;b&gt;Eve&lt;/b&gt;",
-		"&lt;script&gt;", `action="/auth/logout"`, "badge--admin"} {
+		"&lt;script&gt;", `action="/auth/logout"`, "badge--admin",
+		`id="ingress/apps/wiki" class="identity"><code>wiki</code><span class="state state--ok">Ready</span><span class="state state--bad">Nodes offline</span>`,
+		`id="tag/lab/zeta/tag:db-zeta-1"`, `href="#ingress%2fapps%2fwiki"`, `href="#tag%2flab%2fzeta%2ftag%3adb-zeta-1"`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -151,9 +193,18 @@ func TestOverviewPageMasksAndEscapes(t *testing.T) {
 	// The map: one per Tailnet inside the live parts, under the poll interval; its text names no
 	// person, node, source or owner.
 	start, end := strings.Index(html, `<figure class="map">`), strings.Index(html, "</figure>")
-	if start < 0 || end < start || !strings.Contains(html, `<div data-poll="10000">`) || strings.Count(html, "<div data-live>") != 7 ||
+	if start < 0 || end < start || !strings.Contains(html, `<div data-poll="10000">`) || strings.Count(html, " data-live>") != 15 ||
 		strings.Index(html, "<div data-live>") > start {
 		t.Fatalf("no map or live part:\n%s", html)
+	}
+	attention := strings.Index(html, `<section id="attention"`)
+	if attention < 0 || attention >= strings.Index(html, `<section id="map"`) || end >= strings.Index(html, `<h2 id="inventory">`) || strings.Contains(html, "<h2>Map") || strings.Count(html, "<details ") != 6 || strings.Contains(html, " open>") {
+		t.Error("expected the attention list above the unheaded map, then six closed inventories")
+	}
+	for _, want := range []string{`aria-label="Tailnet topology"`, `<summary><h2>Gateways <span class="overview-count" data-live>0 known · API data incomplete`, `<summary><h2>Ingresses <span class="overview-count" data-live>1 known · <span class="overview-negative">1 to check</span></span>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("page lacks %q", want)
+		}
 	}
 	fig := html[start:end]
 	for _, want := range []string{`aria-label="Map of Tailnet lab"`, "Hub · lab", "apps/wiki", "office", "Spoke · alpha", "Spoke · zeta", "map__nodes--offline"} {

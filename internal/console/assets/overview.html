@@ -3,36 +3,12 @@
 <p class="lede">What the operator on this hub reports. <span class="live" data-live-status>The page shows the state when it loaded; reload for the current one.</span></p>
 
 <div data-poll="{{.PollMS}}">
-<div data-live>
-{{with .Body.Needs}}{{if .Count}}
-<section class="panel attention">
-  <h2>Needs attention <span class="count">{{.Count}}</span></h2>
-  <div class="scroll"><table>
-    <thead><tr><th>Kind</th><th>Name</th><th>Detail</th><th><span class="visually-hidden">Action</span></th></tr></thead>
-    <tbody>{{range .Gateways}}<tr>
-      <td>Gateway</td>
-      <td><code>{{.Name}}</code><span class="target__name">{{.Where}}</span></td>
-      <td class="wrap">{{or .Message "The Pod does not run what the spec asks for."}}</td>
-      <td>{{with .Restart}}<a class="button" href="{{.}}">Restart…</a>{{end}}</td>
-    </tr>{{end}}{{range .Spokes}}<tr>
-      <td>Spoke fragment</td>
-      <td><code>{{.Name}}</code><span class="target__name">Tailnet {{.Tailnet}}</span></td>
-      <td class="wrap">A changed fragment waits for a release: +{{.Added}} / −{{.Removed}} entries.</td>
-      <td>{{with .Link}}<a class="button" href="{{.}}">Review…</a>{{end}}</td>
-    </tr>{{end}}{{range .Access}}<tr>
-      <td>Spoke access</td>
-      <td><code>{{.Name}}</code><span class="target__name">Tailnet {{.Tailnet}}</span></td>
-      <td class="wrap">The spoke asks to use the control server through this hub with key <code>{{.Access.Waiting}}</code>{{if .Access.First}}; one admin has approved, a second must{{end}}.</td>
-      <td>{{with .Link}}<a class="button" href="{{.}}">Review…</a>{{end}}</td>
-    </tr>{{end}}</tbody>
-  </table></div>
-</section>
-{{end}}{{end}}
-</div>
+<div data-live>{{template "attention" .}}</div>
 
-<details class="panel" open>
-  <summary><h2>Map</h2></summary>
+<section id="map" class="panel overview-section overview-map" aria-label="Tailnet topology">
+  <div class="map-index"><a href="#inventory">Jump to inventory</a>{{template "overview-count" .Body.Counts.Map}}</div>
   <div data-live>
+  {{if gt (len .Body.Maps) 1}}<nav class="map-index" aria-label="Jump to a tailnet map">Tailnet: {{range .Body.Maps}}<a href="#map/{{.Name}}">{{.Name}}</a>{{end}}</nav>{{end}}
   <ul class="legend" aria-label="Legend">
     <li><svg class="legend__icon" viewBox="0 0 12 12" aria-hidden="true"><rect class="map__mark map__mark--ok" x="2" y="2" width="8" height="8"/></svg>Ready; on a spoke tag: nodes online</li>
     <li><svg class="legend__icon" viewBox="0 0 12 12" aria-hidden="true"><rect class="map__mark map__mark--bad" x="2" y="2" width="8" height="8"/></svg>Not ready; on a spoke tag: nodes offline</li>
@@ -42,34 +18,60 @@
     <li><svg class="legend__icon" viewBox="0 0 12 12" aria-hidden="true"><circle class="map__nodes map__nodes--unknown" cx="6" cy="6" r="4"/></svg>Ingress node unknown</li>
     <li><svg class="legend__icon legend__icon--wide" viewBox="0 0 24 12" aria-hidden="true"><rect class="map__frame map__frame--dashed" x="1" y="1" width="22" height="10"/></svg>Spoke not reachable</li>
   </ul>
-  {{range .Body.Maps}}<h3>Tailnet <code>{{.Name}}</code></h3>{{template "map" .}}{{else}}<p class="muted">No Tailnet.</p>{{end}}
+  <p class="muted">Select a box title or an entry to jump to its inventory row.</p>
+  {{range .Body.Maps}}<h3 id="map/{{.Name}}">Tailnet <code>{{.Name}}</code></h3>{{template "map" .}}{{else}}<p class="muted">No Tailnet.</p>{{end}}
   </div>
-</details>
+</section>
 
-<details class="panel" open>
-  <summary><h2>Tailnets</h2></summary>
+{{template "inventory" .}}
+</div>
+{{end}}
+
+{{define "attention"}}{{with .Body.Needs}}{{if .Count}}
+<section id="attention" class="panel attention">
+  <h2>Needs attention <span class="count">{{.Count}}</span></h2>
+  <div class="attention__labels" aria-hidden="true"><span>Resource</span><span>What needs attention</span>{{if $.Manage}}<span>Action</span>{{end}}</div>
+  {{range .Gateways}}<article class="entry">
+    <h3>Gateway <code>{{.Name}}</code><span class="target__name">{{.Where}}</span></h3>
+    <p>{{or .Message "The Pod does not run what the spec asks for."}}</p>
+    {{with .Restart}}<a class="button" href="{{.}}">Restart…</a>{{end}}
+  </article>{{end}}{{range .Spokes}}<article class="entry">
+    <h3>Spoke fragment <code>{{.Name}}</code><span class="target__name">Tailnet {{.Tailnet}}</span></h3>
+    <p>A changed fragment waits for a release: +{{.Added}} / −{{.Removed}} entries.</p>
+    {{with .Link}}<a class="button" href="{{.}}">Review…</a>{{end}}
+  </article>{{end}}{{range .Access}}<article class="entry">
+    <h3>Spoke access <code>{{.Name}}</code><span class="target__name">Tailnet {{.Tailnet}}</span></h3>
+    <p>The spoke asks to use the control server through this hub with key <code>{{.Access.Waiting}}</code>{{if .Access.First}}; one admin has approved, a second must{{end}}.</p>
+    {{with .Link}}<a class="button" href="{{.}}">Review…</a>{{end}}
+  </article>{{end}}
+</section>
+{{end}}{{end}}{{end}}
+
+{{define "inventory"}}
+<h2 id="inventory">Inventory</h2>
+<details class="panel overview-section">
+  <summary><h2>Tailnets {{template "overview-count" .Body.Counts.Tailnets}}</h2></summary>
   <div data-live>
   {{with .Body.Tailnets}}
   <div class="scroll"><table>
-    <thead><tr><th>Name</th><th>Server</th><th>Headscale</th><th>Policy mode</th><th>Policy</th><th>Generated</th></tr></thead>
+    <thead><tr><th>Tailnet / Policy</th><th>Server</th><th>Headscale</th><th>Policy mode</th><th>Generated</th></tr></thead>
     <tbody>{{range .}}<tr>
-      <td><code>{{.Name}}</code></td><td>{{.Server}}</td><td>{{or .Version "—"}}</td><td>{{.Mode}}</td>
-      <td>{{template "state" .Policy}}</td><td>{{or .Generated "—"}}</td>
+      <td id="tailnet/{{.Name}}" class="identity"><code>{{.Name}}</code>{{template "state" .Policy}}</td><td>{{.Server}}</td><td>{{or .Version "—"}}</td><td>{{.Mode}}</td>
+      <td>{{or .Generated "—"}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No Tailnet.</p>{{end}}
   </div>
 </details>
 
-<details class="panel" open>
-  <summary><h2>Spokes</h2></summary>
+<details class="panel overview-section">
+  <summary><h2>Spokes {{template "overview-count" .Body.Counts.Spokes}}</h2></summary>
   <div data-live>
   {{with .Body.Spokes}}
   <div class="scroll"><table>
-    <thead><tr><th>Tailnet</th><th>Spoke</th><th>Reachable</th><th>Fragment</th><th>Approved</th><th>Pending change</th></tr></thead>
+    <thead><tr><th>Spoke / Reachability</th><th>Tailnet</th><th>Fragment</th><th>Approved</th><th>Pending change</th></tr></thead>
     <tbody>{{range .}}<tr>
-      <td><code>{{.Tailnet}}</code></td><td>{{if .Link}}<a href="{{.Link}}"><code>{{.Name}}</code></a>{{else}}<code>{{.Name}}</code>{{end}}</td>
-      <td>{{template "state" .Reachable}}</td>
+      <td id="spoke/{{.Tailnet}}/{{.Name}}" class="identity">{{if .Link}}<a href="{{.Link}}"><code>{{.Name}}</code></a>{{else}}<code>{{.Name}}</code>{{end}}{{template "state" .Reachable}}</td><td><code>{{.Tailnet}}</code></td>
       <td>{{template "state" .Valid}}</td><td>{{template "state" .Approved}}</td>
       <td>{{if .Pending}}+{{.Added}} / −{{.Removed}}{{else}}—{{end}}</td>
     </tr>{{end}}</tbody>
@@ -78,50 +80,63 @@
   </div>
 </details>
 
-<details class="panel" open>
-  <summary><h2>Gateways</h2></summary>
+<details class="panel overview-section">
+  <summary><h2>Gateways {{template "overview-count" .Body.Counts.Gateways}}</h2></summary>
   <div data-live>
   {{with .Body.Gateways}}
   <div class="scroll"><table>
-    <thead><tr><th>Cluster</th><th>Gateway</th><th>Hostname</th><th>Ready</th><th>Workload</th></tr></thead>
+    <thead><tr><th>Gateway / Ready</th><th>Workload</th><th>Cluster</th><th>Hostname</th></tr></thead>
     <tbody>{{range .}}<tr>
-      <td>{{.Where}}</td><td>{{if .Link}}<a href="{{.Link}}"><code>{{.Name}}</code></a>{{else}}<code>{{.Name}}</code>{{end}}</td><td><code>{{or .Hostname "—"}}</code></td>
-      <td>{{template "state" .Ready}}</td><td>{{template "state" .Workload}}</td>
+      <td id="gateway/{{.Tailnet}}/{{if .Cluster}}{{.Cluster}}/{{end}}{{.Name}}" class="identity">{{if .Link}}<a href="{{.Link}}"><code>{{.Name}}</code></a>{{else}}<code>{{.Name}}</code>{{end}}{{template "state" .Ready}}</td><td>{{template "state" .Workload}}</td>
+      <td>{{.Where}}</td><td><code>{{or .Hostname "—"}}</code></td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No TailnetGateway this hub can see.</p>{{end}}
   </div>
 </details>
 
-<details class="panel" open>
-  <summary><h2>Ingresses</h2></summary>
+<details class="panel overview-section">
+  <summary><h2>Ingresses {{template "overview-count" .Body.Counts.Ingresses}}</h2></summary>
   <div data-live>
   {{with .Body.Ingresses}}
   <div class="scroll"><table>
-    <thead><tr><th>Namespace</th><th>Name</th><th>Tailnet</th><th>Tag</th><th>Hosts</th><th>Ports</th><th>Allowed from</th><th>Ready</th></tr></thead>
+    <thead><tr><th>Ingress / Ready</th><th>Namespace</th><th>Tailnet</th><th>Tag</th><th>Hosts</th><th>Ports</th><th>Allowed from</th></tr></thead>
     <tbody>{{range .}}<tr>
-      <td><code>{{.Namespace}}</code></td><td><code>{{.Name}}</code></td><td><code>{{.Tailnet}}</code></td><td><code>{{or .Tag "—"}}</code></td>
-      <td>{{template "list" .Hosts}}</td><td>{{template "list" .Ports}}</td><td>{{template "list" .AllowFrom}}{{if .Broad}} <span class="badge" title="A source names everyone or a whole class of nodes">Broad source</span>{{end}}</td><td>{{template "state" .Ready}}</td>
+      <td id="ingress/{{.Namespace}}/{{.Name}}" class="identity"><code>{{.Name}}</code>{{template "state" .Ready}}<span class="state state--{{.Nodes.Class}}">Nodes {{.Nodes.Text}}</span></td><td><code>{{.Namespace}}</code></td><td><code>{{.Tailnet}}</code></td><td><code>{{or .Tag "—"}}</code></td>
+      <td>{{template "list" .Hosts}}</td><td>{{template "list" .Ports}}</td><td>{{template "list" .AllowFrom}}{{if .Broad}} <span class="badge" title="A source names everyone or a whole class of nodes">Broad source</span>{{end}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No TailnetIngress.</p>{{end}}
   </div>
 </details>
 
-<details class="panel" open>
-  <summary><h2>Sites</h2></summary>
+<details class="panel overview-section">
+  <summary><h2>Sites {{template "overview-count" .Body.Counts.Sites}}</h2></summary>
   <div data-live>
   {{with .Body.Sites}}
   <div class="scroll"><table>
-    <thead><tr><th>Tailnet</th><th>Name</th><th>Prefixes</th><th>Owner</th><th>Description</th><th>Ready</th></tr></thead>
+    <thead><tr><th>Site / Ready</th><th>Tailnet</th><th>Prefixes</th><th>Owner</th><th>Description</th></tr></thead>
     <tbody>{{range .}}<tr>
-      <td><code>{{.Tailnet}}</code></td><td><code>{{.Name}}</code></td><td>{{template "list" .Prefixes}}</td><td>{{.Owner}}</td>
-      <td class="wrap">{{or .Description "—"}}</td><td>{{template "state" .Ready}}</td>
+      <td id="site/{{.Name}}" class="identity"><code>{{.Name}}</code>{{template "state" .Ready}}</td><td><code>{{.Tailnet}}</code></td><td>{{template "list" .Prefixes}}</td><td>{{.Owner}}</td>
+      <td class="wrap">{{or .Description "—"}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No TailnetSite.</p>{{end}}
   </div>
 </details>
-</div>
+
+<details class="panel overview-section">
+  <summary><h2>Spoke tags {{template "overview-count" .Body.Counts.Tags}}</h2></summary>
+  <div data-live>
+  {{range .Body.Maps}}<h3>Tailnet <code>{{.Name}}</code></h3>
+  {{if .Problem}}<p class="notice notice--bad">Live tag data may be incomplete.</p>{{end}}
+  {{with .Tags}}<div class="scroll"><table>
+    <thead><tr><th>Tag / Nodes</th><th>Spoke</th><th>Ports in live rules</th></tr></thead>
+    <tbody>{{range .}}<tr><td id="{{.ID}}" class="identity"><code>{{.Tag}}</code>{{template "state" .Nodes}}</td><td><code>{{.Spoke}}</code></td><td>{{template "list" .Ports}}</td></tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="muted">No known spoke tags.</p>{{end}}
+  {{else}}<p class="muted">No Tailnet.</p>{{end}}
+  </div>
+</details>
 {{end}}
+{{define "overview-count"}}<span class="overview-count" data-live>{{.Total}} known{{if .Negative}} · <span class="overview-negative">{{.Negative}} to check</span>{{end}}{{if .Unknown}} · {{.Unknown}} unknown{{end}}{{if .Incomplete}} · API data incomplete{{end}}</span>{{end}}
 {{define "scripts"}}<script type="module" src="/static/console.js"></script>{{end}}
