@@ -11,6 +11,7 @@ import (
 	"github.com/mdlayher/netlink"
 	"go4.org/netipx"
 	"golang.org/x/sys/unix"
+	"tailscale.com/tsconst"
 )
 
 const (
@@ -36,6 +37,21 @@ const (
 // Each filter rule becomes one set of sources and, per port range of its destinations, one set of
 // target networks and one rule in each chain. The kernel looks addresses up in the sets, so the
 // number of destinations hardly changes the cost per packet.
+//
+// With reply sources (Plan.Replies), a second base chain, "mark", runs before the rules of
+// tailscaled. In its chain ts-forward, tailscaled accepts a packet that carries its mark for
+// subnet routes, and drops every other packet into the tunnel whose source is in 100.64.0.0/10.
+// It sets the mark on what enters through the tunnel, so the replies of a host in an advertised
+// route in that range are dropped. "mark" sets the same mark on a packet that leaves through the
+// tunnel in the reply direction of a connection, from a source in the reply sources, for every
+// protocol. A new connection from such a source is in the original direction and stays dropped.
+// The chain accepts nothing itself: "forward" sees the packet as before. Without reply sources
+// the table has neither the chain nor its set.
+//
+// ponytail: the mark and its place before the drop are internals of tailscaled, which writes
+// them in host byte order from 1.100.0 on. When tailscaled changes either, the replies are
+// dropped again and nothing more is let through. The upgrade path is a setting of tailscaled
+// for the forged-source rule; it has none.
 //
 // ponytail: the chains are evaluated in order, so the cost per packet grows with the number of
 // filter rules and port ranges, and every set and rule is one message of about 1.5 KiB that the
@@ -79,6 +95,30 @@ func Apply(p Plan) error {
 	}
 	jump(expr.MetaKeyIIFNAME, 0, original) // IP_CT_DIR_ORIGINAL
 	jump(expr.MetaKeyOIFNAME, 1, reply)    // IP_CT_DIR_REPLY
+
+	if len(p.Replies) > 0 {
+		sources, err := addSet(c, t, "replies", nftables.TypeIPAddr, p.Replies)
+		if err != nil {
+			return err
+		}
+		name := make([]byte, unix.IFNAMSIZ)
+		copy(name, tunnel)
+		native := func(v uint32) []byte { return binary.NativeEndian.AppendUint32(nil, v) }
+		mark := c.AddChain(&nftables.Chain{Name: "mark", Table: t, Type: nftables.ChainTypeFilter, Hooknum: nftables.ChainHookForward, Priority: nftables.ChainPriorityMangle, Policy: &accept})
+		c.AddRule(&nftables.Rule{Table: t, Chain: mark, Exprs: []expr.Any{
+			&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.NFPROTO_IPV4}},
+			&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: name},
+			&expr.Ct{Key: expr.CtKeyDIRECTION, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{1}}, // IP_CT_DIR_REPLY
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 12, Len: 4},
+			&expr.Lookup{SourceRegister: 1, SetName: sources.Name, SetID: sources.ID},
+			// meta mark set meta mark & ^mask ^ mark: only the bits of tailscaled change.
+			&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
+			&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: native(^uint32(tsconst.LinuxFwmarkMaskNum)), Xor: native(tsconst.LinuxSubnetRouteMarkNum)},
+			&expr.Meta{Key: expr.MetaKeyMARK, Register: 1, SourceRegister: true}}})
+	}
 
 	for i, r := range p.Rules {
 		family, size, key := byte(unix.NFPROTO_IPV4), uint32(4), nftables.TypeIPAddr

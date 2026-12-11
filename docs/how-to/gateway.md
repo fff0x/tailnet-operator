@@ -377,6 +377,12 @@ each packet of a TCP connection that came from the tailnet against the current r
 The enforcer copies a change when `tailscaled` announces it. It also reads the filter every
 5 seconds.
 
+The enforcer also makes a route in `100.64.0.0/10` usable, for example a management network in
+the CGNAT range. `tailscaled` drops the replies of a host in that range, because it takes the
+source for a forged tailnet address. The enforcer lets the replies pass when the gateway
+advertises a route that holds the host. A connection that such a host starts stays dropped
+([reference](../reference/gateway.md#flow-enforcement)).
+
 | Requirement | Why | Check |
 | --- | --- | --- |
 | nftables in the node kernel with connection tracking and the `reject` expression | the rules live in the table `inet tsunaro_enforce` of the Pod's network namespace | the log line below |
@@ -393,6 +399,7 @@ stale.
 kubectl -n tailnet-system delete pod prod-1-gw-0
 kubectl -n tailnet-system logs prod-1-gw-0 -c flow-enforcer
 # flow enforcement: mirrored 3 of 3 filter rules
+# flow enforcement: replies pass from 2 advertised ranges in 100.64.0.0/10   ← only with such a route
 ```
 
 When the enforcer fails:

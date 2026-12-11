@@ -8,6 +8,7 @@ import (
 	"net/netip"
 
 	"go4.org/netipx"
+	"tailscale.com/net/tsaddr"
 	"tailscale.com/types/ipproto"
 	"tailscale.com/wgengine/filter"
 )
@@ -16,6 +17,32 @@ import (
 // The zero Plan allows nothing.
 type Plan struct {
 	Rules []Rule
+	// Replies are the sources behind the gateway whose reply packets tailscaled would drop on
+	// the way into the tunnel; see ReplySources. They are disjoint and ascending. Replies allow
+	// no connection: Rules decide that.
+	Replies []netipx.IPRange
+}
+
+// ReplySources returns the part of the advertised IPv4 routes that lies in the CGNAT range
+// 100.64.0.0/10, nil when there is none. tailscaled takes every forwarded packet with such a
+// source for a forged tailnet address and drops it before the tunnel, so a host in such a route
+// gets the packets of a peer, but its replies are lost. IPv6 has no such rule.
+func ReplySources(advertised []netip.Prefix) []netipx.IPRange {
+	var routes, cgnat netipx.IPSetBuilder
+	for _, p := range advertised {
+		if p.Addr().Is4() {
+			routes.AddPrefix(p)
+		}
+	}
+	cgnat.AddPrefix(tsaddr.CGNATRange())
+	// IPSet drops an invalid prefix and reports it; dropping only narrows what passes.
+	limit, _ := cgnat.IPSet()
+	routes.Intersect(limit)
+	set, _ := routes.IPSet()
+	if r := set.Ranges(); len(r) > 0 {
+		return r
+	}
+	return nil
 }
 
 // Rule allows the sources to reach the destinations, for one address family.

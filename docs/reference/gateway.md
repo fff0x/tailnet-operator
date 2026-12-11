@@ -828,24 +828,43 @@ byte.
 The local API of `tailscaled` gives the packet filter rules to root only. That is why the
 container runs as root.
 
-The enforcer repeats three steps, on each notification of `tailscaled` and every 5 seconds:
+The enforcer repeats four steps, on each notification of `tailscaled` and every 5 seconds:
 
 1. It reads the packet filter rules that `tailscaled` applies now from the local API, with the
    debug action `current-netmap`. The call `debug-packet-filter-rules` is not a source: from
    Tailscale 1.102.4 on it answers with the rules of the last full netmap.
 2. It reduces them to the TCP rules. Each rule keeps its source ranges and its destinations with
    their port ranges. IPv4 and IPv6 stay apart.
-3. When the result changed, it writes the table `inet tsunaro_enforce` in one netlink
+3. It reads the routes that the node advertises from the preferences of `tailscaled`. It keeps
+   the IPv4 part that lies in `100.64.0.0/10`: the reply sources.
+4. When the result changed, it writes the table `inet tsunaro_enforce` in one netlink
    transaction. The kernel replaces the whole table or keeps the old one.
 
 | Chain | Content |
 | --- | --- |
 | `forward` (hook forward, priority filter, policy accept) | TCP only. A packet in the original direction of a connection that entered through `tailscale0` jumps to `original`. A packet in the reply direction that leaves through `tailscale0` jumps to `reply`. Every other packet passes. |
 | `original`, `reply` | One accept rule for each allowed destination: source set, destination network, destination port. Then an RST segment passes, so that the other side of an ended connection closes too. Every other packet: `reject with tcp reset`. |
+| `mark` (hook forward, priority mangle, policy accept) | Only with reply sources. IPv4, every protocol. A packet that leaves through `tailscale0` in the reply direction of a connection, with a source in the set `replies`, gets the mark of `tailscaled` for subnet routes (`0x40000/0xff0000`). The chain accepts no packet itself. |
 
 Connection tracking gives the direction. A connection that started in the LAN matches neither
 jump. The table has a name of its own, and the enforcer touches no other table. The table is in
 the network namespace of the Pod and ends with the Pod.
+
+The chain `mark` makes a route in `100.64.0.0/10` usable. In its chain `ts-forward`, `tailscaled`
+accepts a packet that carries the mark. It drops every other packet into `tailscale0` whose source
+is in `100.64.0.0/10`, as a forged tailnet address. It sets the mark only on a packet that enters
+through `tailscale0`. A host in an advertised route in that range therefore gets the packets of a
+peer, and its replies are dropped. `mark` runs before `ts-forward` and marks those replies.
+
+| Packet from a source in `100.64.0.0/10` into `tailscale0` | Result |
+| --- | --- |
+| Reply of a connection that came from the tailnet; the source is in an advertised route | Passes `ts-forward`. For TCP, `forward` checks it as before. |
+| First packet of a connection that the host starts | Dropped by `tailscaled`, as before. |
+| The source is in no advertised route | Dropped by `tailscaled`, as before. |
+
+A gateway that advertises no route in `100.64.0.0/10` has neither the chain nor the set. The mark
+and its place before the drop rule are internals of Tailscale
+([Limitations](limitations.md#gateway-tailnetgateway)).
 
 `/healthz` answers 503 until the first filter is copied. It answers 503 again when the last
 successful comparison is older than 30 seconds
@@ -854,7 +873,11 @@ successful comparison is older than 30 seconds
 Unit tests cover the reduction and the Pod template. `TestForwardedConnections` covers the kernel
 rules. It builds a peer, a router that forwards with source NAT and a target in three network
 namespaces. It holds connections open, changes the rules and expects a reset on the next packet
-from either side. Both tests need `CAP_NET_ADMIN` in a network namespace of their own.
+from either side. Then it adds a site host with an address in `100.64.0.0/10` in a fourth
+namespace, and a copy of the chain `ts-forward` of Tailscale 1.104.4 on the router. The replies
+of the site host pass only with its route in the reply sources, for TCP and UDP. A connection
+that the site host starts gets no answer, and a connection that loses its rule ends with a reset.
+Both tests need `CAP_NET_ADMIN` in a network namespace of their own.
 `hack/enforce-nft-test.sh` runs them in one and prints the result:
 
 | Result | Condition | Tests |

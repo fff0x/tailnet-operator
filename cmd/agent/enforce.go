@@ -60,12 +60,21 @@ func runEnforce(ctx context.Context, socket, healthAddr string) error {
 		// Like tailscaled, keep the rules that parse when one does not.
 		matches, parseErr := filter.MatchesFromFilterRules(rules)
 		plan := enforce.FromMatches(matches)
+		// The routes that this node advertises name the hosts whose replies need the mark.
+		prefs, err := lc.GetPrefs(ctx)
+		if err != nil {
+			return err
+		}
+		plan.Replies = enforce.ReplySources(prefs.AdvertiseRoutes)
 		if applied == nil || !reflect.DeepEqual(*applied, plan) {
 			if err := enforce.Apply(plan); err != nil {
 				return err
 			}
 			applied = &plan
 			log.Printf("flow enforcement: mirrored %d of %d filter rules", len(plan.Rules), len(rules))
+			if len(plan.Replies) > 0 {
+				log.Printf("flow enforcement: replies pass from %d advertised ranges in 100.64.0.0/10", len(plan.Replies))
+			}
 		}
 		synced.Store(time.Now().UnixNano())
 		return parseErr

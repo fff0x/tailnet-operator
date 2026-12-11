@@ -50,6 +50,12 @@ Never list a network a router advertises — a LAN, a gateway's tailnet-LB range
 declared as a site or through the gateway, and a reserved entry blocks both the site
 (`OverlapsReserved`) and every spoke fragment that carries a route inside it.
 
+A site network in `100.64.0.0/10` outside the node prefix is a valid site, but its router needs
+care. Kernel-mode Tailscale drops the replies of the site's hosts on the way into the tunnel. A
+`TailnetGateway` lets them pass only with `spec.flowEnforcement`
+([how-to](gateway.md#end-open-connections-when-access-ends)). The operator does not change the
+rules of a router that is not a `TailnetGateway`.
+
 Check:
 
 ```sh

@@ -6,6 +6,14 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ### Fixed
 
+- A route in `100.64.0.0/10` works through a `TailnetGateway` with `spec.flowEnforcement`. Before,
+  a host in such a site or LAN network got the packets of a peer, but kernel-mode `tailscaled`
+  dropped its replies as forged tailnet addresses. The flow enforcer now marks the replies of the
+  routes that the gateway advertises, for every protocol, so that they pass. A connection that
+  such a host starts stays dropped, and a gateway without such a route keeps its rules. The
+  correction is in the image of `flowEnforcement.image`: set the new version there and delete the
+  gateway Pod ([Gateway reference](docs/reference/gateway.md#flow-enforcement),
+  [Limitations](docs/reference/limitations.md)).
 - The certificate that the operator requests for a `TailnetIngress` carries the extended key usage
   `server auth`. Before, the leaf had none, and Apple platforms require it of a TLS server
   certificate. The operator now sets `usages` on its Certificate, so cert-manager issues every

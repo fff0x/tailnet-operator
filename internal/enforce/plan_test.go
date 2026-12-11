@@ -76,6 +76,37 @@ func TestFromMatches(t *testing.T) {
 	}
 }
 
+// The rule: a reply passes only from an advertised IPv4 route, and only from the part of it that
+// lies in 100.64.0.0/10.
+func TestReplySources(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		advertised []string
+		want       []netipx.IPRange
+	}{
+		{"nothing advertised", nil, nil},
+		{"routes in the range stay", []string{"100.78.16.0/20", "100.84.0.0/14"}, ranges(t, "100.78.16.0-100.78.31.255", "100.84.0.0-100.87.255.255")},
+		{"other routes and ipv6 are left out", []string{"10.0.0.0/8", "172.16.12.0/24", "fd7a:115c:a1e0::/48", "::ffff:100.84.0.0/110", ""}, nil},
+		{"a wider route is cut to the range", []string{"100.0.0.0/8"}, ranges(t, "100.64.0.0-100.127.255.255")},
+		{"the default route is cut to the range", []string{"0.0.0.0/0", "::/0"}, ranges(t, "100.64.0.0-100.127.255.255")},
+		{"overlapping and adjacent routes merge", []string{"100.84.0.0/14", "100.84.33.0/24", "100.88.0.0/14", "10.90.0.0/16"}, ranges(t, "100.84.0.0-100.91.255.255")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var advertised []netip.Prefix
+			for _, s := range tc.advertised {
+				if s == "" { // the zero prefix is invalid and yields nothing
+					advertised = append(advertised, netip.Prefix{})
+					continue
+				}
+				advertised = append(advertised, netip.MustParsePrefix(s))
+			}
+			if got := ReplySources(advertised); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("\n got %v\nwant %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // The rule: grouping by port range allows a target address and port exactly when one
 // destination of the rule allows them.
 func TestTargetsMatchDestinations(t *testing.T) {
