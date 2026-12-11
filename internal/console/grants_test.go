@@ -521,25 +521,28 @@ func TestGrantForms(t *testing.T) {
 		wants, absent []string
 	}{
 		{"simple targets", "/requests/new", uma,
-			[]string{`href="/requests/new?target=lab%2Fingress%2Fapps%2Fwiki"`, "<code>tag:api-zeta-2</code>", "<code>tag:many-zeta-3</code>",
-				`href="/requests/new?mode=advanced">Advanced request</a>. For a host in a site network or a target without known ports.`},
-			[]string{"office", "tag:db-zeta-1", "2. Access to"}},
+			[]string{`<td><a href="/requests/new?target=lab%2Fingress%2Fapps%2Fwiki"><code>apps/wiki</code></a>`, "<code>tag:api-zeta-2</code>", "<code>tag:many-zeta-3</code>",
+				`href="/requests/new?mode=advanced">Advanced request</a>`},
+			[]string{"office", "tag:db-zeta-1", "2. Access to", ">Choose<"}},
 		{"simple form", "/requests/new?target=lab/ingress/apps/wiki", uma,
-			[]string{`type="checkbox" name="ports" value="22" checked> 22 · ssh`, `type="checkbox" name="ports" value="443" checked> 443 · web`,
+			[]string{`type="checkbox" name="ports" value="22"> 22 · ssh`, `type="checkbox" name="ports" value="443"> 443 · web`,
+				"Your request stays pending until an admin approves it.", "The duration starts at the last approval.", "Description (optional)",
 				`name="mode" value=""`, `href="/requests/new?mode=advanced">Advanced request</a>`, "Recipient: Uma Example (you)"},
 			[]string{`type="hidden" name="ports"`, `id="ports"`, "more_ports", `name="prefixes"`, siteNote, "Tick at most", keeps, "people-filter"}},
+		{"simple form, single port", "/requests/new?target=lab/spoke/tag:api-zeta-2", uma,
+			[]string{`type="checkbox" name="ports" value="8443" checked> 8443`}, nil},
 		{"simple form, 17 ports", "/requests/new?target=lab/spoke/tag:many-zeta-3", uma,
 			[]string{`type="checkbox" name="ports" value="9000"> 9000`, `value="9016"> 9016`, "Tick at most 16 ports."}, []string{" checked", `id="ports"`}},
 		// A target of the other mode is not chosen, without an error.
 		{"simple form, site", "/requests/new?target=lab/site/office", uma, []string{"Advanced request"}, []string{"2. Access to", "Choose a target from the list.", "office"}},
 		{"simple form, no port", "/requests/new?target=lab/spoke/tag:db-zeta-1", uma, nil, []string{"2. Access to"}},
 		{"advanced targets", "/requests/new?mode=advanced", uma,
-			[]string{"<code>office</code>", "<code>tag:db-zeta-1</code>", "not known", `href="/requests/new?mode=advanced&amp;target=lab%2Fsite%2Foffice"`,
-				`href="/requests/new">Simple request</a>. For an ingress or a spoke target with known ports.`},
+			[]string{"<code>office</code>", "<code>tag:db-zeta-1</code>", "not known", `<td><a href="/requests/new?mode=advanced&amp;target=lab%2Fsite%2Foffice"><code>office</code></a>`,
+				`href="/requests/new">Simple request</a>`},
 			[]string{"apps/wiki", "tag:api-zeta-2", "tag:many-zeta-3"}},
 		{"advanced form, known ports", "/requests/new?mode=advanced&target=lab/ingress/apps/wiki", uma, nil, []string{"2. Access to", "Choose a target from the list."}},
 		{"advanced form, site", "/requests/new?mode=advanced&target=lab/site/office", uma,
-			[]string{`name="prefixes" rows="4" required>10.20.0.0/16</textarea>`, `id="ports" name="ports" value=""`, siteNote, `name="mode" value="advanced"`}, []string{`type="checkbox"`}},
+			[]string{`name="prefixes" rows="4" required></textarea>`, `Allowed prefixes: <code>10.20.0.0/16</code>`, `id="ports" name="ports" value=""`, siteNote, `name="mode" value="advanced"`}, []string{`type="checkbox"`}},
 		{"advanced form, no port", "/requests/new?mode=advanced&target=lab/spoke/tag:db-zeta-1", uma,
 			[]string{`id="ports" name="ports" value=""`, "The target has no known port."}, []string{`type="checkbox"`}},
 		{"admin form", "/grants/new?target=lab/ingress/apps/wiki&people=um", ada,
@@ -547,12 +550,18 @@ func TestGrantForms(t *testing.T) {
 				"Comma-separated. Ports that the target does not list. " + keeps, ">Everyone</h3>", ">Groups</h3>", ">People</h3>",
 				`<div class="filter" data-filter="people" hidden>`, `<input id="people-filter" name="people" type="search" autocomplete="off" value="um">`, `<div class="choices" id="people">`},
 			[]string{siteNote, `name="mode"`, "Advanced request", "Tick at most", "At most 16. The grant keeps"}},
-		{"admin form, site", "/grants/new?target=lab/site/office", ada, []string{siteNote, `name="prefixes"`}, nil},
+		{"admin form, site", "/grants/new?target=lab/site/office", ada, []string{siteNote, `name="prefixes" rows="4" required>10.20.0.0/16</textarea>`}, nil},
 		{"admin form, 17 ports", "/grants/new?target=lab/spoke/tag:many-zeta-3", ada,
 			[]string{`value="9000"> 9000`, "more_ports", "Tick at most 16 ports."}, []string{`value="9000" checked`}},
 	} {
 		html := c.page(t, tc.path, tc.who)
 		contains(t, tc.name, html, tc.wants, tc.absent)
+		if tc.path == "/requests/new" || tc.path == "/requests/new?mode=advanced" {
+			beforeTable, _, _ := strings.Cut(html, "<table>")
+			if !strings.Contains(beforeTable, ">Advanced request</a>") && !strings.Contains(beforeTable, ">Simple request</a>") {
+				t.Errorf("%s: mode switch must precede the target table", tc.name)
+			}
+		}
 		// The page module is the only script; without it the forms work as they are sent.
 		if strings.Count(html, "<script") != 1 || !strings.Contains(html, module) {
 			t.Errorf("%s: scripts other than the page module", tc.name)

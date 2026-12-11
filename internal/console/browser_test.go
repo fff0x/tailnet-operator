@@ -139,6 +139,18 @@ func TestBrowserLive(t *testing.T) {
 			}
 		}},
 	}
+	requester := func(t *testing.T) (*testConsole, []*http.Cookie) {
+		c := newRequestConsole(t, false)
+		return c, c.as(t, "uma", false)
+	}
+	checks["request filter"] = check{path: "/requests/new", query: "?q=apps%2Fwiki", still: true, setup: requester,
+		verify: func(t *testing.T, _ *testConsole, dom string) {
+			contains(t, "prefilled picker", dom, []string{">1 of 2 targets shown<", `<tr hidden="">`}, []string{"2. Access to"})
+		}}
+	checks["request filter advanced"] = check{path: "/requests/new", query: "?mode=advanced&q=apps%2Fwiki", still: true, setup: requester,
+		verify: func(t *testing.T, _ *testConsole, dom string) {
+			contains(t, "prefilled advanced picker", dom, []string{"No matching target.", `<tr hidden="">`}, []string{"2. Access to"})
+		}}
 	// The filter: words in any case and without accents, and the ticked person whatever the words.
 	people := func(t *testing.T) (*testConsole, []*http.Cookie) {
 		c := newGrantConsole(t)

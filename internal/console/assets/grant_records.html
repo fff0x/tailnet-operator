@@ -1,0 +1,28 @@
+{{define "grant-records"}}
+{{range .Body.Grants}}
+<article class="record">
+  <header class="record__header">
+    <h3>{{if eq (len .Target) 1}}<code>{{index .Target 0}}</code>{{else}}Access to {{len .Target}} destinations{{end}}</h3>
+    {{template "state" .Ready}}
+  </header>
+  {{with .Description}}<p>{{.}}</p>{{end}}
+  <dl class="record__facts">
+    <div><dt>Tailnet</dt><dd><code>{{.Tailnet}}</code></dd></div>
+    {{if gt (len .Target) 1}}<div><dt>Destinations</dt><dd>{{template "list" .Target}}</dd></div>{{end}}
+    <div><dt>Ports</dt><dd>{{template "list" .Ports}}</dd></div>
+    <div><dt>Expires</dt><dd>{{template "expiry" .Expires}}</dd></div>
+    {{if $.Manage}}<div><dt>Recipients</dt><dd>{{range .Recipients}}<div>{{template "detail" .}}</div>{{end}}</dd></div>{{end}}
+  </dl>
+  {{if .Managed}}
+  <div class="record__actions" role="group" aria-label="Actions for {{.Name}}">
+    <form class="inline" method="post" action="/grants/{{.Name}}/{{if $.Manage}}extend{{else}}request{{end}}">
+      <label class="visually-hidden" for="d-{{.Name}}">Duration for {{.Name}}</label>
+      <select id="d-{{.Name}}" name="duration">{{range $.Body.Durations}}<option value="{{.Value}}"{{if eq .Value "8h"}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+      <button type="submit" class="button">{{if $.Manage}}{{if .Expired}}Renew{{else}}Extend{{end}}{{else}}Ask to {{if .Expired}}renew{{else}}extend{{end}}{{end}}</button>
+    </form>
+    {{if not .Expired}}<form method="post" action="/grants/{{.Name}}/revoke"><button type="submit" class="button button--danger">Revoke</button></form>{{end}}
+  </div>{{else}}<p class="muted">Managed through Git or kubectl.</p>{{end}}
+  {{if $.Manage}}<p class="target__name">Grant: <code>{{.Name}}</code></p>{{else}}<details class="record__details"><summary>Grant details</summary><code>{{.Name}}</code></details>{{end}}
+</article>
+{{else}}<p class="muted">{{if .Manage}}No TailnetGrant yet.{{else}}No console grant names you alone.{{end}}</p>{{end}}
+{{end}}

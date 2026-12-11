@@ -165,6 +165,44 @@ document.documentElement.addEventListener("pointerleave", () => mark(null));
 // ponytail: every person is in the page and is compared on each input. That holds for some
 // thousand people; beyond, let the server search and send the matches.
 const fold = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+// Search only targets the server already offered for this identity and request mode.
+for (const picker of document.querySelectorAll("[data-target-picker]")) {
+  const search = picker.querySelector("[data-target-search]");
+  const input = search.querySelector("input");
+  const switchMode = document.querySelector("[data-target-switch]");
+  const groups = [...picker.querySelectorAll("[data-target-group]")].map(group => ({
+    group, rows: [...group.querySelectorAll("tbody tr")].map(row => ({
+      row, text: fold(`${group.dataset.targetGroup} ${Array.from(row.cells, cell => cell.textContent).join(" ")}`),
+    })),
+  }));
+  const total = groups.reduce((n, group) => n + group.rows.length, 0);
+  if (!total) continue;
+  const apply = () => {
+    const words = fold(input.value).trim().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const {group, rows} of groups) {
+      let matches = 0;
+      for (const {row, text} of rows) {
+        row.hidden = !words.every(word => text.includes(word));
+        if (!row.hidden) matches++;
+      }
+      group.hidden = words.length > 0 && !matches;
+      shown += matches;
+    }
+    search.querySelector("[data-target-count]").textContent = shown ? `${shown} of ${total} targets shown` : "No matching target. Try another name or address.";
+  };
+  search.hidden = false;
+  input.addEventListener("input", () => {
+    if (switchMode) {
+      const url = new URL(switchMode.href);
+      const query = input.value.trim();
+      if (query) url.searchParams.set("q", query); else url.searchParams.delete("q");
+      switchMode.href = url;
+    }
+    apply();
+  });
+  apply();
+}
 for (const box of document.querySelectorAll("[data-filter]")) {
   const field = box.querySelector("input");
   const count = box.querySelector("[data-filter-count]");

@@ -215,6 +215,15 @@ func TestUserRequestLifecycle(t *testing.T) {
 	resp := c.post(t, "/requests", uma, forged)
 	c.expect(t, "request", resp, http.StatusSeeOther)
 	req := c.latest(t)
+	if got := resp.Header.Get("Location"); got != "/requests#"+req.Name {
+		t.Errorf("new request location = %q", got)
+	}
+	if page := c.page(t, "/requests", uma); !strings.Contains(page, `id="`+req.Name+`"`) || strings.Contains(page, `class="record__details" open`) || strings.Contains(page, `/approve"`) {
+		t.Error("simple requester view lacks the selected request, expands details or offers approval")
+	}
+	if page := c.page(t, "/requests?view=advanced", ada); !strings.Contains(page, `class="record__details" open`) || !strings.Contains(page, `/approve?view=advanced"`) {
+		t.Error("advanced review does not expand details or keep the view on approval")
+	}
 	if req.Spec.Action != "Create" || req.Spec.Requester != c.id("uma") || req.Spec.RequestedAs != requestedAsUser ||
 		!slices.Equal(req.Spec.Sources, []string{c.id("uma") + "@"}) || req.Spec.Target.Tag != "tag:wiki" || req.Spec.Duration != "8h" ||
 		phaseOf(&req) != phasePending || !strings.HasPrefix(req.Name, "request-") || len(req.Name) != len("request-")+10 {
@@ -229,7 +238,11 @@ func TestUserRequestLifecycle(t *testing.T) {
 	approvedAt := grantNow.Add(time.Hour)
 	c.now = func() time.Time { return approvedAt }
 	c.audit.now = c.now
-	c.expect(t, "approve", c.post(t, "/requests/"+req.Name+"/approve", ada, nil), http.StatusSeeOther)
+	approved := c.post(t, "/requests/"+req.Name+"/approve?view=advanced", ada, nil)
+	c.expect(t, "approve", approved, http.StatusSeeOther)
+	if got := approved.Header.Get("Location"); got != "/requests?view=advanced#"+req.Name {
+		t.Errorf("decision location = %q", got)
+	}
 	grantName := "console-" + strings.TrimPrefix(req.Name, "request-")
 	g := c.grant(t, grantName)
 	if !g.Spec.ExpiresAt.Time.Equal(approvedAt.Add(8*time.Hour)) || !slices.Equal(g.Spec.Sources, []string{c.id("uma") + "@"}) ||
@@ -397,8 +410,8 @@ func TestFourEyes(t *testing.T) {
 		who      []*http.Cookie
 		fourEyes bool
 		want     string
-	}{{uma, true, "Two admins must approve it."}, {ada, true, "One other admin must approve it."},
-		{uma, false, "An admin must approve it."}, {ada, false, "One other admin must approve it."}} {
+	}{{uma, true, "pending until two admins approve it."}, {ada, true, "pending until another admin approves it."},
+		{uma, false, "pending until an admin approves it."}, {ada, false, "pending until another admin approves it."}} {
 		c.fourEyes = tc.fourEyes
 		if page := get("/requests/new", tc.who); !strings.Contains(page, tc.want) ||
 			strings.Contains(page, "With only one admin") != tc.fourEyes {
@@ -414,6 +427,49 @@ func TestFourEyes(t *testing.T) {
 	if e := st.Entries[2]; !slices.Equal(anyStrings(e.Details["approvers"]), []string{c.id("ada"), c.id("bea")}) || e.Actor.Subject != "bea" {
 		t.Errorf("grant.create entry %+v", e)
 	}
+}
+
+// Review order and counts belong to the signed-in admin, not to the Tailnet.
+func TestRequestTriage(t *testing.T) {
+	c := newRequestConsole(t, true)
+	uma, ada, bea := c.as(t, "uma", false), c.as(t, "ada", true), c.as(t, "bea", true)
+	for _, name := range []string{"a-decided", "b-own", "c-veto", "d-review"} {
+		req := &tnv1.TailnetAccessRequest{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: tnv1.TailnetAccessRequestSpec{
+			Action: "Create", TailnetRef: tnv1.TailnetRef{Name: "lab"}, Requester: c.id("uma"), RequestedAs: requestedAsUser,
+		}}
+		if name == "b-own" {
+			req.Spec.Requester, req.Spec.RequestedAs = c.id("ada"), requestedAsAdmin
+		}
+		if err := c.writer.Create(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.expect(t, "reject", c.post(t, "/requests/a-decided/reject", ada, nil), http.StatusSeeOther)
+	c.expect(t, "partial approval", c.post(t, "/requests/c-veto/approve", ada, nil), http.StatusSeeOther)
+	all := c.page(t, "/requests", ada)
+	contains(t, "all requests", all, []string{"Needs my decision (1)", "You already approved.", "This is your request.",
+		`action="/requests/c-veto/reject"`, `action="/requests/b-own/withdraw"`}, []string{`action="/requests/c-veto/approve"`, `action="/requests/b-own/reject"`})
+	last := -1
+	for _, name := range []string{"d-review", "c-veto", "b-own", "a-decided"} {
+		i := strings.Index(all, `id="`+name+`"`)
+		if i <= last {
+			t.Fatalf("%s missing or out of triage order", name)
+		}
+		last = i
+	}
+	const queue = "/requests?view=advanced&filter=decision"
+	contains(t, "advanced queue", c.page(t, queue, ada), []string{`id="d-review"`, `href="/requests?filter=decision">Simple`,
+		`href="/requests?view=advanced">All requests`, `class="record__details" open`, `data-live="notify"`,
+		`href="/requests?view=advanced&amp;filter=decision">Reload the page`, `action="/requests/d-review/approve?view=advanced&amp;filter=decision"`}, []string{`id="c-veto"`, `id="b-own"`, `id="a-decided"`})
+	contains(t, "other admin", c.page(t, queue, bea), []string{"Needs my decision (3)", `id="b-own"`, `id="c-veto"`}, nil)
+	contains(t, "user ignores admin filter", c.page(t, queue, uma), []string{`id="c-veto"`, "Waiting for another admin."},
+		[]string{"Needs my decision", `id="b-own"`, "Ada Example", c.id("ada")})
+	reply := c.post(t, "/requests/d-review/approve?view=advanced&filter=decision", ada, nil)
+	c.expect(t, "approve remaining", reply, http.StatusSeeOther)
+	if got := reply.Header.Get("Location"); got != "/requests?filter=decision&view=advanced" {
+		t.Fatalf("left decision queue: %s", got)
+	}
+	contains(t, "empty queue", c.page(t, queue, ada), []string{"Needs my decision (0)", "No request needs your decision."}, nil)
 }
 
 // The last approval checks the current state, and a retry finds its own grant.
@@ -448,7 +504,7 @@ func TestApprovalRecheck(t *testing.T) {
 		b, _ := io.ReadAll(c.do(t, http.MethodGet, "/requests", ada).Body)
 		return string(b)
 	}
-	if p := page(); !strings.Contains(p, "grant written; approve to close") || strings.Contains(p, "/requests/"+sr.Name+"/reject") {
+	if p := page(); !strings.Contains(p, "Approve to close this request") || strings.Contains(p, "/requests/"+sr.Name+"/reject") {
 		t.Errorf("written request offers a rejection:\n%s", p)
 	}
 	c.expect(t, "reject written", c.post(t, "/requests/"+sr.Name+"/reject", ada, nil), http.StatusConflict)
@@ -524,7 +580,11 @@ func TestHalfSuccess(t *testing.T) {
 		b, _ := io.ReadAll(c.do(t, http.MethodGet, "/requests", cy).Body)
 		return string(b)
 	}
-	for _, want := range []string{"grant written; approve to close", "approved by Ada Example", "approved by Bea Example"} {
+	contains(t, "previous approver may close", c.page(t, "/requests?filter=decision", ada),
+		[]string{"Needs my decision (1)", "Approve to close this request", path + "/approve"}, []string{path + "/reject"})
+	contains(t, "requester waits for closure", c.page(t, "/requests?view=advanced", uma),
+		[]string{"Another admin must close this request."}, []string{"Approve to close", path + "/withdraw", "Ada Example", "Bea Example"})
+	for _, want := range []string{"Approve to close this request", "approved by Ada Example", "approved by Bea Example"} {
 		if p := page(); !strings.Contains(p, want) {
 			t.Errorf("half done page lacks %q:\n%s", want, p)
 		}
@@ -553,6 +613,8 @@ func TestDecisionWithoutIdentity(t *testing.T) {
 	c.expect(t, "request", c.post(t, "/requests", c.as(t, "uma", false), wikiForm), http.StatusSeeOther)
 	req := c.latest(t)
 	anon := c.as(t, "", true)
+	contains(t, "no identity", c.page(t, "/requests", anon), []string{"Needs my decision (0)"},
+		[]string{"action=\"/requests/" + req.Name + "/approve", "action=\"/requests/" + req.Name + "/reject"})
 	entries := len(c.audit.state(context.Background()).Entries)
 	c.expect(t, "approve", c.post(t, "/requests/"+req.Name+"/approve", anon, nil), http.StatusForbidden)
 	if r := c.request(t, req.Name); r.Status != (tnv1.TailnetAccessRequestStatus{}) || len(c.audit.state(context.Background()).Entries) != entries {

@@ -476,7 +476,7 @@ type grantRow struct {
 }
 
 type grantsBody struct {
-	Rows      []grantRow
+	Grants    []grantRow
 	Durations any
 	FourEyes  bool
 }
@@ -517,7 +517,7 @@ func (s *Server) grantsPage(w http.ResponseWriter, r *http.Request, sess *sessio
 	}
 	slices.SortFunc(rows, func(a, b grantRow) int { return strings.Compare(a.Name, b.Name) })
 	s.render(w, http.StatusOK, "grants", page{Title: "Grants", Session: sess,
-		Body: grantsBody{Rows: rows, Durations: grantDurations, FourEyes: s.fourEyes}})
+		Body: grantsBody{Grants: rows, Durations: grantDurations, FourEyes: s.fourEyes}})
 }
 
 // portChoice is one known port of the target in the form's list.
@@ -541,6 +541,7 @@ type grantNewBody struct {
 	Target    *grantTarget
 	Ports     []portChoice
 	People    string
+	Query     string // initial request target filter, never a selected target
 	Form      grantForm
 	Errors    []string
 	Durations any
@@ -561,6 +562,8 @@ func (body grantNewBody) Link(target string) string {
 	}
 	if target != "" {
 		q.Set("target", target)
+	} else if body.Query != "" {
+		q.Set("q", body.Query)
 	}
 	if len(q) == 0 {
 		return body.Path + "/new"
@@ -585,8 +588,8 @@ func (body *grantNewBody) choose() {
 	}
 }
 
-// prefill fills the second step for the chosen target: all its ports when a grant can hold
-// them, none of more than 16, and its site.
+// A self request starts with no site prefixes and selects only a lone known port.
+// A grant starts with the whole site and all known ports if they fit.
 func (s *Server) prefill(body *grantNewBody, target string) {
 	body.Form.Target, body.Form.Duration = target, "8h"
 	if target == "" {
@@ -597,12 +600,17 @@ func (s *Server) prefill(body *grantNewBody, target string) {
 		body.Errors = []string{"Choose a target from the list."}
 		return
 	}
-	if len(tg.Ports) <= maxListItems {
+	portLimit := maxListItems
+	if body.Self {
+		portLimit = 1
+	} else {
+		body.Form.Prefixes = strings.Join(tg.Site, ", ")
+	}
+	if len(tg.Ports) <= portLimit {
 		for _, p := range tg.Ports {
 			body.Form.Picked = append(body.Form.Picked, strconv.Itoa(int(p)))
 		}
 	}
-	body.Form.Prefixes = strings.Join(tg.Site, ", ")
 	body.choose()
 }
 

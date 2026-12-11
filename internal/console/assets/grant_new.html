@@ -1,9 +1,10 @@
-{{define "target"}}<td>{{.Kind}}<span class="target__name"><code>{{.Name}}</code></span></td><td class="wrap">{{template "list" .Address}}</td><td>{{with .PortText}}{{.}}{{else}}<span class="muted">not known</span>{{end}}</td>{{end}}
+{{define "target"}}<td>{{.Kind}}<span class="target__name"><code>{{.Name}}</code></span></td>{{template "targetDetails" .}}{{end}}
+{{define "targetDetails"}}<td class="wrap">{{template "list" .Address}}</td><td>{{with .PortText}}{{.}}{{else}}<span class="muted">not known</span>{{end}}</td>{{end}}
 {{define "site"}}<p class="notice">No agent stands in front of a site host. A connection that is open when the grant expires or is revoked stays open; only new connections are refused.</p>{{end}}
 {{define "content"}}
 <h1>{{.Title}}</h1>
 {{if .Body.Self}}
-<p class="lede">Ask for access for yourself to one target of a tailnet that writes its policy. {{if .Body.Admin}}One other admin{{else if .Body.FourEyes}}Two admins{{else}}An admin{{end}} must approve it. The duration counts from the last approval.</p>
+<p class="lede">Choose the target you need to access. Your request stays pending until {{if .Body.Admin}}another admin approves it{{else if .Body.FourEyes}}two admins approve it{{else}}an admin approves it{{end}}.</p>
 {{else}}
 <p class="lede">A grant lets people or groups reach one target of a tailnet that writes its policy. The operator renders it into the live policy; the expiry is checked against the clock of the operator.</p>
 {{end}}
@@ -12,6 +13,11 @@
 {{with .Body.Errors}}<div class="notice notice--bad form__errors" role="alert"><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
 <section class="panel">
   <h2>1. Target</h2>
+  {{if .Body.Self}}{{if .Body.Simple}}
+  <p>Need a site address or a target without known ports? <a data-target-switch href="{{.Body.Switch}}">Advanced request</a></p>
+  {{else}}
+  <p>Need an ingress or spoke target with known ports? <a data-target-switch href="{{.Body.Switch}}">Simple request</a></p>
+  {{end}}{{end}}
   {{with .Body.Target}}
   <div class="scroll"><table>
     <thead><tr><th>Target</th><th>Address</th><th>TCP ports</th><th>Tailnet</th></tr></thead>
@@ -19,23 +25,28 @@
   </table></div>
   <p><a href="{{$.Body.Link ""}}">Choose another target</a></p>
   {{else}}
-  {{range .Body.Tailnets}}
+  <div data-target-picker>
+  {{with .Body.Query}}<noscript><p>You searched for <strong>{{.}}</strong>. Browse all targets in this mode or use your browser’s Find command.</p></noscript>{{end}}
+  <div class="filter target-search" data-target-search role="search" hidden>
+    <label for="target-filter">Find a target</label>
+    <input id="target-filter" type="search" value="{{.Body.Query}}" placeholder="Name, address or tailnet" autocomplete="off">
+    <span class="form__hint" data-target-count role="status"></span>
+  </div>
+  {{range .Body.Tailnets}}<section data-target-group="{{.Name}}">
   <h3>Tailnet <code>{{.Name}}</code></h3>
   {{with .Targets}}
   <div class="scroll"><table>
-    <thead><tr><th>Target</th><th>Address</th><th>TCP ports</th><th><span class="visually-hidden">Choose</span></th></tr></thead>
-    <tbody>{{range .}}<tr>{{template "target" .}}<td><a class="button" href="{{$.Body.Link .Key}}">Choose<span class="visually-hidden"> {{.Label}}</span></a></td></tr>{{end}}</tbody>
+    <thead><tr><th>Target</th><th>Address</th><th>TCP ports</th></tr></thead>
+    <tbody>{{range .}}<tr>
+      <td><a href="{{$.Body.Link .Key}}"><code>{{if eq .Kind "Spoke"}}{{.Tag}}{{else}}{{.Name}}{{end}}</code></a><span class="target__name">{{.Kind}}{{if eq .Kind "Spoke"}} · {{.Name}}{{end}}</span></td>{{template "targetDetails" .}}
+    </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">{{if $.Body.Simple}}No target with known ports.{{else if $.Body.Self}}No site and no target without known ports.{{else}}No target.{{end}}</p>{{end}}
-  {{else}}
+  </section>{{else}}
   <p class="muted">{{if .Body.Self}}No tailnet that writes its policy knows you: sign in to the tailnet with the identity provider first.{{else}}No Tailnet writes its policy: a grant needs policy mode DryRun or Apply and a base ConfigMap.{{end}}</p>
   {{end}}
+  </div>
   {{end}}
-  {{if .Body.Self}}{{if .Body.Simple}}
-  <p class="form__hint"><a href="{{.Body.Switch}}">Advanced request</a>. For a host in a site network or a target without known ports.</p>
-  {{else}}
-  <p class="form__hint"><a href="{{.Body.Switch}}">Simple request</a>. For an ingress or a spoke target with known ports.</p>
-  {{end}}{{end}}
 </section>
 {{with .Body.Target}}
 <section class="panel">
@@ -47,13 +58,14 @@
     {{if .Site}}
     <label for="prefixes">Addresses or prefixes inside the site</label>
     <textarea id="prefixes" name="prefixes" rows="4" required>{{$.Body.Form.Prefixes}}</textarea>
-    <p class="form__hint">Separated by commas or line breaks, at most 512, within {{range $i, $p := .Site}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}.</p>
+    <p class="form__hint">{{if $.Body.Self}}Enter only the addresses or prefixes you need, separated by commas or line breaks (up to 512). Allowed prefixes:{{else}}Separated by commas or line breaks, at most 512, within{{end}} {{range $i, $p := .Site}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}.</p>
     {{template "site"}}
     {{end}}
     {{if $.Body.Ports}}
     <fieldset>
       <legend>TCP ports</legend>
       <div class="choices">{{range $.Body.Ports}}<label class="check"><input type="checkbox" name="ports" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Value}}{{with .Names}} · {{.}}{{end}}</label>{{end}}</div>
+      {{if and $.Body.Self (gt (len $.Body.Ports) 1)}}<p class="form__hint">Select only the ports you need.</p>{{end}}
       {{if gt (len $.Body.Ports) 16}}<p class="form__hint">Tick at most 16 ports.</p>{{end}}
     </fieldset>
     {{if not $.Body.Self}}
@@ -96,8 +108,10 @@
     {{end}}
     <label for="duration">Duration</label>
     <select id="duration" name="duration">{{range $.Body.Durations}}<option value="{{.Value}}"{{if eq .Value $.Body.Form.Duration}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-    <label for="description">Description</label>
+    {{if $.Body.Self}}<p class="form__hint">Choose how long you need access. The duration starts at the last approval.</p>{{end}}
+    <label for="description">Description{{if $.Body.Self}} (optional){{end}}</label>
     <input id="description" name="description" maxlength="253" value="{{$.Body.Form.Description}}">
+    {{if $.Body.Self}}<p class="form__hint">Tell the admins why you need this access.</p>{{end}}
     <p><button type="submit" class="button button--brand">{{if or $.Body.Self $.Body.FourEyes}}Request grant{{else}}Create grant{{end}}</button> <a href="{{$.Body.Path}}">Cancel</a></p>
   </form>
 </section>

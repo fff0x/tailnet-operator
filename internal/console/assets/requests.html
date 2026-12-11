@@ -1,70 +1,63 @@
-{{define "list"}}{{$long := gt (len .) 8}}{{if $long}}<details><summary>{{len .}} entries</summary>{{end}}{{range $i, $v := .}}{{if $i}}<br>{{end}}<code>{{$v}}</code>{{else}}<span class="muted">—</span>{{end}}{{if $long}}</details>{{end}}{{end}}
+{{define "review-query"}}{{if .Advanced}}?view=advanced{{if .DecisionOnly}}&amp;filter=decision{{end}}{{else if .DecisionOnly}}?filter=decision{{end}}{{end}}
 {{define "content"}}
 <div class="heading">
-  <h1>Requests</h1>
+  <h1>{{if .Body.Admin}}Requests{{else}}My requests{{end}}</h1>
   <a class="button button--brand" href="/requests/new">New request</a>
 </div>
-{{if .Body.Admin}}
-<p class="lede">Every access request. An admin approves or rejects a request of somebody else; one rejection ends it. The last approval makes or extends the grant, its duration counted from then. Every decision is in the <a href="/audit">audit log</a> before it is made. <span class="live" data-live-status>The page shows the state when it loaded; reload for the current one.</span></p>
-{{else}}
-<p class="lede">Ask for access for yourself, or to extend a grant that names you alone. An admin decides; you may withdraw a request until then. You may revoke such a grant at once. <span class="live" data-live-status>The page shows the state when it loaded; reload for the current one.</span></p>
-{{end}}
-{{if .Body.FourEyes}}<p class="notice">Four-eyes approval is on: a user's request needs two admins, an admin's request one other admin. With only one admin, nothing can be approved.</p>{{end}}
-<p class="notice" data-live-notice role="status" hidden>The list changed after this page loaded. <a href="/requests">Reload the page</a> to see the change.</p>
+<p class="lede">{{if .Body.Admin}}Review the scope before approving someone else's request.{{else}}Track your requests or withdraw one that is still pending.{{end}} <span class="live" data-live-status>The page shows the state when it loaded; reload for the current one.</span></p>
+<details class="record__details"><summary>{{if .Body.FourEyes}}Four-eyes approval is on{{else}}How approval works{{end}}</summary>
+  <p>{{if .Body.FourEyes}}A user's request needs two admins, an admin's request one other admin. With only one admin, nothing can be approved.{{else}}One admin other than the requester must approve.{{end}} One rejection ends the request. The duration starts at the last approval.</p>
+</details>
+{{$all := "/requests"}}{{$mine := "/requests?filter=decision"}}
+{{if .Body.Advanced}}{{$all = "/requests?view=advanced"}}{{$mine = "/requests?view=advanced&filter=decision"}}{{end}}
+<p class="notice" data-live-notice role="status" hidden>The list changed after this page loaded. <a href="{{if .Body.DecisionOnly}}{{$mine}}{{else}}{{$all}}{{end}}">Reload the page</a> to see the change.</p>
 <div data-live="notify" data-poll="{{.PollMS}}">
-{{if not .Body.Admin}}
-<section class="panel">
-  <h2>Your grants</h2>
-{{with .Body.Grants}}
-  <div class="scroll"><table>
-    <thead><tr><th>Grant</th><th>Tailnet</th><th>Target</th><th>Ports</th><th>Expires</th><th>Change</th></tr></thead>
-    <tbody>{{range .}}<tr>
-      <td><code>{{.Name}}</code>{{with .Description}}<span class="target__name wrap">{{.}}</span>{{end}}</td>
-      <td><code>{{.Tailnet}}</code></td>
-      <td>{{template "list" .Target}}</td>
-      <td>{{template "list" .Ports}}</td>
-      <td>{{template "expiry" .Expires}}</td>
-      <td class="actions"><form class="inline" method="post" action="/grants/{{.Name}}/request">
-        <label class="visually-hidden" for="d-{{.Name}}">Duration for {{.Name}}</label>
-        <select id="d-{{.Name}}" name="duration">{{range $.Body.Durations}}<option value="{{.Value}}"{{if eq .Value "8h"}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-        <button type="submit" class="button">Ask to {{if .Expired}}renew{{else}}extend{{end}}</button>
-      </form>
-      {{if not .Expired}}<form class="inline" method="post" action="/grants/{{.Name}}/revoke"><button type="submit" class="button button--danger">Revoke</button></form>{{end}}</td>
-    </tr>{{end}}</tbody>
-  </table></div>
-{{else}}
-  <p class="muted">No console grant names you alone.</p>
-{{end}}
-</section>
-{{end}}
-<section class="panel">
-  <h2>{{if .Body.Admin}}All requests{{else}}Your requests{{end}}</h2>
-{{with .Body.Rows}}
-  <div class="scroll"><table>
-    <thead><tr><th>Request</th><th>Tailnet</th><th>Asks for</th><th>Target</th><th>Ports</th><th>Recipients</th><th>Requested by</th><th>State</th><th>Decide</th></tr></thead>
-    <tbody>{{range .}}<tr>
-      <td><code>{{.Name}}</code>{{with .Created}}<span class="target__name">{{.}}</span>{{end}}{{with .Description}}<span class="target__name wrap">{{.}}</span>{{end}}</td>
-      <td><code>{{.Tailnet}}</code></td>
-      <td>{{if eq .Action "Extend"}}extend <code>{{.Grant}}</code>{{else}}new grant{{end}}<span class="target__name">{{.Duration}}</span></td>
-      <td{{if eq .Action "Create"}}{{end}}>{{if eq .Action "Create"}}{{template "list" .Target}}{{else}}<span class="muted">as granted</span>{{end}}</td>
-      <td{{if eq .Action "Create"}}{{end}}>{{if eq .Action "Create"}}{{template "list" .Ports}}{{else}}<span class="muted">as granted</span>{{end}}</td>
-      <td class="wrap">{{range .Recipients}}<div>{{template "detail" .}}</div>{{else}}<span class="muted">as granted</span>{{end}}</td>
-      <td>{{.Requester}}<span class="target__name">{{if eq .RequestedAs "Admin"}}admin{{else}}user{{end}}</span></td>
-      <td><span class="state state--{{if eq .Phase "Approved"}}ok{{else if eq .Phase "Pending"}}unknown{{else}}bad{{end}}">{{.Phase}}</span>
-        {{if .Applied}}<span class="target__name">grant written; approve to close</span>{{else if eq .Phase "Pending"}}<span class="target__name">{{.Count}} of {{.Needed}} approvals</span>{{end}}
-        {{range .Approvals}}<span class="target__name">approved by {{.}}</span>{{end}}
-        {{with .Decided}}<span class="target__name">{{.}}</span>{{end}}
-        {{if eq .Phase "Approved"}}<span class="target__name">grant <code>{{.Grant}}</code></span>{{end}}</td>
-      <td class="actions">{{if .Approve}}<form class="inline" method="post" action="/requests/{{.Name}}/approve"><button type="submit" class="button button--brand">Approve</button></form>{{end}}
-        {{if .Reject}}<form class="inline" method="post" action="/requests/{{.Name}}/reject"><button type="submit" class="button button--danger">Reject</button></form>{{end}}
-        {{if .Withdraw}}<form class="inline" method="post" action="/requests/{{.Name}}/withdraw"><button type="submit" class="button">Withdraw</button></form>{{end}}
-        {{if not (or .Approve .Reject .Withdraw)}}<span class="muted">—</span>{{end}}</td>
-    </tr>{{end}}</tbody>
-  </table></div>
-{{else}}
-  <p class="muted">No request yet.</p>
-{{end}}
-</section>
+<div class="heading list-heading">
+  <h2>{{if .Body.DecisionOnly}}Needs my decision{{else if .Body.Admin}}All requests{{else}}Your requests{{end}}</h2>
+  <nav class="views" aria-label="Request detail level">
+    <a href="/requests{{if .Body.DecisionOnly}}?filter=decision{{end}}"{{if not .Body.Advanced}} aria-current="page"{{end}}>Simple</a>
+    <a href="/requests?view=advanced{{if .Body.DecisionOnly}}&amp;filter=decision{{end}}"{{if .Body.Advanced}} aria-current="page"{{end}}>Advanced</a>
+  </nav>
+</div>
+{{if .Body.Admin}}<nav class="views" aria-label="Request filter">
+  <a href="{{$mine}}"{{if .Body.DecisionOnly}} aria-current="page"{{end}}>Needs my decision ({{.Body.Decisions}})</a>
+  <a href="{{$all}}"{{if not .Body.DecisionOnly}} aria-current="page"{{end}}>All requests</a>
+</nav>{{end}}
+{{range .Body.Rows}}
+<article class="record" id="{{.Name}}">
+  <header class="record__header">
+    <h3>{{if eq .Action "Extend"}}Extend <code>{{.Grant}}</code>{{else if eq (len .Target) 1}}Access to <code>{{index .Target 0}}</code>{{else}}Access to {{len .Target}} destinations{{end}}</h3>
+    <span class="state state--{{if eq .Phase "Approved"}}ok{{else if eq .Phase "Pending"}}unknown{{else}}bad{{end}}">{{.Phase}}</span>
+  </header>
+  {{if .Applied}}<p class="notice">The grant was written. {{if .Approve}}Approve to close this request without changing the grant.{{else}}Another admin must close this request.{{end}}</p>
+  {{else if eq .Phase "Pending"}}<p class="record__progress">{{.Count}} of {{.Needed}} approvals.
+    {{if .Approve}}You can approve or reject this request.{{else if .Reject}}You already approved. Another admin must approve; you can still reject.{{else if and $.Body.Admin .Withdraw}}This is your request. Another admin must decide.{{else if .Count}}Waiting for another admin.{{else}}Waiting for admin review.{{end}}</p>{{end}}
+  <dl class="record__facts">
+    <div><dt>Tailnet</dt><dd><code>{{.Tailnet}}</code></dd></div>
+    {{if or (gt (len .Target) 1) (and (eq .Action "Extend") .Target)}}<div><dt>{{if eq .Action "Extend"}}Current target{{else}}Target{{end}}</dt><dd>{{template "list" .Target}}</dd></div>{{end}}
+    <div><dt>Ports</dt><dd>{{if .Ports}}{{template "list" .Ports}}{{else}}as granted{{end}}</dd></div>
+    <div><dt>Duration</dt><dd>{{.Duration}}</dd></div>
+    {{if or $.Body.Admin $.Body.Advanced}}<div><dt>Requested by</dt><dd>{{.Requester}} <span class="muted">({{.RequestedAs}})</span></dd></div>
+    <div><dt>Recipients</dt><dd>{{range .Recipients}}<div>{{template "detail" .}}</div>{{else}}as granted{{end}}</dd></div>{{end}}
+  </dl>
+  {{with .Description}}<p>{{.}}</p>{{end}}
+  {{if or .Approve .Reject .Withdraw}}<div class="record__actions" role="group" aria-label="Actions for {{.Name}}">
+    {{if .Approve}}<form method="post" action="/requests/{{.Name}}/approve{{template "review-query" $.Body}}"><button type="submit" class="button button--brand">Approve</button></form>{{end}}
+    {{if .Reject}}<form method="post" action="/requests/{{.Name}}/reject{{template "review-query" $.Body}}"><button type="submit" class="button button--danger">Reject</button></form>{{end}}
+    {{if .Withdraw}}<form method="post" action="/requests/{{.Name}}/withdraw{{if $.Body.Advanced}}?view=advanced{{end}}"><button type="submit" class="button">Withdraw</button></form>{{end}}
+  </div>{{end}}
+  <details class="record__details"{{if $.Body.Advanced}} open{{end}}><summary>Request details</summary>
+    <dl class="record__facts">
+      <div><dt>Request ID</dt><dd><code>{{.Name}}</code></dd></div>
+      {{with .Created}}<div><dt>Requested</dt><dd>{{.}}</dd></div>{{end}}
+      {{if .Approvals}}<div><dt>Approvals</dt><dd>{{range .Approvals}}<div>approved by {{.}}</div>{{end}}</dd></div>{{end}}
+      {{with .Decided}}<div><dt>Decision</dt><dd>{{.}}</dd></div>{{end}}
+      {{if eq .Phase "Approved"}}<div><dt>Grant</dt><dd><code>{{.Grant}}</code></dd></div>{{end}}
+    </dl>
+  </details>
+</article>
+{{else}}<p class="muted">{{if .Body.DecisionOnly}}No request needs your decision.{{else}}No request yet.{{end}}</p>{{end}}
+{{if not .Body.Admin}}<h2 class="list-heading">Your grants</h2>{{template "grant-records" .}}{{end}}
 </div>
 {{end}}
 {{define "scripts"}}<script type="module" src="/static/console.js"></script>{{end}}

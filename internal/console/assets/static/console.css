@@ -161,8 +161,6 @@ td.wrap { min-width: 16rem; }
 .views a + a { border-left: 1px solid var(--site-border-interactive); }
 .views a:hover { background: var(--site-selected); }
 .views a[aria-current="page"] { background: var(--site-brand); color: var(--site-ink); font-weight: 600; }
-/* The forms of a row stand side by side while the table has room and stack when it has none. */
-.actions { white-space: normal; }
 th { color: var(--site-muted); font-weight: 500; font-size: .875rem; }
 tbody tr:hover { background: var(--site-selected); }
 
@@ -174,9 +172,29 @@ h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
 h3:first-of-type { margin-top: 0; }
 
 .heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+/* Decisions live with the scope being reviewed, never in the overflow area of a table. */
+.record {
+  border: 1px solid var(--site-border); background: var(--site-surface); padding: 1rem 1.25rem;
+  margin: 0 0 .75rem; overflow-wrap: anywhere; scroll-margin-top: 5rem;
+}
+.record:target { box-shadow: inset 3px 0 var(--site-link); }
+.record__header, .record__actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem; }
+.record__header h3, .entry h3 { margin: 0; }
+.record__progress, .entry p { margin: .25rem 0 .5rem; }
+.record__facts { display: flex; flex-wrap: wrap; gap: .5rem 1.75rem; margin: .75rem 0; }
+.record__facts > div { min-width: 0; max-width: 100%; }
+.record__facts dt { font-size: .8125rem; color: var(--site-muted); }
+.record__facts dd { margin: 0; }
+.record__actions { align-items: center; }
+.record__actions form { margin: 0; flex-wrap: wrap; }
+.record__details { margin-top: .75rem; font-size: .875rem; }
+.record__details summary { width: fit-content; color: var(--site-link); cursor: pointer; }
+.list-heading { margin: 1.5rem 0 .75rem; }
+.list-heading h2 { margin: 0; }
 .entry { padding: .75rem 0; overflow-wrap: anywhere; }
 .entry + .entry { border-top: 1px solid var(--site-border); }
 .entry .record__facts { margin-bottom: 0; }
+
 .attention h2 { display: flex; align-items: center; gap: .5rem; }
 .attention__labels { display: none; }
 .attention .entry { display: grid; gap: .35rem; }
@@ -230,6 +248,9 @@ h3:first-of-type { margin-top: 0; }
 /* The filter over the people hides the entries that do not match; .check sets its own display. */
 .check[hidden] { display: none; }
 .filter { display: grid; gap: .25rem; }
+.filter[hidden] { display: none; }
+.target-search { max-width: 32rem; margin-bottom: 1rem; }
+.target-search input { padding: .5rem; border: 1px solid var(--site-border-interactive); background: var(--site-background); color: inherit; font: inherit; }
 /* The blocks of the recipient list: everyone, groups, people. */
 .form .form__block { margin: .5rem 0 0; color: var(--site-muted); font-size: .875rem; font-weight: 500; }
 .check .badge { margin-left: .25rem; }
@@ -297,6 +318,9 @@ p > .state { font-size: inherit; }
 
 @media (max-width: 640px) {
   .bar, .main { padding-inline: 1rem; }
+  .record { padding: .875rem; }
+  .bar .who { flex-wrap: wrap; white-space: normal; min-width: 0; }
+  .who__name { overflow-wrap: anywhere; }
 }
 /* The tabs stay in reach on a long page, where the bar is one line and the window tall enough. */
 @media (min-width: 64rem) and (min-height: 40rem) {

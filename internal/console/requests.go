@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -247,7 +248,7 @@ func (s *Server) submitRequest(w http.ResponseWriter, r *http.Request, sess *ses
 	req := &tnv1.TailnetAccessRequest{ObjectMeta: metav1.ObjectMeta{Name: "request-" + nameSuffix()}, Spec: spec}
 	e := auditEntry{Action: "request.create", Actor: actorOf(sess), Grant: grantOf(req), Tailnet: spec.TailnetRef.Name, Details: requestDetails(req)}
 	if s.change(w, r, e, func() error { return s.writer.Create(r.Context(), req) }) {
-		http.Redirect(w, r, "/requests", http.StatusSeeOther)
+		http.Redirect(w, r, "/requests#"+req.Name, http.StatusSeeOther)
 	}
 }
 
@@ -293,12 +294,30 @@ type requestRow struct {
 	Applied, Approve, Reject, Withdraw                  bool
 }
 
+// A remaining veto is optional: this admin's approval is already recorded.
+// A written grant still needs an eligible admin to close its pending request.
+func (r requestRow) triageRank() int {
+	switch {
+	case r.Approve:
+		return 0
+	case r.Reject:
+		return 1
+	case r.Phase == phasePending:
+		return 2
+	default:
+		return 3
+	}
+}
+
 type requestsBody struct {
-	Rows      []requestRow
-	Grants    []grantRow
-	Admin     bool
-	FourEyes  bool
-	Durations any
+	Advanced     bool
+	DecisionOnly bool
+	Decisions    int
+	Rows         []requestRow
+	Grants       []grantRow
+	Admin        bool
+	FourEyes     bool
+	Durations    any
 }
 
 func durationLabel(v string) string {
@@ -335,7 +354,8 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 	me, admin := identityOf(sess), sess.Role == roleAdmin
 	when := func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
 	names := map[string]map[string]string{}
-	body := requestsBody{Admin: admin, FourEyes: s.fourEyes, Durations: grantDurations}
+	body := requestsBody{Admin: admin, Advanced: r.URL.Query().Get("view") == "advanced", FourEyes: s.fourEyes, Durations: grantDurations}
+	body.DecisionOnly = admin && r.URL.Query().Get("filter") == "decision"
 	for i := range list.Items {
 		req := &list.Items[i]
 		if !admin && req.Spec.Requester != me {
@@ -360,6 +380,14 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 		}
 		for _, src := range req.Spec.Sources {
 			row.Recipients = append(row.Recipients, recipientOf(src, who))
+		}
+		// An extension references a grant rather than copying its scope. Show the current
+		// scope to its reviewer, not as evidence of what a past decision covered.
+		if admin && row.Action == "Extend" && row.Phase == phasePending {
+			if g := byName[row.Grant]; g != nil && g.Spec.TailnetRef.Name == tn {
+				current := grantRowOf(g, who, s.now())
+				row.Target, row.Ports, row.Recipients = current.Target, current.Ports, current.Recipients
+			}
 		}
 		h := hist[req.Name]
 		row.Count = len(h.Approvals)
@@ -390,18 +418,21 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 		if row.Applied {
 			approvers = nil
 		}
-		row.Approve = refusal(req, "approve", me, sess.Role, approvers) == ""
-		row.Reject = !row.Applied && refusal(req, "reject", me, sess.Role, approvers) == ""
-		row.Withdraw = !row.Applied && refusal(req, "withdraw", me, sess.Role, approvers) == ""
+		if me != "" { // decide requires an identity for every action
+			row.Approve = refusal(req, "approve", me, sess.Role, approvers) == ""
+			row.Reject = !row.Applied && refusal(req, "reject", me, sess.Role, approvers) == ""
+			row.Withdraw = !row.Applied && refusal(req, "withdraw", me, sess.Role, approvers) == ""
+		}
+		if row.Approve {
+			body.Decisions++
+		} else if body.DecisionOnly {
+			continue
+		}
 		body.Rows = append(body.Rows, row)
 	}
-	// Undecided first, then newest first.
 	slices.SortStableFunc(body.Rows, func(a, b requestRow) int {
-		if (a.Phase == phasePending) != (b.Phase == phasePending) {
-			if a.Phase == phasePending {
-				return -1
-			}
-			return 1
+		if rank := a.triageRank() - b.triageRank(); rank != 0 {
+			return rank
 		}
 		if c := strings.Compare(b.Created, a.Created); c != 0 {
 			return c
@@ -440,8 +471,10 @@ func (s *Server) requestNewPage(w http.ResponseWriter, r *http.Request, sess *se
 		s.message(w, r, http.StatusServiceUnavailable, "Requests unavailable", "The console cannot read the cluster state right now.")
 		return
 	}
-	body := s.requestForm(sess, r.URL.Query().Get("mode"), userOptions(opts, identityOf(sess)+"@"))
-	target := r.URL.Query().Get("target")
+	q := r.URL.Query()
+	body := s.requestForm(sess, q.Get("mode"), userOptions(opts, identityOf(sess)+"@"))
+	body.Query = strings.TrimSpace(q.Get("q"))
+	target := q.Get("target")
 	if _, tg := findTarget(body.Tailnets, target); tg == nil {
 		target = "" // a target of the other mode, or none
 	}
@@ -521,6 +554,21 @@ func (s *Server) readHistories(w http.ResponseWriter, r *http.Request) (map[stri
 	return histories(st.Entries), true
 }
 
+// After a decision, keep the reviewer's detail level and the request they acted on.
+func showDecision(w http.ResponseWriter, r *http.Request, name string) {
+	target := url.URL{Path: "/requests", Fragment: name}
+	q := url.Values{}
+	if r.URL.Query().Get("view") == "advanced" {
+		q.Set("view", "advanced")
+	}
+	if r.URL.Query().Get("filter") == "decision" {
+		q.Set("filter", "decision")
+		target.Fragment = "" // the reviewed request has left this admin's queue
+	}
+	target.RawQuery = q.Encode()
+	http.Redirect(w, r, target.String(), http.StatusSeeOther)
+}
+
 // decide approves, rejects or withdraws a request. One decision runs at a time; the status
 // update carries the resourceVersion it read, so another replica's decision conflicts.
 func (s *Server) decide(decision string) func(http.ResponseWriter, *http.Request, *session) {
@@ -593,7 +641,7 @@ func (s *Server) decide(decision string) func(http.ResponseWriter, *http.Request
 			req.Status.Phase, req.Status.DecidedAt, e.Action = phaseWithdrawn, &metav1.Time{Time: now}, "request.withdraw"
 		}
 		if s.change(w, r, e, update) {
-			http.Redirect(w, r, "/requests", http.StatusSeeOther)
+			showDecision(w, r, req.Name)
 		}
 	}
 }
@@ -667,6 +715,6 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, sess *session, 
 		}
 	}
 	if s.change(w, r, e, apply) {
-		http.Redirect(w, r, "/requests", http.StatusSeeOther)
+		showDecision(w, r, req.Name)
 	}
 }
