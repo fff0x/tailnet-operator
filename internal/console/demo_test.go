@@ -155,7 +155,7 @@ func TestDemo(t *testing.T) {
 		`{"src":["group:staff"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
 		`{"src":["` + alice + `"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
 		`{"src":["Alice.Example@example.com@"],"dst":["10.20.0.0/16"],"ip":["tcp:3389"]},` +
-		`{"src":["autogroup:member"],"dst":["tag:api-zeta-2"],"ip":["tcp:8443"]}]}`)
+		`{"src":["autogroup:member"],"dst":["tag:api-zeta-2","tag:ingress-zeta-billing"],"ip":["tcp:8443"]}]}`)
 	// The operator's record names all four sources; the RDP rule and the member rule come from the base policy.
 	origins := `,"origins":[` +
 		`{"src":["Alice.Example@example.com@"],"dst":["tag:wiki"],"ip":["tcp:443","tcp:22"],"kind":"TailnetIngress","namespace":"apps","name":"wiki"},` +

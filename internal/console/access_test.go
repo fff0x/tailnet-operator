@@ -124,17 +124,47 @@ func TestAccessRule(t *testing.T) {
 	if sec.Unknown {
 		t.Error("person not found")
 	}
-	// The simple view: one row per personal destination, equal rows once, by title; one host per line.
-	var simple []string
-	for _, r := range sec.Simple {
-		simple = append(simple, r.Target.Title+"|"+r.Target.Address+"|"+join(r.Ports)+"|"+r.Source.Label+"|"+r.Source.Detail)
+	// Both the personal and everyone rule cover wiki; their ports and provenance stay distinct.
+	mine, shared := simpleRows(sec.Personal, sec.Everyone, false)
+	if len(mine) != 6 || len(shared) != 0 {
+		t.Fatalf("unexpected destinations: %+v / %+v", mine, shared)
 	}
-	if want := "apps|wiki.tail.example\nwiki-alt.tail.example|tcp:443|Operator CR|application apps; " +
-		"site office|10.20.0.0/16|tcp:22|Base policy|; " +
-		"tag:ci||tcp:8001|Base policy|; tag:db||tcp:5432|Operator CR|; tag:git||2222,8006|Base policy|; " +
-		"your devices||tcp:8005|Base policy|"; strings.Join(simple, "; ") != want {
-		t.Errorf("simple = %q\nwant     %q", strings.Join(simple, "; "), want)
+	var wiki *simpleRow
+	for i := range mine {
+		if mine[i].Target.Value == "tag:wiki" {
+			wiki = &mine[i]
+		}
 	}
+	if wiki == nil || wiki.Target.Title != "wiki.tail.example" || wiki.Target.Context != "apps/wiki" || wiki.Target.Address != "wiki-alt.tail.example" || join(wiki.Ports) != "tcp:443,tcp:80" || len(wiki.Rules) != 2 || wiki.Rules[1].Via[0] != "autogroup:member" {
+		t.Fatalf("wiki: %+v", wiki)
+	}
+}
+
+func TestSimpleDestinationKeepsRuleExpiries(t *testing.T) {
+	wiki := target{Value: "tag:wiki", Title: "wiki.example"}
+	other := target{Value: "tag:other", Title: "wiki.example"}
+	masked := target{Masked: true, Title: "a user's devices"}
+	expiry := detailed{"2h", "2026-11-27 12:00 UTC"}
+	mine, _ := simpleRows([]accessRow{
+		{Targets: []target{wiki}, Ports: []string{"tcp:443"}, Source: source{Label: "Base policy"}},
+		{Targets: []target{wiki}, Ports: []string{"tcp:22", "tcp:443"}, Source: source{Label: "Console"}, Expires: expiry},
+		{Targets: []target{other}, Ports: []string{"tcp:23"}},
+		{Targets: []target{masked}, Ports: []string{"tcp:25"}},
+		{Targets: []target{masked}, Ports: []string{"tcp:26"}},
+	}, nil, false)
+	if len(mine) != 4 {
+		t.Fatalf("merged independent destinations: %+v", mine)
+	}
+	for _, d := range mine {
+		if d.Target != wiki {
+			continue
+		}
+		if strings.Join(d.Ports, ",") != "tcp:22,tcp:443" || len(d.Rules) != 2 || d.Rules[0].Expires.Text != "" || len(d.Rules[0].Ports) != 1 || d.Rules[1].Expires != expiry || len(d.Rules[1].Ports) != 2 {
+			t.Fatalf("lost rule-specific scope: %+v", d)
+		}
+		return
+	}
+	t.Fatal("wiki missing")
 }
 
 func TestAccessRuleIdentity(t *testing.T) {
@@ -334,6 +364,21 @@ func TestRemaining(t *testing.T) {
 	}
 }
 
+func TestAccessEmptyTailnets(t *testing.T) {
+	sections := []accessSection{{Tailnet: "edge"}, {Tailnet: "unregistered", Unknown: true}, {Tailnet: "down", Problem: true},
+		{Tailnet: "shared", Everyone: []accessRow{{Targets: []target{{Title: "billing"}}}}}}
+	got := accessResults(sections, "", false)
+	if len(got.Sections) != 1 || got.Sections[0].Tailnet != "down" || got.Matched {
+		t.Errorf("simple must omit empty tailnets but keep read failures: %+v", got)
+	}
+	if result := accessResults(sections, "billing", false); !result.Matched || len(result.Sections) != 2 || len(result.Sections[1].Shared) != 1 {
+		t.Errorf("search missed a tailnet with only everyone rules: %+v", result)
+	}
+	if adv := accessResults(sections, "", true); len(adv.Sections) != len(sections) {
+		t.Errorf("advanced lost diagnostic sections: %+v", adv)
+	}
+}
+
 func TestAccessPage(t *testing.T) {
 	objs := []client.Object{
 		&tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "lab"}},
@@ -357,6 +402,7 @@ func TestAccessPage(t *testing.T) {
 		`{"src":["alice@","bob@example.com"],"dst":["tag:wiki"],"ip":["tcp:443"]},` +
 		`{"src":["alice@"],"dst":["tag:db-prod-2"],"ip":["tcp:5432"]},` +
 		`{"src":["group:ops"],"dst":["tag:secret-ops"],"ip":["tcp:9"]},` +
+		`{"src":["autogroup:member"],"dst":["tag:billing","tag:docs"],"ip":["tcp:8443"]},` +
 		`{"src":["autogroup:member"],"dst":["bob@"],"ip":["tcp:22"]}]}`)
 	origins := `,"origins":[{"src":["alice@","bob@example.com"],"dst":["tag:wiki"],"ip":["tcp:443"],"kind":"TailnetIngress","namespace":"apps","name":"wiki"},` +
 		`{"src":["alice@"],"dst":["tag:db-prod-2"],"ip":["tcp:5432"],"kind":"Spoke","name":"kc"}]`
@@ -364,15 +410,25 @@ func TestAccessPage(t *testing.T) {
 	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
 	sc := cookie(c.signIn(t, flow{returnTo: "/access"}, map[string]any{"groups": []string{"users"}}), sessionCookie)
 	// A spoke's name stands in the badge, as written, with no line under it.
-	const spokeBadge = `<span class="badge badge--spoke">Spoke: <span class="badge__name">kc</span></span></td>`
+	const spokeBadge = `<span class="badge badge--spoke">Spoke: <span class="badge__name">kc</span></span>`
 	for _, view := range []struct {
 		path, preview string
 		want, not     []string
 	}{
 		{"/access", "access.html",
-			[]string{"<th>Access to</th>", "<td>apps</td>", `<td class="wrap lines"><code>&lt;i&gt;wiki&lt;/i&gt;</code>`, "badge--cr", "application apps",
+			[]string{`<article class="entry access-entry">`, "<strong>&lt;i&gt;wiki&lt;/i&gt;</strong>", `<span class="target__name">apps/wiki</span>`, "Why do I have access?", "badge--cr",
 				spokeBadge, `aria-current="page">Simple`, "advanced view"},
-			[]string{"For everyone", "Matched by", "autogroup:member", "TailnetIngress apps/wiki"}},
+			[]string{"For everyone", "Matched by", "autogroup:member", "tag:billing"}},
+		{"/access?q=BILLING+8443", "access-search.html",
+			[]string{"<h3>For everyone</h3>", "tag:billing", "tcp:8443", `href="/access?view=advanced&amp;q=BILLING%208443"`},
+			[]string{"tag:docs", "tag:wiki", "<h3>Personal</h3>"}},
+		{"/access?view=advanced&q=docs", "access-advanced-search.html",
+			[]string{"<h3>For everyone</h3>", "tag:docs", "autogroup:member", `href="/access?q=docs"`, `name="view" value="advanced"`},
+			[]string{"tag:billing", "tag:wiki"}},
+		{"/access?q=8443+5432", "access-no-match.html",
+			[]string{"No matching destination", `href="/access">Clear`}, []string{"<h2><code>lab</code></h2>", "tag:billing", "tag:db-prod-2", "/requests/new"}},
+		{"/access?q=apps%2Fwiki", "access-search-personal.html",
+			[]string{"<h3>Personal</h3>", "tcp:443", "&lt;i&gt;wiki&lt;/i&gt;"}, []string{"tag:docs", "<h3>For everyone</h3>"}},
 		{"/access?view=advanced", "access-advanced.html",
 			[]string{"<h3>Personal</h3>", "<h3>For everyone</h3>", "<th>Matched by</th>", "<th>Source</th>", "tag:wiki",
 				`<span class="target__name wrap">ingress apps/wiki (&lt;i&gt;wiki&lt;/i&gt;)`, "TailnetIngress apps/wiki", "autogroup:member",

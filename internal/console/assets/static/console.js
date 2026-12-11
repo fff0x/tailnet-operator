@@ -226,6 +226,68 @@ for (const box of document.querySelectorAll("[data-filter]")) {
   apply();
 }
 
+// My access searches server-evaluated personal and everyone rules. Replace only the results
+// so typing keeps its focus and caret; a slower answer must never undo a newer search.
+const accessField = document.getElementById("access-search");
+if (accessField) {
+  const results = document.getElementById("access-results");
+  const clear = accessField.form.querySelector("[data-access-clear]");
+  const views = document.querySelectorAll("[data-access-view]");
+  let timer, pending;
+
+  function search(delay) {
+    clearTimeout(timer);
+    pending?.abort();
+    pending = new AbortController();
+    const {signal} = pending;
+    const query = accessField.value.trim();
+    const withQuery = href => {
+      const url = new URL(href);
+      if (query) url.searchParams.set("q", query); else url.searchParams.delete("q");
+      return url;
+    };
+    const url = withQuery(clear.href);
+    clear.hidden = !query;
+    for (const link of views) link.href = withQuery(link.href);
+    results.setAttribute("aria-busy", "true");
+    timer = setTimeout(async () => {
+      try {
+        const resp = await fetch(url, {signal, redirect: "manual", cache: "no-store"});
+        if (signal.aborted) return;
+        if (resp.type === "opaqueredirect" || resp.status === 401 || resp.status === 403) {
+          location.replace(url); // let the normal page handle sign-in
+          return;
+        }
+        if (!resp.ok) throw new Error("Search unavailable");
+        const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+        if (signal.aborted) return;
+        const next = doc.getElementById("access-results");
+        if (!next) { location.replace(url); return; }
+        unbar(results);
+        results.replaceChildren(...document.adoptNode(next).childNodes);
+        bars(results);
+        history.replaceState(history.state, "", url);
+      } catch {
+        if (!signal.aborted) {
+          unbar(results);
+          results.textContent = "Search is unavailable. Press Enter to retry.";
+        }
+      } finally {
+        if (!signal.aborted) results.removeAttribute("aria-busy");
+      }
+    }, delay);
+  }
+  accessField.addEventListener("input", () => search(200));
+  accessField.form.addEventListener("submit", e => { e.preventDefault(); search(0); });
+  clear.addEventListener("click", e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    accessField.value = "";
+    accessField.focus();
+    search(0);
+  });
+}
+
 function say(text) {
   if (status) status.textContent = text;
 }

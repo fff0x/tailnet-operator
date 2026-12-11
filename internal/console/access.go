@@ -19,12 +19,11 @@ import (
 
 // target is one destination as written in the rule, with the name of a known ingress or site.
 // A masked target stands for a user destination and is prose, not a policy value. Title and
-// Address are what the simple view shows: an ingress's namespace and hosts (one per line), a
-// site's name and prefix, else the destination itself.
+// Address are the primary destination and any additional hostnames in the simple view.
 type target struct {
-	Value, Name    string
-	Masked         bool
-	Title, Address string
+	Value, Name             string
+	Masked                  bool
+	Title, Address, Context string
 }
 
 // source names what added a rule: Kind selects the badge, Detail is the simple view's addition
@@ -42,12 +41,12 @@ type accessRow struct {
 	Expires detailed
 }
 
-// simpleRow is one personal destination of the simple view.
+// A destination has a union of ports, but no single source or expiry. Those belong to
+// the individual rules, even when two rules grant exactly the same port.
 type simpleRow struct {
-	Target  target
-	Ports   []string
-	Source  source
-	Expires detailed
+	Target target
+	Ports  []string
+	Rules  []accessRow
 }
 
 type accessSection struct {
@@ -57,6 +56,7 @@ type accessSection struct {
 	Personal []accessRow
 	Everyone []accessRow
 	Simple   []simpleRow
+	Shared   []simpleRow // everyone results, only projected for an active simple search
 }
 
 type liveRule struct {
@@ -267,7 +267,6 @@ func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs
 			sec.Everyone = append(sec.Everyone, row)
 		}
 	}
-	sec.Simple = simpleRows(sec.Personal)
 	return nil
 }
 
@@ -301,23 +300,47 @@ func sourceOf(r liveRule, origins map[string]policy.Origin, objs tailnetObjects,
 	return source{Kind: "unknown", Label: "unknown"}, detailed{}
 }
 
-// simpleRows gives one row per destination of the personal rules, equal rows once, by title.
-func simpleRows(rules []accessRow) []simpleRow {
-	var out []simpleRow
-	for _, r := range rules {
-		for _, t := range r.Targets {
-			row := simpleRow{Target: t, Ports: r.Ports, Source: r.Source, Expires: r.Expires}
-			if !slices.ContainsFunc(out, func(o simpleRow) bool {
-				return o.Target == row.Target && slices.Equal(o.Ports, row.Ports) && o.Source == row.Source && o.Expires == row.Expires
-			}) {
-				out = append(out, row)
+// Group by policy destination within one tailnet, not by namespace or displayed hostname.
+// A masked user reference may stand for different people; never combine their permissions.
+func simpleRows(personal, everyone []accessRow, searching bool) (mine, shared []simpleRow) {
+	var rows []simpleRow
+	index := map[target]int{}
+	add := func(rules []accessRow, allowNew bool) {
+		for _, r := range rules {
+			for _, t := range r.Targets {
+				i, ok := index[t]
+				if !ok {
+					if !allowNew {
+						continue
+					}
+					i = len(rows)
+					rows = append(rows, simpleRow{Target: t})
+					if !t.Masked {
+						index[t] = i
+					}
+				}
+				row := &rows[i]
+				row.Rules = append(row.Rules, r)
+				row.Ports = append(row.Ports, r.Ports...)
 			}
 		}
 	}
-	slices.SortStableFunc(out, func(a, b simpleRow) int {
-		return cmp.Or(strings.Compare(a.Target.Title, b.Target.Title), strings.Compare(a.Target.Address, b.Target.Address))
-	})
-	return out
+	add(personal, true)
+	n := len(rows)
+	// Include everyone rules for a visible destination; show everyone-only destinations
+	// in Simple only while searching. Neither case duplicates a personal destination.
+	add(everyone, searching)
+	for i := range rows {
+		slices.Sort(rows[i].Ports)
+		rows[i].Ports = slices.Compact(rows[i].Ports)
+	}
+	byName := func(a, b simpleRow) int {
+		return cmp.Or(strings.Compare(a.Target.Title, b.Target.Title), strings.Compare(a.Target.Context, b.Target.Context), strings.Compare(a.Target.Value, b.Target.Value))
+	}
+	mine, shared = rows[:n], rows[n:]
+	slices.SortStableFunc(mine, byName)
+	slices.SortStableFunc(shared, byName)
+	return mine, shared
 }
 
 // describe never shows another person's reference: a user destination is masked.
@@ -332,10 +355,10 @@ func describe(d string, isMe func(string) bool, objs tailnetObjects) target {
 	for _, in := range objs.ingresses {
 		if in.Status.Tag == d {
 			t.Name = "ingress " + in.Namespace + "/" + in.Name
-			t.Title, t.Address = in.Namespace, d
+			t.Context = in.Namespace + "/" + in.Name
 			if len(in.Status.Hosts) > 0 {
 				t.Name += " (" + strings.Join(in.Status.Hosts, ", ") + ")"
-				t.Address = strings.Join(in.Status.Hosts, "\n")
+				t.Title, t.Address = in.Status.Hosts[0], strings.Join(in.Status.Hosts[1:], "\n")
 			}
 			return t
 		}
@@ -344,7 +367,7 @@ func describe(d string, isMe func(string) bool, objs tailnetObjects) target {
 		for _, p := range s.Spec.Prefixes {
 			if string(p) == d {
 				t.Name = "site " + s.Name
-				t.Title, t.Address = "site "+s.Name, d
+				t.Context = t.Name
 				return t
 			}
 		}
@@ -438,6 +461,56 @@ func (s *Server) loadAccess(ctx context.Context, sess *session) ([]accessSection
 	return out, nil
 }
 
+type accessView struct {
+	Advanced bool
+	Query    string
+	Sections []accessSection
+	Matched  bool
+}
+
+// Search the evaluated, masked destinations, never the source policy or user directory.
+// All words must match the same destination, even when a rule grants several targets.
+func searchDestinations(tailnet, audience string, rows []accessRow, words []string) []accessRow {
+	if len(words) == 0 {
+		return rows
+	}
+	var found []accessRow
+	for _, row := range rows {
+		common := strings.Join([]string{tailnet, audience, strings.Join(row.Ports, " ")}, " ")
+		var targets []target
+		for _, t := range row.Targets {
+			text := strings.ToLower(strings.Join([]string{common, t.Title, t.Address, t.Name, t.Value}, " "))
+			if !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(text, word) }) {
+				targets = append(targets, t)
+			}
+		}
+		if len(targets) > 0 {
+			row.Targets = targets
+			found = append(found, row)
+		}
+	}
+	return found
+}
+
+func accessResults(sections []accessSection, query string, advanced bool) accessView {
+	v := accessView{Advanced: advanced, Query: strings.TrimSpace(query)}
+	words := strings.Fields(strings.ToLower(v.Query))
+	for _, sec := range sections {
+		sec.Personal = searchDestinations(sec.Tailnet, "personal", sec.Personal, words)
+		sec.Everyone = searchDestinations(sec.Tailnet, "for everyone", sec.Everyone, words)
+		if !advanced {
+			sec.Simple, sec.Shared = simpleRows(sec.Personal, sec.Everyone, len(words) > 0)
+		}
+		match := len(sec.Personal) > 0 || ((advanced || len(words) > 0) && len(sec.Everyone) > 0)
+		v.Matched = v.Matched || match
+		// An unreadable policy is not proof of no access. Keep its warning in either view.
+		if match || sec.Problem || (advanced && len(words) == 0) {
+			v.Sections = append(v.Sections, sec)
+		}
+	}
+	return v
+}
+
 func (s *Server) accessPage(w http.ResponseWriter, r *http.Request, sess *session) {
 	secs, err := s.loadAccess(r.Context(), sess)
 	if err != nil {
@@ -445,9 +518,7 @@ func (s *Server) accessPage(w http.ResponseWriter, r *http.Request, sess *sessio
 		s.message(w, r, http.StatusServiceUnavailable, "Access unavailable", "The console cannot read the cluster state right now.")
 		return
 	}
-	body := struct {
-		Advanced bool
-		Sections []accessSection
-	}{r.URL.Query().Get("view") == "advanced", secs}
+	params := r.URL.Query()
+	body := accessResults(secs, params.Get("q"), params.Get("view") == "advanced")
 	s.render(w, http.StatusOK, "access", page{Title: "My access", Session: sess, Body: body})
 }

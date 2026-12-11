@@ -505,6 +505,31 @@ func manyPorts() string {
 		`{\"src\":[\"group:staff\"],\"dst\":[\"tag:many-zeta-3\"],\"ip\":[` + strings.Join(many, ",") + `]}]}"`
 }
 
+func TestAccessSearchToRequest(t *testing.T) {
+	c := newRequestConsole(t, false)
+	uma := c.as(t, "uma", false)
+	const query = `wiki &target=lab/ingress/apps/wiki <tag>`
+	page := c.page(t, "/access?q="+url.QueryEscape(query), uma)
+	_, results, _ := strings.Cut(page, `id="access-results"`)
+	link := regexp.MustCompile(`No matching destination[^<]*<a href="([^"]+)">Request access</a>`).FindStringSubmatch(results)
+	if link == nil || strings.Count(page, ">Request access</a>") != 1 {
+		t.Fatal("expected one request link in the no-match message")
+	}
+	u, err := url.Parse(html.UnescapeString(link[1]))
+	if err != nil || u.Path != "/requests/new" || len(u.Query()) != 1 || u.Query().Get("q") != query {
+		t.Fatalf("no-match request link: %q", link[1])
+	}
+	picker := c.page(t, u.RequestURI(), uma)
+	filter := `id="target-filter" type="search" value="` + html.EscapeString(query) + `"`
+	contains(t, "simple picker", picker, []string{filter, `<noscript><p>You searched for <strong>` + html.EscapeString(query), `>apps/wiki</code>`}, []string{"2. Access to"})
+	switchLink := regexp.MustCompile(`data-target-switch href="([^"]+)"`).FindStringSubmatch(picker)
+	if switchLink == nil {
+		t.Fatal("missing request mode switch")
+	}
+	advanced := c.page(t, html.UnescapeString(switchLink[1]), uma)
+	contains(t, "advanced picker", advanced, []string{filter, `>office</code>`, `>Simple request</a>`}, []string{"2. Access to", `>apps/wiki</code>`})
+}
+
 // The forms: known ports stand in a list to tick, a target stands in one mode of the request
 // form, and only the advanced request offers a site.
 func TestGrantForms(t *testing.T) {
