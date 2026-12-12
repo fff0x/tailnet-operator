@@ -21,7 +21,7 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
-## Server authentication on issued certificates (unreleased)
+## Server authentication on issued certificates (v0.32.1)
 
 The operator sets `usages` (`digital signature`, `key encipherment`, `server auth`) on the
 cert-manager Certificate of a `TailnetIngress`. Before, the leaf carried no extended key usage,

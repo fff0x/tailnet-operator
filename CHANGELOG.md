@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-12
+
 ### Changed
 
 - Console: the overview keeps the map visible below **Needs attention**. Each entry of the map
