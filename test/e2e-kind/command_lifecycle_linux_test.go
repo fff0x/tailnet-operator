@@ -158,7 +158,11 @@ func TestCommandLifecycle(t *testing.T) {
 			// pidfds become readable on exit, including before an orphan is
 			// reaped. No /proc race, PID reuse, or assumptions about PID 1.
 			fds := []unix.PollFd{{Fd: int32(childFD), Events: unix.POLLIN}}
-			if n, err := unix.Poll(fds, 1000); err != nil || n != 1 || fds[0].Revents&unix.POLLIN == 0 {
+			n, err := unix.Poll(fds, 1000)
+			for err == unix.EINTR { // a signal to the test process says nothing about the child
+				n, err = unix.Poll(fds, 1000)
+			}
+			if err != nil || n != 1 || fds[0].Revents&unix.POLLIN == 0 {
 				t.Fatalf("owned child still running after %s: poll=%d err=%v", time.Since(start), n, err)
 			}
 		})
