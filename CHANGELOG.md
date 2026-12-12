@@ -28,6 +28,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   1.106 or later, and has a row for Tailscale: the gateway image needs 1.102.4 or later with
   `flowEnforcement`, the agents embed tsnet 1.94.1. The integration tests still run against
   0.28.0 and 0.29.7 ([Compatibility](docs/reference/compatibility.md)).
+### Security
+
+- Go 1.26.12 and `golang.org/x/net` 0.64.0 (GO-2026-7049, GO-2026-7039 and GO-2026-7037 in
+  `net/http` and `mime/multipart`; GO-2026-7052 and GO-2026-7051 in `golang.org/x/net`). The
+  module and the CI test image now require Go 1.26.12; the scan is clean.
 
 ## [0.32.0] - 2026-12-09
 
