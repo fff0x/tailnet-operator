@@ -263,7 +263,7 @@ func spokeTags(tn *tnv1.Tailnet, hubTags map[string]bool, data tailnetData, rule
 		}
 		for _, sp := range refs {
 			if policy.Allowed(tag, spokePatterns(&sp)) {
-				slices.Sort(ps)
+				slices.SortFunc(ps, portOrder)
 				out = append(out, spokeTag{spoke: sp.Name, tag: tag, ports: ps})
 				break
 			}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,7 +136,7 @@ func TestAccessRule(t *testing.T) {
 			wiki = &mine[i]
 		}
 	}
-	if wiki == nil || wiki.Target.Title != "wiki.tail.example" || wiki.Target.Context != "apps/wiki" || wiki.Target.Address != "wiki-alt.tail.example" || join(wiki.Ports) != "tcp:443,tcp:80" || len(wiki.Rules) != 2 || wiki.Rules[1].Via[0] != "autogroup:member" {
+	if wiki == nil || wiki.Target.Title != "wiki.tail.example" || wiki.Target.Context != "apps/wiki" || wiki.Target.Address != "wiki-alt.tail.example" || join(wiki.Ports) != "tcp:80,tcp:443" || len(wiki.Rules) != 2 || wiki.Rules[1].Via[0] != "autogroup:member" {
 		t.Fatalf("wiki: %+v", wiki)
 	}
 }
@@ -165,6 +166,20 @@ func TestSimpleDestinationKeepsRuleExpiries(t *testing.T) {
 		return
 	}
 	t.Fatal("wiki missing")
+}
+
+// Ports ascend by number, a range by its first port and a string without a number first; text
+// decides between equal numbers.
+func TestPortOrder(t *testing.T) {
+	want := []string{"*", "tcp:22", "udp:53", "80", "tcp:80", "tcp:443", "tcp:8000-8080", "tcp:9000"}
+	for _, in := range [][]string{
+		{"tcp:9000", "tcp:8000-8080", "tcp:443", "tcp:80", "80", "udp:53", "tcp:22", "*"},
+		{"tcp:443", "80", "*", "tcp:9000", "tcp:22", "tcp:80", "tcp:8000-8080", "udp:53"},
+	} {
+		if slices.SortFunc(in, portOrder); !slices.Equal(in, want) {
+			t.Errorf("got %v, want %v", in, want)
+		}
+	}
 }
 
 func TestAccessRuleIdentity(t *testing.T) {

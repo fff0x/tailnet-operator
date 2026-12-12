@@ -28,6 +28,9 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   1.106 or later, and has a row for Tailscale: the gateway image needs 1.102.4 or later with
   `flowEnforcement`, the agents embed tsnet 1.94.1. The integration tests still run against
   0.28.0 and 0.29.7 ([Compatibility](docs/reference/compatibility.md)).
+- The console lists the ports of a destination in ascending order of the port number, in the
+  simple view of My access and for the tags of a spoke. Before, `tcp:443` stood before `tcp:80`.
+
 ### Security
 
 - Go 1.26.12 and `golang.org/x/net` 0.64.0 (GO-2026-7049, GO-2026-7039 and GO-2026-7037 in

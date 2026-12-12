@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -331,7 +332,7 @@ func simpleRows(personal, everyone []accessRow, searching bool) (mine, shared []
 	// in Simple only while searching. Neither case duplicates a personal destination.
 	add(everyone, searching)
 	for i := range rows {
-		slices.Sort(rows[i].Ports)
+		slices.SortFunc(rows[i].Ports, portOrder)
 		rows[i].Ports = slices.Compact(rows[i].Ports)
 	}
 	byName := func(a, b simpleRow) int {
@@ -381,6 +382,23 @@ func tcpPorts(ports []int32) []string {
 		out = append(out, fmt.Sprintf("tcp:%d", p))
 	}
 	return out
+}
+
+// portOrder sorts the port strings of rules ("tcp:443", "80", "tcp:8000-8080", "*") by port
+// number, a range by its first port and a string without a number first. Text decides a tie.
+func portOrder(a, b string) int {
+	number := func(s string) int {
+		if i := strings.LastIndexByte(s, ':'); i >= 0 {
+			s = s[i+1:]
+		}
+		s, _, _ = strings.Cut(s, "-")
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return -1
+		}
+		return n
+	}
+	return cmp.Or(cmp.Compare(number(a), number(b)), strings.Compare(a, b))
 }
 
 func sameSet(a, b []string) bool { return subset(a, b) && subset(b, a) }
