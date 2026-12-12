@@ -24,6 +24,18 @@ tasks:
     cmds:
       - go test ./...
 
+  console-demo:
+    desc: Serve the console with sample data at ADDR (TestDemo, not a deployment); replaces a demo that already runs
+    vars:
+      ADDR: '{{.ADDR | default "127.0.0.1:8090"}}'
+      # The test binary of a running demo, as pgrep -f sees its command line.
+      DEMO: 'console\.test .*-test\.run=TestDemo'
+    cmds:
+      # SIGINT lets the old demo remove its temporary audit log; wait until it has released the port.
+      - if pkill -INT -f '{{.DEMO}}'; then while pgrep -f '{{.DEMO}}' >/dev/null; do sleep 0.2; done; fi
+      # -count=1: a demo that stopped cleanly is a cached pass, which go test would replay instead.
+      - CONSOLE_DEMO={{.ADDR}} go test ./internal/console -run TestDemo -count=1 -timeout 0 -v
+
   e2e:
     desc: Run isolated Tier-1 tests with real Headscale (downloads pinned assets; no cluster)
     cmds:
