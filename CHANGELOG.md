@@ -4,6 +4,26 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Changed
+
+- Console: the overview keeps the map visible below **Needs attention**. Each entry of the map
+  leads to its row in an inventory, also without JavaScript. The six inventories (Tailnets,
+  spokes, gateways, TailnetIngresses, TailnetSites and spoke tags) start closed; each heading
+  counts its objects and says how many to check
+  ([Map](docs/console/use.md#map), [Tables](docs/console/use.md#tables)).
+- Console: **Requests** lists the pending requests first, and an admin gets
+  **Needs my decision** with the requests they can approve or close. Target, ports, duration and
+  recipients stand beside **Approve** and **Reject**. **New request** opens with the simple
+  request, and **Find a target** filters the list of targets
+  ([Requests](docs/console/access-management.md#requests)).
+- Console: **My access** has the search **Find accessible destinations** over the personal rules
+  and the rules for everyone. The simple view groups the rules of a destination and shows each
+  of them under **Why do I have access?** with its ports, source and expiry. A search without a
+  result leads to **Request access**, which opens the target list with the search
+  ([My access](docs/console/use.md#my-access)).
+- Console: the audit log shows the affected grant, spoke or gateway in the first column, beside
+  the action. The explanation of the log opens on demand.
+
 ### Fixed
 
 - A route in `100.64.0.0/10` works through a `TailnetGateway` with `spec.flowEnforcement`. Before,
@@ -28,8 +48,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   1.106 or later, and has a row for Tailscale: the gateway image needs 1.102.4 or later with
   `flowEnforcement`, the agents embed tsnet 1.94.1. The integration tests still run against
   0.28.0 and 0.29.7 ([Compatibility](docs/reference/compatibility.md)).
-- The console lists the ports of a destination in ascending order of the port number, in the
-  simple view of My access and for the tags of a spoke. Before, `tcp:443` stood before `tcp:80`.
+- Console: the ports of a destination stand in ascending order of the port number, in the simple
+  view of My access and for the tags of a spoke. Before, `tcp:443` stood before `tcp:80`.
 
 ### Security
 
