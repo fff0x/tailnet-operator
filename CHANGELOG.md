@@ -4,6 +4,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Changed
+
+- The upgrade guide says that a pinned `agentImage` keeps the Go version and the dependencies of
+  its build, and to move the digest for a security fix that the agents need
+  ([Upgrade and roll back](docs/how-to/upgrade-rollback.md)).
+
 ### Fixed
 
 - The compatibility note of v0.32.1 said that cert-manager issues every Certificate of the

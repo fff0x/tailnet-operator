@@ -52,6 +52,8 @@ Then an operator bump changes `image.*` only and agents stay up. Move `agentImag
 [Compatibility](../reference/compatibility.md) names the release as requiring new agent images
 (envelope or identity changes); the first pin is roll-free when it equals the current operator
 digest. An ingress agent keeps its node identity across the roll, an egress agent re-registers.
+A pinned agent also keeps the Go version and the dependencies of its build. Move the digest when
+a release lists a security fix that you need in the agents.
 
 Breaking changes per version are
 
