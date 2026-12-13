@@ -10,7 +10,7 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   operator again after the upgrade. cert-manager does not do so for a Certificate without the
   CertificateRequest of its current leaf, for example one that took over a leftover Secret. Such
   a leaf has no extended key usage until the next issuance. The note now names the case, two
-  commands that find it and the manual renewal
+  commands that find it, the manual renewal and what the ingress reports during it
   ([Compatibility](docs/reference/compatibility.md#server-authentication-on-issued-certificates-v0321)).
 
 ## [0.32.1] - 2026-12-12

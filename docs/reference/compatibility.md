@@ -50,8 +50,11 @@ which Apple platforms require of a TLS server certificate. No CRD changes.
 
   A leaf without the extension prints `No extensions in certificate`. To issue it again now,
   run `cmctl renew shop-tls -n shop-dev`
-  ([cmctl](https://cert-manager.io/docs/reference/cmctl/#renew)). Do not delete the Secret:
-  the agent then withdraws the HTTPS listener until the new leaf is there.
+  ([cmctl](https://cert-manager.io/docs/reference/cmctl/#renew)). The ingress then reports
+  `TLSReady=False` for up to about a minute, with `TLSCertificateMismatch` and
+  `TLSProbePending`. Port 443 stays open: the agent serves the previous leaf until it reads the
+  new one, about ten seconds after the issuance. Do not delete the Secret: the agent then
+  withdraws the HTTPS listener until the new leaf is there.
 - A value that you set in `usages` of such a Certificate is overwritten.
 - The new leaf is valid for server authentication only. A leaf without the extension was valid
   for every purpose.
