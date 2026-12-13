@@ -147,8 +147,10 @@ to the default. The operator never adopts a foreign Certificate or overwrites an
 
 On its Certificate the operator sets four fields: `secretName`, `dnsNames`, `issuerRef` and
 `usages` (`digital signature`, `key encipherment`, `server auth`). It overwrites a different value
-in one of them and leaves every other field, such as `duration` or `renewBefore`, as it is. With
-your own Secret, the extended key usage of the leaf is your decision: the agent serves a leaf
+in one of them and leaves every other field, such as `duration` or `renewBefore`, as it is.
+A leftover Secret that the Certificate takes over keeps its leaf until the next issuance
+([Compatibility](../reference/compatibility.md#server-authentication-on-issued-certificates-v0321)).
+With your own Secret, the extended key usage of the leaf is your decision: the agent serves a leaf
 without the extension, or with `serverAuth` or `anyExtendedKeyUsage` in it.
 
 ```sh

@@ -27,10 +27,31 @@ The operator sets `usages` (`digital signature`, `key encipherment`, `server aut
 cert-manager Certificate of a `TailnetIngress`. Before, the leaf carried no extended key usage,
 which Apple platforms require of a TLS server certificate. No CRD changes.
 
-- After the upgrade cert-manager issues every Certificate of the operator again, all at the same
-  time. An ingress reports `TLSReady=False` for about two minutes, first `TLSCertificatePending`
-  and then `TLSCertificateMismatch`, and its agent serves the previous leaf until it reads the new
-  one. With an ACME issuer the new certificates count against the limits of the CA.
+- After the upgrade cert-manager issues a Certificate of the operator again when it has the
+  CertificateRequest of the current leaf. These issuances start at the same time. An ingress
+  reports `TLSReady=False` for about two minutes, first `TLSCertificatePending` and then
+  `TLSCertificateMismatch`, and its agent serves the previous leaf until it reads the new one.
+  With an ACME issuer the new certificates count against the limits of the CA.
+- Without that CertificateRequest cert-manager compares only the names of the leaf and issues
+  nothing. This applies to a Certificate without `status.revision`, for example one that took
+  over a leftover Secret, and to a Certificate whose request was deleted. The ingress stays
+  `Ready`, and the leaf keeps its form until the next issuance, at `status.renewalTime` at the
+  latest. List the Certificates of the operator; `<none>` marks one without a revision. Then
+  read the extended key usage of a leaf:
+
+  ```sh
+  kubectl get certificates.cert-manager.io -A -l app.kubernetes.io/name=tailnet-ingress \
+    -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,REVISION:.status.revision
+  kubectl -n shop-dev get secret shop-tls -o jsonpath='{.data.tls\.crt}' | base64 -d \
+    | openssl x509 -noout -ext extendedKeyUsage
+  # X509v3 Extended Key Usage:
+  #     TLS Web Server Authentication
+  ```
+
+  A leaf without the extension prints `No extensions in certificate`. To issue it again now,
+  run `cmctl renew shop-tls -n shop-dev`
+  ([cmctl](https://cert-manager.io/docs/reference/cmctl/#renew)). Do not delete the Secret:
+  the agent then withdraws the HTTPS listener until the new leaf is there.
 - A value that you set in `usages` of such a Certificate is overwritten.
 - The new leaf is valid for server authentication only. A leaf without the extension was valid
   for every purpose.
