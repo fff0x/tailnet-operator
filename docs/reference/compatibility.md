@@ -21,6 +21,18 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## Console limits and checks (v0.32.2)
+
+No CRD changes. The chart has two new values with defaults, and the operator gets one new
+environment variable from the chart.
+
+- **Request limits.** After the upgrade one person may have 15 requests that wait for a decision
+  and may make 3 requests within 15 minutes, as a user. The console refuses the next request with
+  status 429. Requests that exist count from the first moment: a person with 15 or more waiting
+  requests gets no new one until some are decided. Change the limits in
+  `console.accessManagement.requestLimits`; 0 switches a limit off
+  ([Requests](../console/access-management.md#requests)).
+
 ## Server authentication on issued certificates (v0.32.1)
 
 The operator sets `usages` (`digital signature`, `key encipherment`, `server auth`) on the

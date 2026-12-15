@@ -79,6 +79,9 @@ console:
     enabled: true
     fourEyes: false          # true: a second admin approves every new grant and extension
     retentionDays: 30        # 0: delete nothing; see "Observed changes and cleanup"
+    requestLimits:           # per person, for requests made as a user; 0 switches a limit off
+      open: 15               # requests that wait for a decision
+      per15Minutes: 3        # requests made within 15 minutes
     audit:
       size: 1Gi              # never rotated; one change is about 1 KiB
       storageClassName: ""   # empty: the cluster's default

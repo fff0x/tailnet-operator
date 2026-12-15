@@ -38,12 +38,18 @@ func main() {
 }
 
 func configFromEnv(getenv func(string) string) console.Config {
-	retention := 0
-	if v := getenv("CONSOLE_RETENTION_DAYS"); v != "" {
-		var err error
-		if retention, err = strconv.Atoi(v); err != nil {
-			retention = -1
+	// number is the whole number in the variable, unset when the variable is empty, and -1 for a
+	// text that is no number: Validate refuses that.
+	number := func(name string, unset int) int {
+		v := getenv(name)
+		if v == "" {
+			return unset
 		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return -1
+		}
+		return n
 	}
 	return console.Config{
 		URL: getenv("CONSOLE_URL"), Issuer: getenv("OIDC_ISSUER"), ClientID: getenv("OIDC_CLIENT_ID"),
@@ -51,7 +57,8 @@ func configFromEnv(getenv func(string) string) console.Config {
 		AdminGroup: getenv("CONSOLE_ADMIN_GROUP"), UserGroup: getenv("CONSOLE_USER_GROUP"),
 		OperatorURL: getenv("CONSOLE_OPERATOR_URL"), TokenFile: getenv("CONSOLE_API_TOKEN_FILE"),
 		AuditDir: getenv("CONSOLE_AUDIT_DIR"), AuditAnchor: getenv("CONSOLE_AUDIT_ANCHOR"), Namespace: getenv("POD_NAMESPACE"),
-		FourEyes: getenv("CONSOLE_FOUR_EYES") == "true", RetentionDays: retention,
+		FourEyes: getenv("CONSOLE_FOUR_EYES") == "true", RetentionDays: number("CONSOLE_RETENTION_DAYS", 0),
+		RequestLimitOpen: number("CONSOLE_REQUEST_LIMIT_OPEN", 15), RequestLimitRate: number("CONSOLE_REQUEST_LIMIT_PER_15M", 3),
 	}
 }
 

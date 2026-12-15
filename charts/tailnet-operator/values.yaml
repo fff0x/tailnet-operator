@@ -100,6 +100,11 @@ console:
     fourEyes: false
     # -- Days after which the console deletes its expired grants (once the operator reports them `Expired`) and decided requests, and lets pending requests expire. Every deletion is in the audit log first. 0 deletes nothing and gives the console no `delete` right.
     retentionDays: 30
+    requestLimits:
+      # -- How many requests of one person may wait for a decision at the same time. The console counts what a person asks for as a user and refuses the next request with status 429; it does not limit the requests of an admin. 0 switches the limit off.
+      open: 15
+      # -- How many requests one person may make as a user within 15 minutes, whatever became of them. 0 switches the limit off.
+      per15Minutes: 3
     audit:
       # -- Size of the audit volume. The log is never rotated; a change is about 1 KiB.
       size: 1Gi

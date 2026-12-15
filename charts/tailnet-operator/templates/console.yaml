@@ -220,6 +220,10 @@ spec:
               value: {{ $am.fourEyes | toString | quote }}
             - name: CONSOLE_RETENTION_DAYS
               value: {{ int $am.retentionDays | toString | quote }}
+            - name: CONSOLE_REQUEST_LIMIT_OPEN
+              value: {{ int $am.requestLimits.open | toString | quote }}
+            - name: CONSOLE_REQUEST_LIMIT_PER_15M
+              value: {{ int $am.requestLimits.per15Minutes | toString | quote }}
             {{- end }}
           ports:
             - {name: http, containerPort: 8080}

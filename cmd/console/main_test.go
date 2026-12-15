@@ -41,6 +41,24 @@ func TestConfigFromEnv(t *testing.T) {
 			t.Errorf("retention %q: %v", v, err)
 		}
 	}
+	env["CONSOLE_RETENTION_DAYS"] = "30"
+	// Without the variables the limits of a person's requests are the chart's defaults.
+	if cfg := configFromEnv(func(k string) string { return env[k] }); cfg.RequestLimitOpen != 15 || cfg.RequestLimitRate != 3 {
+		t.Errorf("request limits without a setting: %d open, %d in 15 minutes", cfg.RequestLimitOpen, cfg.RequestLimitRate)
+	}
+	for _, name := range []string{"CONSOLE_REQUEST_LIMIT_OPEN", "CONSOLE_REQUEST_LIMIT_PER_15M"} {
+		for v, ok := range map[string]bool{"0": true, "7": true, "1000": true, "-1": false, "1001": false, "many": false, "1.5": false} {
+			env[name] = v
+			cfg := configFromEnv(func(k string) string { return env[k] })
+			if err := cfg.Validate(); (err == nil) != ok {
+				t.Errorf("%s=%q: %v", name, v, err)
+			}
+			if got := map[string]int{"CONSOLE_REQUEST_LIMIT_OPEN": cfg.RequestLimitOpen, "CONSOLE_REQUEST_LIMIT_PER_15M": cfg.RequestLimitRate}[name]; v == "7" && got != 7 {
+				t.Errorf("%s=7 read as %d", name, got)
+			}
+		}
+		env[name] = ""
+	}
 	env["CONSOLE_AUDIT_DIR"] = ""
 	env["CONSOLE_FOUR_EYES"], env["CONSOLE_RETENTION_DAYS"] = "", "30"
 	if err := configFromEnv(func(k string) string { return env[k] }).Validate(); err == nil {

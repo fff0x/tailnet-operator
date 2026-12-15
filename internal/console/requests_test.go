@@ -718,3 +718,131 @@ func TestRequestsForEveryone(t *testing.T) {
 		t.Fatalf("approved without permission: %+v", r.Status)
 	}
 }
+
+// limitedConsole is the request console with the limits of one person set. Its writer stamps a
+// new request with the console's time, as the API server does; forward moves that time on.
+func limitedConsole(t *testing.T, fourEyes bool, open, rate int) (c *testConsole, forward func(time.Duration)) {
+	t.Helper()
+	c = newRequestConsole(t, fourEyes)
+	c.limitOpen, c.limitRate = open, rate
+	now := grantNow
+	c.now = func() time.Time { return now }
+	c.audit.now = c.now
+	c.writer = interceptor.NewClient(c.writer.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, w client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*tnv1.TailnetAccessRequest); ok {
+				obj.SetCreationTimestamp(metav1.NewTime(now))
+			}
+			return w.Create(ctx, obj, opts...)
+		}})
+	return c, func(d time.Duration) { now = now.Add(d) }
+}
+
+// refusedAtLimit posts a request that must come back with 429 and leave neither an object nor
+// an audit entry.
+func (c *testConsole) refusedAtLimit(t *testing.T, what, target string, cookies []*http.Cookie, form url.Values) {
+	t.Helper()
+	objects, entries := len(c.requests(t)), len(c.audit.state(context.Background()).Entries)
+	c.expect(t, what, c.post(t, target, cookies, form), http.StatusTooManyRequests)
+	if got := len(c.requests(t)); got != objects {
+		t.Errorf("%s: %d requests, %d before the refusal", what, got, objects)
+	}
+	if got := len(c.audit.state(context.Background()).Entries); got != entries {
+		t.Errorf("%s: %d audit entries, %d before the refusal", what, got, entries)
+	}
+}
+
+// One person may have 15 requests waiting and may make three requests in 15 minutes: the
+// values the chart sets. The limits hold together, each on its own count.
+func TestRequestLimits(t *testing.T) {
+	c, forward := limitedConsole(t, false, 15, 3)
+	uma, cy, ada := c.as(t, "uma", false), c.as(t, "cy", false), c.as(t, "ada", true)
+	for range 5 {
+		for range 3 {
+			c.expect(t, "request within both limits", c.post(t, "/requests", uma, wikiForm), http.StatusSeeOther)
+		}
+		c.refusedAtLimit(t, "fourth request in 15 minutes", "/requests", uma, wikiForm)
+		forward(requestWindow - time.Second)
+		c.refusedAtLimit(t, "fourth request one second before the 15 minutes end", "/requests", uma, wikiForm)
+		forward(time.Second)
+	}
+	if got := len(c.requests(t)); got != 15 {
+		t.Fatalf("%d requests wait, want 15", got)
+	}
+	// The 15 minutes are over, so only the open requests refuse the sixteenth.
+	c.refusedAtLimit(t, "sixteenth open request", "/requests", uma, wikiForm)
+	// Another person has their own counts, and an admin has none.
+	c.expect(t, "another person", c.post(t, "/requests", cy, wikiForm), http.StatusSeeOther)
+	for range 4 {
+		c.expect(t, "admin", c.post(t, "/requests", ada, wikiForm), http.StatusSeeOther)
+	}
+	rec := httptest.NewRecorder()
+	c.MetricsHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	// In the fifth round both limits refuse, and the console names the open requests.
+	if out := rec.Body.String(); !strings.Contains(out, `tailnet_console_access_requests_refused_total{limit="open"} 3`) ||
+		!strings.Contains(out, `tailnet_console_access_requests_refused_total{limit="rate"} 8`) || strings.Contains(out, "uma") {
+		t.Errorf("metrics:\n%s", out)
+	}
+	// A decision makes room among the open requests: a withdrawal by the person, a rejection or
+	// an approval by an admin.
+	mine := func() (names []string) {
+		for _, r := range c.requests(t) {
+			if r.Spec.Requester == c.id("uma") && phaseOf(&r) == phasePending {
+				names = append(names, r.Name)
+			}
+		}
+		return names
+	}
+	for i, decision := range []string{"withdraw", "reject", "approve"} {
+		who := map[string][]*http.Cookie{"withdraw": uma, "reject": ada, "approve": ada}[decision]
+		c.expect(t, decision, c.post(t, "/requests/"+mine()[0]+"/"+decision, who, nil), http.StatusSeeOther)
+		c.expect(t, "request after a "+decision, c.post(t, "/requests", uma, wikiForm), http.StatusSeeOther)
+		c.refusedAtLimit(t, "sixteenth open request after a "+decision, "/requests", uma, wikiForm)
+		if i < 2 {
+			forward(requestWindow)
+		}
+	}
+}
+
+// A request counts for the 15 minutes whatever became of it, and a request to extend counts
+// like a request for a new grant.
+func TestRequestLimitCountsEveryRequest(t *testing.T) {
+	c, forward := limitedConsole(t, false, 0, 3)
+	uma, ada := c.as(t, "uma", false), c.as(t, "ada", true)
+	c.expect(t, "first request", c.post(t, "/requests", uma, wikiForm), http.StatusSeeOther)
+	first := c.latest(t)
+	c.expect(t, "approve", c.post(t, "/requests/"+first.Name+"/approve", ada, nil), http.StatusSeeOther)
+	grant := "console-" + strings.TrimPrefix(first.Name, "request-")
+	extend := url.Values{"duration": {"7d"}}
+	c.expect(t, "request to extend", c.post(t, "/grants/"+grant+"/request", uma, extend), http.StatusSeeOther)
+	second := c.latest(t, first.Name)
+	c.expect(t, "withdraw", c.post(t, "/requests/"+second.Name+"/withdraw", uma, nil), http.StatusSeeOther)
+	c.expect(t, "third request", c.post(t, "/requests", uma, wikiForm), http.StatusSeeOther)
+	third := c.latest(t, first.Name, second.Name)
+	c.expect(t, "reject", c.post(t, "/requests/"+third.Name+"/reject", ada, nil), http.StatusSeeOther)
+	// Approved, withdrawn, rejected: none waits, and all three count.
+	c.refusedAtLimit(t, "fourth request, to extend", "/grants/"+grant+"/request", uma, extend)
+	c.refusedAtLimit(t, "fourth request, for a new grant", "/requests", uma, wikiForm)
+	forward(requestWindow)
+	c.expect(t, "request after 15 minutes", c.post(t, "/grants/"+grant+"/request", uma, extend), http.StatusSeeOther)
+}
+
+// With four-eyes approval every grant and extension of an admin is a request. The limits leave
+// them alone, and 0 switches a limit off for users too.
+func TestRequestLimitsLeaveAdminsAlone(t *testing.T) {
+	c, _ := limitedConsole(t, true, 1, 1)
+	ada := c.as(t, "ada", true)
+	form := url.Values{"tailnet": {"lab"}, "sources": {"alice@"}, "target": {"lab/ingress/apps/wiki"}, "ports": {"443"}, "duration": {"8h"}, "confirmed": {"yes"}}
+	for range 3 {
+		resp := c.post(t, "/grants", ada, form)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			t.Fatal("an admin's grant under four-eyes approval was refused at a limit")
+		}
+		c.expect(t, "admin's request to themselves", c.post(t, "/requests", ada, wikiForm), http.StatusSeeOther)
+	}
+	off, _ := limitedConsole(t, false, 0, 0)
+	uma := off.as(t, "uma", false)
+	for range 20 {
+		off.expect(t, "request without limits", off.post(t, "/requests", uma, wikiForm), http.StatusSeeOther)
+	}
+}

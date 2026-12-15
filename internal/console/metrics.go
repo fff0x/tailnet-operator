@@ -13,13 +13,19 @@ import (
 var (
 	pendingDesc = prometheus.NewDesc("tailnet_console_access_requests_pending",
 		"Access requests waiting for a decision, by Tailnet.", []string{"tailnet"}, nil)
+	refusedDesc = prometheus.NewDesc("tailnet_console_access_requests_refused_total",
+		"Requests of users that the console refused at a limit, by limit: open or rate.", []string{"limit"}, nil)
 	breaksDesc = prometheus.NewDesc("tailnet_console_audit_chain_breaks",
 		"Breaks of the audit log's hash chain found by the last check; a recorded break stays.", nil, nil)
 )
 
 type collector struct{ s *Server }
 
-func (c collector) Describe(ch chan<- *prometheus.Desc) { ch <- pendingDesc; ch <- breaksDesc }
+func (c collector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- pendingDesc
+	ch <- refusedDesc
+	ch <- breaksDesc
+}
 
 func (c collector) Collect(ch chan<- prometheus.Metric) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -31,6 +37,8 @@ func (c collector) Collect(ch chan<- prometheus.Metric) {
 	for tn, n := range counts {
 		ch <- prometheus.MustNewConstMetric(pendingDesc, prometheus.GaugeValue, float64(n), tn)
 	}
+	ch <- prometheus.MustNewConstMetric(refusedDesc, prometheus.CounterValue, float64(c.s.refusedOpen.Load()), "open")
+	ch <- prometheus.MustNewConstMetric(refusedDesc, prometheus.CounterValue, float64(c.s.refusedRate.Load()), "rate")
 	ch <- prometheus.MustNewConstMetric(breaksDesc, prometheus.GaugeValue, float64(c.s.breaks.Load()))
 }
 

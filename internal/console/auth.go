@@ -50,6 +50,11 @@ type Config struct {
 	// RetentionDays: expired console grants and decided requests are deleted, and pending requests
 	// expire, this many days later. 0 deletes nothing; -1 marks an unreadable setting.
 	RetentionDays int
+	// RequestLimitOpen and RequestLimitRate bound what one person asks for as a user: the
+	// requests that wait for a decision, and the requests made within requestWindow. 0 switches
+	// a limit off; -1 marks an unreadable setting.
+	RequestLimitOpen int
+	RequestLimitRate int
 }
 
 // Validate never echoes the secret.
@@ -90,6 +95,9 @@ func (c Config) Validate() error {
 	}
 	if c.RetentionDays > 0 && c.AuditDir == "" {
 		return errors.New("console retention needs access management")
+	}
+	if c.RequestLimitOpen < 0 || c.RequestLimitOpen > 1000 || c.RequestLimitRate < 0 || c.RequestLimitRate > 1000 {
+		return errors.New("console request limits must be whole numbers from 0 to 1000")
 	}
 	if !slices.Contains(c.Scopes, oidc.ScopeOpenID) {
 		return errors.New("console scopes must contain openid")

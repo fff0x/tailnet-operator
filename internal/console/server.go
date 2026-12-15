@@ -45,10 +45,13 @@ type Server struct {
 	audit     *auditLog
 	now       func() time.Time
 	fourEyes  bool
-	retention int          // days before the console deletes what is done; 0 deletes nothing
-	decisions sync.Mutex   // one request decision at a time; taken before changes
-	changes   sync.Mutex   // an audit entry and its change, or one observation run
-	breaks    atomic.Int64 // audit chain breaks found by the last check
+	retention int // days before the console deletes what is done; 0 deletes nothing
+	// limitOpen and limitRate bound a user's requests; 0 switches a limit off.
+	limitOpen, limitRate     int
+	refusedOpen, refusedRate atomic.Int64 // requests refused at each limit
+	decisions                sync.Mutex   // one request or request decision at a time; taken before changes
+	changes                  sync.Mutex   // an audit entry and its change, or one observation run
+	breaks                   atomic.Int64 // audit chain breaks found by the last check
 }
 
 type page struct {
@@ -104,6 +107,7 @@ func New(cfg Config, reader client.Reader, writer client.Client, log logr.Logger
 	}
 	if cfg.AuditDir != "" {
 		s.writer, s.fourEyes, s.retention = writer, cfg.FourEyes, cfg.RetentionDays
+		s.limitOpen, s.limitRate = cfg.RequestLimitOpen, cfg.RequestLimitRate
 		s.audit = newAuditLog(cfg.AuditDir, configMapAnchor{c: writer, namespace: cfg.Namespace, name: cfg.AuditAnchor}, log.WithName("audit"), time.Now)
 	}
 	return s, nil

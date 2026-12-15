@@ -44,6 +44,15 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   passes the setting to the operator as `CONSOLE_API_FOUR_EYES`
   ([Spokes and gateways](docs/console/spokes-gateways.md#approve-a-spokes-access-to-the-control-server)).
 
+- Console: one person may have 15 requests that wait for a decision and may make 3 requests
+  within 15 minutes, as a user. Before, a signed-in user could make any number of requests, each
+  with an object, an audit entry and a row in the admins' queue. The console refuses a request
+  beyond a limit with status 429 and writes nothing. Set the limits in
+  `console.accessManagement.requestLimits`; 0 switches a limit off. The requests of an admin are
+  not limited. The new counter `tailnet_console_access_requests_refused_total` counts the
+  refusals by limit ([Requests](docs/console/access-management.md#requests),
+  [Compatibility](docs/reference/compatibility.md#console-limits-and-checks-v0322)).
+
 ## [0.32.1] - 2026-12-12
 
 ### Changed

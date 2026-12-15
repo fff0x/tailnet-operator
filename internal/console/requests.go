@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -245,11 +246,70 @@ func (s *Server) submitRequest(w http.ResponseWriter, r *http.Request, sess *ses
 		s.message(w, r, http.StatusForbidden, "No identity", "The sign-in gave no issuer and subject, so the console cannot name you in a request.")
 		return
 	}
+	// One request at a time: the limits count the requests that exist, so two requests of one
+	// person must not both pass the count.
+	s.decisions.Lock()
+	defer s.decisions.Unlock()
+	if spec.RequestedAs == requestedAsUser && !s.withinLimits(w, r, spec.Requester) {
+		return
+	}
 	req := &tnv1.TailnetAccessRequest{ObjectMeta: metav1.ObjectMeta{Name: "request-" + nameSuffix()}, Spec: spec}
 	e := auditEntry{Action: "request.create", Actor: actorOf(sess), Grant: grantOf(req), Tailnet: spec.TailnetRef.Name, Details: requestDetails(req)}
 	if s.change(w, r, e, func() error { return s.writer.Create(r.Context(), req) }) {
 		http.Redirect(w, r, "/requests#"+req.Name, http.StatusSeeOther)
 	}
+}
+
+// requestWindow is how far back the limit of requests per person looks.
+const requestWindow = 15 * time.Minute
+
+// withinLimits reports whether the person may make another request as a user, and answers the
+// request itself when not. Every request is an object, an audit entry and a row in the admins'
+// queue, so without a limit one account fills all three. A refusal writes none of them. The
+// requests an admin makes are not counted: with four-eyes approval they are how admins work.
+// Call with s.decisions held.
+func (s *Server) withinLimits(w http.ResponseWriter, r *http.Request, requester string) bool {
+	if s.limitOpen == 0 && s.limitRate == 0 {
+		return true
+	}
+	var list tnv1.TailnetAccessRequestList
+	if err := s.writer.List(r.Context(), &list); err != nil {
+		s.log.Info("request list failed")
+		s.message(w, r, http.StatusServiceUnavailable, "Requests unavailable", "The console cannot read the requests right now.")
+		return false
+	}
+	now, open := s.now(), 0
+	var recent []time.Time
+	for i := range list.Items {
+		req := &list.Items[i]
+		if req.Spec.Requester != requester || req.Spec.RequestedAs != requestedAsUser {
+			continue
+		}
+		if phaseOf(req) == phasePending {
+			open++
+		}
+		if at := req.CreationTimestamp.Time; now.Sub(at) < requestWindow {
+			recent = append(recent, at)
+		}
+	}
+	switch {
+	case s.limitOpen > 0 && open >= s.limitOpen:
+		s.refusedOpen.Add(1)
+		s.log.Info("request refused", "limit", "open")
+		s.message(w, r, http.StatusTooManyRequests, "Too many open requests",
+			fmt.Sprintf("%d of your requests wait for a decision, and %d is the limit. Withdraw one or wait for a decision.", open, s.limitOpen))
+	case s.limitRate > 0 && len(recent) >= s.limitRate:
+		s.refusedRate.Add(1)
+		s.log.Info("request refused", "limit", "rate")
+		// The next request fits when the oldest of the last limitRate requests leaves the window.
+		slices.SortFunc(recent, time.Time.Compare)
+		next := recent[len(recent)-s.limitRate].Add(requestWindow).Truncate(time.Minute).Add(time.Minute)
+		s.message(w, r, http.StatusTooManyRequests, "Too many requests",
+			fmt.Sprintf("You made %d requests in the last 15 minutes, and %d is the limit. Try again after %s.", len(recent), s.limitRate, next.UTC().Format("15:04 UTC")))
+	default:
+		return true
+	}
+	return false
 }
 
 // people names the persons a Tailnet's Headscale knows, by provider identifier. Without the

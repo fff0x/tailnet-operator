@@ -52,6 +52,7 @@ Only with `console.accessManagement.enabled`: the console serves `/metrics` on T
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `tailnet_console_access_requests_pending` | gauge | `tailnet` | TailnetAccessRequests waiting for a decision, read at every scrape; no series for a tailnet without one. |
+| `tailnet_console_access_requests_refused_total` | counter | `limit` | Requests of users that the console refused at a limit of `console.accessManagement.requestLimits`: `open` (requests that wait for a decision) or `rate` (requests within 15 minutes). The count is in memory and starts at 0 with every console start. |
 | `tailnet_console_audit_chain_breaks` | gauge | — | Breaks of the audit log's hash chain found by the last check (at start, every 10 minutes and on every audit page view). A recorded break stays counted. |
 
 ## Agents (egress, ingress) and gateways
