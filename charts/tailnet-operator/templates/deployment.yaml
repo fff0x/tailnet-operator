@@ -80,6 +80,10 @@ spec:
             # admin actions, and the audit log is part of it.
             - name: CONSOLE_API_ACTIONS
               value: {{ .Values.console.accessManagement.enabled | toString | quote }}
+            # With four-eyes approval the operator gives the final approval of a spoke's key
+            # only after a first one, so the order does not rest on the console alone.
+            - name: CONSOLE_API_FOUR_EYES
+              value: {{ and .Values.console.accessManagement.enabled .Values.console.accessManagement.fourEyes | toString | quote }}
             {{- end }}
             {{- if .Values.broker.enabled }}
             # A hub answers its spokes' token requests and Headscale calls on :8083.

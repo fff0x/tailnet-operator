@@ -80,23 +80,23 @@ func TestSignature(t *testing.T) {
 func TestState(t *testing.T) {
 	now := time.Date(2027, 1, 15, 8, 0, 0, 500, time.UTC)
 	s := ParseState("")
-	if s.Approve("prod-2", "key-a", true) || s.Withdraw("prod-2") || s.Encode() != "" {
+	if s.Approve("prod-2", "key-a", true, false) || s.Withdraw("prod-2") || s.Encode() != "" {
 		t.Fatal("an empty state approved or withdrew something")
 	}
 	if !s.Request("prod-2", "key-a", now) || s.Request("prod-2", "key-a", now.Add(time.Minute)) {
 		t.Fatal("a request must be recorded once")
 	}
-	if s.Approve("prod-2", "key-b", true) || s.Approve("prod-3", "key-a", true) || s.Approve("prod-2", "", true) {
+	if s.Approve("prod-2", "key-b", true, false) || s.Approve("prod-3", "key-a", true, false) || s.Approve("prod-2", "", true, false) {
 		t.Fatal("approved a key that was not requested")
 	}
-	if !s.Approve("prod-2", "key-a", false) || s["prod-2"].First != "key-a" || s["prod-2"].Approved != "" {
+	if !s.Approve("prod-2", "key-a", false, false) || s["prod-2"].First != "key-a" || s["prod-2"].Approved != "" {
 		t.Fatalf("first approval: %+v", s["prod-2"])
 	}
 	s = ParseState(s.Encode()) // what the next reader sees
 	if got := s["prod-2"]; got.Requested != "key-a" || got.RequestedAt == nil || !got.RequestedAt.Equal(now.Truncate(time.Second)) {
 		t.Fatalf("after a round trip: %+v", got)
 	}
-	if !s.Approve("prod-2", "key-a", true) || s["prod-2"] != (KeyState{Approved: "key-a"}) {
+	if !s.Approve("prod-2", "key-a", true, false) || s["prod-2"] != (KeyState{Approved: "key-a"}) {
 		t.Fatalf("final approval: %+v", s["prod-2"])
 	}
 	if s.Request("prod-2", "key-a", now) {
@@ -108,6 +108,20 @@ func TestState(t *testing.T) {
 	}
 	if !s.Withdraw("prod-2") || s["prod-2"].Approved != "" || s["prod-2"].Requested != "key-b" || s.Withdraw("prod-2") {
 		t.Fatalf("withdrawal: %+v", s["prod-2"])
+	}
+	// Where two admins must approve, the final approval needs the first one, and a withdrawal
+	// between the two takes the first one back.
+	if s.Approve("prod-2", "key-b", true, true) || s["prod-2"].Approved != "" {
+		t.Fatalf("final approval without a first one: %+v", s["prod-2"])
+	}
+	if !s.Approve("prod-2", "key-b", false, true) || !s.Withdraw("prod-2") || s.Approve("prod-2", "key-b", true, true) {
+		t.Fatalf("final approval after a withdrawn first one: %+v", s["prod-2"])
+	}
+	if !s.Approve("prod-2", "key-b", false, true) || !s.Request("prod-2", "key-c", now) || s.Approve("prod-2", "key-c", true, true) {
+		t.Fatalf("the first approval of one key served another: %+v", s["prod-2"])
+	}
+	if !s.Approve("prod-2", "key-c", false, true) || !s.Approve("prod-2", "key-c", true, true) || s["prod-2"] != (KeyState{Approved: "key-c"}) {
+		t.Fatalf("first and final approval: %+v", s["prod-2"])
 	}
 	if got := ParseState("{not json"); len(got) != 0 {
 		t.Fatalf("a broken annotation approves %v", got)

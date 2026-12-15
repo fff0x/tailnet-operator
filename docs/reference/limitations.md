@@ -94,7 +94,7 @@ code. Versions and the preflight matrix are in [Compatibility](compatibility.md)
 | A **withdrawal leaves** the spoke's registered nodes and its issued pre-auth keys in place. | The hub checks its own calls, not what the control server already holds. | Delete the nodes and expire the keys at the control server. |
 | The spoke's status shows a withdrawal **up to five minutes late**; its calls fail at once. | The spoke checks its token with a policy read on its reconcile, at least every five minutes. | Read `ApiKeyValid` after the next reconcile, or look at the CR that failed. |
 | While the hub is unreachable the spoke **mints and renews no pre-auth key**. Running agents and gateways are not affected. | Every Headscale call of the spoke goes through the hub. | Run the hub's operator with several replicas; every replica serves the broker. |
-| An approval or a withdrawal written into the annotation `tsunaro.io/spoke-keys` with `kubectl` is **not in the audit log**; four-eyes approval binds the console only. | The API server has no notion of an approval. | Limit `patch` on `tailnets` of the hub. |
+| An approval or a withdrawal written into the annotation `tsunaro.io/spoke-keys` with `kubectl` is **not in the audit log** and needs no second admin. With four-eyes approval the operator checks that a first approval precedes the second; that two different admins gave them, only the console checks. | The API server has no notion of an approval, and the operator does not learn who asks the console. | Limit `patch` on `tailnets` of the hub. |
 | The broker has **no rate limit**. | Not built. | Limit requests at the Gateway that publishes it. |
 
 ## Console

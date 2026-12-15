@@ -59,10 +59,11 @@ func (s State) Request(spoke, key string, now time.Time) bool {
 }
 
 // Approve approves the key the spoke asked with: final makes it the approved key, otherwise it
-// is marked as approved by a first admin. It reports false when key is not the requested one.
-func (s State) Approve(spoke, key string, final bool) bool {
+// is marked as approved by a first admin. With afterFirst a final approval needs that mark. It
+// reports false when key is not the requested one or the mark is missing.
+func (s State) Approve(spoke, key string, final, afterFirst bool) bool {
 	k := s[spoke]
-	if key == "" || k.Requested != key {
+	if key == "" || k.Requested != key || final && afterFirst && k.First != key {
 		return false
 	}
 	if final {

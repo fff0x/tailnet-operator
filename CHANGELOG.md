@@ -29,6 +29,16 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   publish one. The hub now issues no token for such a key, the console shows no fingerprint for
   it, and a token that an older hub issued for it is refused
   ([Security model](docs/explanation/security-model.md)).
+- Console API: the operator approves a spoke's key only while the spoke publishes that key.
+  Before, it compared the key with the one the spoke last asked with. In the time between a new
+  key and the spoke's next request with it, an approval of the old key was recorded, and it took
+  effect when the spoke published the old key again. The console answers "Changed meanwhile" in
+  this case.
+- Console API: with `console.accessManagement.fourEyes` the operator gives the second approval
+  of a spoke's key only when the record holds the first approval for the same key. Before, only
+  the console kept this order, and one call to the console API could approve a key. The chart
+  passes the setting to the operator as `CONSOLE_API_FOUR_EYES`
+  ([Spokes and gateways](docs/console/spokes-gateways.md#approve-a-spokes-access-to-the-control-server)).
 
 ## [0.32.1] - 2026-12-12
 

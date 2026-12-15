@@ -49,6 +49,9 @@ type Options struct {
 	// ConsoleAPIActions admits the console API's write paths (approve a spoke fragment, restart
 	// a gateway Pod, approve or withdraw a spoke's key). Without the matching RBAC they answer 403.
 	ConsoleAPIActions bool
+	// ConsoleAPIFourEyes says that the console asks two admins for an approval; the console API
+	// then gives the final approval of a spoke's key only after a first one.
+	ConsoleAPIFourEyes bool
 	// BrokerBindAddress is where a hub answers its spokes' token requests and Headscale calls;
 	// empty disables the broker.
 	BrokerBindAddress string
@@ -134,7 +137,7 @@ func New(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
 		// write paths are idempotent and guarded (pending hash, Pod UID), so a second replica
 		// carrying out the same request changes nothing twice.
 		api := &controller.ConsoleAPI{Client: mgr.GetClient(), OperatorNamespace: opts.Namespace, Subject: opts.ConsoleAPISubject,
-			Metrics: metrics, Actions: opts.ConsoleAPIActions}
+			Metrics: metrics, Actions: opts.ConsoleAPIActions, FourEyes: opts.ConsoleAPIFourEyes}
 		timeout := 20 * time.Second
 		if err := mgr.Add(&runtimemanager.Server{Name: "console-api", ShutdownTimeout: &timeout, Server: &http.Server{
 			Addr: opts.ConsoleAPIBindAddress, Handler: api.Handler(), MaxHeaderBytes: 64 << 10,

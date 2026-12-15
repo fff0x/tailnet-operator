@@ -39,6 +39,9 @@ type ConsoleAPI struct {
 	Metrics           *operatormetrics.Metrics
 	// Actions admits the write paths; the chart sets it with console.accessManagement.
 	Actions bool
+	// FourEyes says that the console asks two admins for an approval. Then the final approval
+	// of a spoke's key needs the first one in the record, so one call cannot give both.
+	FourEyes bool
 }
 
 // ConsoleNode is the subset of a tagged node the console map needs.

@@ -219,7 +219,7 @@ func TestHubMode(t *testing.T) {
 	}
 
 	// Approved: the spoke gets a token for the lifetime the hub sets.
-	f.keys(t, func(s broker.State) bool { return s.Approve("edge-1", public, true) })
+	f.keys(t, func(s broker.State) bool { return s.Approve("edge-1", public, true, false) })
 	before := time.Now()
 	tn = f.reconcile(t)
 	if got := condReason(tn.Status.Conditions, "ApiKeyValid"); got != "Valid" || condReason(tn.Status.Conditions, "ApiReachable") != "Reachable" {
@@ -301,7 +301,7 @@ func TestHubModeUnreachable(t *testing.T) {
 	public := broker.PublicKey(keySecret.Data[hubKeyData])
 	f.publish(t, public)
 	f.reconcile(t)
-	f.keys(t, func(s broker.State) bool { return s.Approve("edge-1", public, true) })
+	f.keys(t, func(s broker.State) bool { return s.Approve("edge-1", public, true, false) })
 	f.reconcile(t)
 	token := f.working(t)
 	if token == nil {
@@ -457,7 +457,7 @@ func TestBrokerBackend(t *testing.T) {
 	}
 	// Two writers that read the same record: the second fails instead of overwriting the first.
 	stale := f.hubTailnet(t)
-	f.keys(t, func(s broker.State) bool { return s.Approve("edge-1", "key-a", true) })
+	f.keys(t, func(s broker.State) bool { return s.Approve("edge-1", "key-a", true, false) })
 	if err := changeSpokeKeys(ctx, f.c, stale, func(s broker.State) bool { return s.Request("edge-1", "key-b", at) }); !apierrors.IsConflict(err) {
 		t.Fatalf("a stale write = %v, want a conflict", err)
 	}

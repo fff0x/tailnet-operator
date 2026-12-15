@@ -118,10 +118,12 @@ its condition `ApiKeyValid`. Whoever can write the spoke's fragment ConfigMap ca
 of their own; the comparison is what tells the two apart.
 
 **Approve this key** approves exactly the key the page showed. A spoke that publishes another key
-meanwhile waits again, and the console answers "Changed meanwhile". With
+meanwhile waits again, and the console answers "Changed meanwhile". The operator checks this
+too: it approves a key only while the spoke publishes that key. With
 `console.accessManagement.fourEyes` two different admins must approve. The first approval is
 recorded and changes nothing; the second makes the approval take effect. The same admin cannot
-give both ("Second admin needed").
+give both ("Second admin needed"). The operator gives the second approval only when the record
+holds the first one for the same key.
 
 **Withdraw the approval** ends the access. The hub checks the approval on every call of the
 spoke, so the spoke's token is refused from the next call on. The nodes the spoke registered and

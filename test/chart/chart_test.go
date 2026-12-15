@@ -1634,13 +1634,14 @@ func TestConsoleSpokesAndGateways(t *testing.T) {
 		c := dep.Spec.Template.Spec.Containers[0]
 		if tc.actions == "" {
 			for _, e := range c.Env {
-				if e.Name == "CONSOLE_API_ACTIONS" {
-					t.Error("the operator announces console actions without a console")
+				if e.Name == "CONSOLE_API_ACTIONS" || e.Name == "CONSOLE_API_FOUR_EYES" {
+					t.Errorf("the operator has %s without a console", e.Name)
 				}
 			}
 			continue
 		}
 		equal(t, tc.what+" actions", envVar(t, c, "CONSOLE_API_ACTIONS").Value, tc.actions)
+		equal(t, tc.what+" four eyes", envVar(t, c, "CONSOLE_API_FOUR_EYES").Value, "false")
 	}
 	m := render(t, consoleValues+"  accessManagement: {enabled: true}\n")
 	tailnets, pods := verbs(m)
@@ -1648,6 +1649,16 @@ func TestConsoleSpokesAndGateways(t *testing.T) {
 	equal(t, "pods verbs with access management", pods, append(slices.Clone(read), "delete"))
 	dep, _ := operator(t, m)
 	equal(t, "actions", envVar(t, dep.Spec.Template.Spec.Containers[0], "CONSOLE_API_ACTIONS").Value, "true")
+	equal(t, "four eyes", envVar(t, dep.Spec.Template.Spec.Containers[0], "CONSOLE_API_FOUR_EYES").Value, "false")
+	// Four-eyes approval reaches the operator only with access management: without it the
+	// console has no approvals to give.
+	for values, want := range map[string]string{
+		"  accessManagement: {enabled: true, fourEyes: true}\n":  "true",
+		"  accessManagement: {enabled: false, fourEyes: true}\n": "false",
+	} {
+		dep, _ := operator(t, render(t, consoleValues+values))
+		equal(t, "four eyes with"+values, envVar(t, dep.Spec.Template.Spec.Containers[0], "CONSOLE_API_FOUR_EYES").Value, want)
+	}
 
 	// On a spoke, the fragment reader sees gateways only where the chart names them, and may
 	// delete exactly those gateways' Pods.

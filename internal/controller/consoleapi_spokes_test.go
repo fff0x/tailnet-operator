@@ -314,11 +314,25 @@ func TestConsoleAPIApproveSpoke(t *testing.T) {
 	}
 }
 
+// publishSpokeKey sets the key that the hub last read from the spoke prod-2.
+func publishSpokeKey(t *testing.T, c client.Client, key string) {
+	t.Helper()
+	var tn tnv1.Tailnet
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "corp"}, &tn); err != nil {
+		t.Fatal(err)
+	}
+	tn.Status.Spokes[0].HubKey = key
+	if err := c.Update(context.Background(), &tn); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An approval covers the key the spoke asked with and no other. A first approval approves nothing
 // yet; the final one does; a withdrawal ends it.
 func TestConsoleAPISpokeKey(t *testing.T) {
 	h, c := consoleSpokeFixture(t, nil, true)
 	ctx := context.Background()
+	publishSpokeKey(t, c, "key-a")
 	record := func() broker.KeyState {
 		t.Helper()
 		var tn tnv1.Tailnet
@@ -418,5 +432,98 @@ func TestConsoleAPIRestartGateway(t *testing.T) {
 	if code := consoleJSON(t, h, http.MethodPost, "/v1/tailnets/corp/gateways/spoke-gw/restart",
 		`{"cluster":"prod-2","podUID":"other"}`, nil); code != http.StatusConflict {
 		t.Errorf("spoke restart with a wrong UID: %d", code)
+	}
+}
+
+// The spoke asked with one key and publishes another now: the first key cannot be approved, in
+// either step, and the record stays as it was.
+func TestConsoleAPISpokeKeyNoLongerPublished(t *testing.T) {
+	h, c := consoleSpokeFixture(t, nil, true)
+	ctx := context.Background()
+	const path = "/v1/tailnets/corp/spokes/prod-2/key"
+	record := func() broker.KeyState {
+		t.Helper()
+		var tn tnv1.Tailnet
+		if err := c.Get(ctx, types.NamespacedName{Name: "corp"}, &tn); err != nil {
+			t.Fatal(err)
+		}
+		return broker.ParseState(tn.Annotations[broker.Annotation])["prod-2"]
+	}
+	publishSpokeKey(t, c, "key-a")
+	var tn tnv1.Tailnet
+	if err := c.Get(ctx, types.NamespacedName{Name: "corp"}, &tn); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeSpokeKeys(ctx, c, &tn, func(s broker.State) bool { return s.Request("prod-2", "key-a", time.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	before := record()
+	for _, published := range []string{"key-b", ""} {
+		publishSpokeKey(t, c, published)
+		for _, step := range []string{"first", "final"} {
+			if code := consoleJSON(t, h, http.MethodPost, path, `{"key":"key-a","step":"`+step+`"}`, nil); code != http.StatusConflict {
+				t.Errorf("spoke publishes %q, %s approval of key-a: %d", published, step, code)
+			}
+		}
+		if got := record(); got.Requested != before.Requested || got.First != "" || got.Approved != "" {
+			t.Fatalf("spoke publishes %q: a refused approval changed the record: %+v", published, got)
+		}
+	}
+	// The key the spoke publishes now was not asked with: nothing to approve either.
+	publishSpokeKey(t, c, "key-b")
+	if code := consoleJSON(t, h, http.MethodPost, path, `{"key":"key-b","step":"final"}`, nil); code != http.StatusConflict {
+		t.Errorf("approval of a published key nobody asked with: %d", code)
+	}
+	publishSpokeKey(t, c, "key-a")
+	if code := consoleJSON(t, h, http.MethodPost, path, `{"key":"key-a","step":"final"}`, nil); code != http.StatusNoContent || record().Approved != "key-a" {
+		t.Errorf("the spoke publishes key-a again: %d %+v", code, record())
+	}
+}
+
+// Where the console asks two admins, the operator gives the final approval only after a first
+// one for the same key. A withdrawal between the two takes the first one back.
+func TestConsoleAPISpokeKeyFinalAfterFirst(t *testing.T) {
+	_, c := consoleSpokeFixture(t, nil, true)
+	h := (&ConsoleAPI{Client: c, OperatorNamespace: "operator", Subject: consoleSubject, Actions: true, FourEyes: true}).Handler()
+	ctx := context.Background()
+	const path = "/v1/tailnets/corp/spokes/prod-2/key"
+	record := func() broker.KeyState {
+		t.Helper()
+		var tn tnv1.Tailnet
+		if err := c.Get(ctx, types.NamespacedName{Name: "corp"}, &tn); err != nil {
+			t.Fatal(err)
+		}
+		return broker.ParseState(tn.Annotations[broker.Annotation])["prod-2"]
+	}
+	post := func(what, step string, want int) {
+		t.Helper()
+		if code := consoleJSON(t, h, http.MethodPost, path, `{"key":"key-a","step":"`+step+`"}`, nil); code != want {
+			t.Fatalf("%s: %d, want %d", what, code, want)
+		}
+	}
+	publishSpokeKey(t, c, "key-a")
+	var tn tnv1.Tailnet
+	if err := c.Get(ctx, types.NamespacedName{Name: "corp"}, &tn); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeSpokeKeys(ctx, c, &tn, func(s broker.State) bool { return s.Request("prod-2", "key-a", time.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	post("final approval without a first one", "final", http.StatusConflict)
+	if got := record(); got.Approved != "" || got.First != "" || got.Requested != "key-a" {
+		t.Fatalf("a refused final approval changed the record: %+v", got)
+	}
+	post("first approval", "first", http.StatusNoContent)
+	if code := consoleJSON(t, h, http.MethodDelete, path, "", nil); code != http.StatusNoContent {
+		t.Fatalf("withdrawal of the first approval: %d", code)
+	}
+	post("final approval after the withdrawal", "final", http.StatusConflict)
+	if got := record(); got.Approved != "" || got.First != "" {
+		t.Fatalf("after the withdrawal: %+v", got)
+	}
+	post("first approval again", "first", http.StatusNoContent)
+	post("final approval", "final", http.StatusNoContent)
+	if got := record(); got != (broker.KeyState{Approved: "key-a"}) {
+		t.Fatalf("after both approvals: %+v", got)
 	}
 }

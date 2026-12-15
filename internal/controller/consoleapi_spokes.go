@@ -282,6 +282,9 @@ func (a *ConsoleAPI) approveSpoke(ctx context.Context, tn *tnv1.Tailnet, spoke, 
 
 // approveSpokeKey approves the key a spoke asked the hub for a token with. It refuses unless the
 // request still names the key the admin saw: a spoke that changed its key meanwhile waits again.
+// It also refuses a key the spoke does not publish now. The hub issues a token for the published
+// key only, so an approval of another key would wait until the spoke publishes that key again.
+// The write carries the resource version of the Tailnet the published key was read from.
 func (a *ConsoleAPI) approveSpokeKey(ctx context.Context, tn *tnv1.Tailnet, spoke string, act consoleAction) int {
 	if !slices.ContainsFunc(tn.Spec.Policy.Spokes, func(s tnv1.SpokeRef) bool { return s.Name == spoke }) {
 		return http.StatusNotFound
@@ -289,9 +292,12 @@ func (a *ConsoleAPI) approveSpokeKey(ctx context.Context, tn *tnv1.Tailnet, spok
 	if act.Step != "first" && act.Step != "final" {
 		return http.StatusBadRequest
 	}
+	if act.Key == "" || spokeStatusOf(tn, spoke).HubKey != act.Key {
+		return http.StatusConflict
+	}
 	approved := false
 	err := changeSpokeKeys(ctx, a.Client, tn, func(s broker.State) bool {
-		approved = s.Approve(spoke, act.Key, act.Step == "final")
+		approved = s.Approve(spoke, act.Key, act.Step == "final", a.FourEyes)
 		return approved
 	})
 	return a.spokeKeyAnswer(ctx, tn, spoke, "approval", approved, err)
