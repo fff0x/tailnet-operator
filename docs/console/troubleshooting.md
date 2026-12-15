@@ -6,7 +6,8 @@ description: "Symptom, cause and fix for sign-in, My access, the map, live updat
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| "Sign-in unavailable" (503) | The console cannot fetch the issuer's discovery document | Check `issuer`, DNS and egress from the console pod; the console stays ready and retries at the next sign-in |
+| "Sign-in unavailable" (503), and the console log says `identity provider discovery failed` | The console cannot fetch the issuer's discovery document | Check `issuer`, DNS and egress from the console pod; the console stays ready and retries at the next sign-in |
+| "Sign-in unavailable" (503), and the console log says `identity provider discovery refused` | The discovery document names an endpoint that is not an absolute `https://` URL, or no signature algorithm that the console accepts; `reason` in the log line names the field | Correct the provider's configuration: https endpoints, and an ID token signature of the RS, PS or ES family ([Set up the console](setup.md#1-register-a-client-at-the-identity-provider)). The console reads the document again at the next sign-in |
 | "Sign-in failed" (400) | The sign-in took longer than 10 minutes, or it started in another browser | Sign in again |
 | "Sign-in failed" (401) | Token exchange or ID token check failed: wrong client secret, redirect URI, audience or clock | Compare the client at the IdP with `console.oidc`; check the console log line `sign-in rejected` |
 | "No access" (403) | The account is in neither group, or the IdP sends no `groups` | Add the account to a group; make the IdP release `groups` in the ID token or UserInfo |

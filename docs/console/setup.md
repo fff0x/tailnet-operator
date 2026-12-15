@@ -14,6 +14,16 @@ URI is `<console.url>/auth/callback`. The console requests the scopes in `consol
 token has no `groups` claim, it asks the UserInfo endpoint once. The issuer must have a certificate
 from a public CA: the image carries the public roots only.
 
+The console reads the issuer's discovery document at the first sign-in and checks two things:
+
+- `authorization_endpoint`, `token_endpoint` and `jwks_uri` are absolute `https://` URLs, and
+  `userinfo_endpoint` too when the document names it. They may be on another host than the issuer.
+- The ID token is signed with RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 or ES512.
+  Of these the console accepts the ones in `id_token_signing_alg_values_supported`; a document
+  without this field means RS256. The console does not accept EdDSA, HS256 or `none`.
+
+Otherwise the sign-in answers "Sign-in unavailable" (503), and the console log names the field.
+
 Store the client secret in the operator namespace:
 
 ```sh

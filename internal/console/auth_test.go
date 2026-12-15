@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +39,10 @@ type fakeIdP struct {
 	mu    sync.Mutex
 	codes map[string]issued
 	info  map[string]any // UserInfo answer
+	// discovery changes the discovery document before it is sent; tokens counts the calls of
+	// the token endpoint.
+	discovery func(doc map[string]any)
+	tokens    int
 }
 
 type issued struct {
@@ -55,9 +60,13 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		u := idp.srv.URL
-		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": u, "authorization_endpoint": u + "/authorize",
+		doc := map[string]any{"issuer": u, "authorization_endpoint": u + "/authorize",
 			"token_endpoint": u + "/token", "jwks_uri": u + "/jwks", "userinfo_endpoint": u + "/userinfo",
-			"id_token_signing_alg_values_supported": []string{"RS256"}})
+			"id_token_signing_alg_values_supported": []string{"RS256"}}
+		if idp.discovery != nil {
+			idp.discovery(doc)
+		}
+		_ = json.NewEncoder(w).Encode(doc)
 	})
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
 		b64 := base64.RawURLEncoding.EncodeToString
@@ -67,6 +76,7 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		idp.mu.Lock()
+		idp.tokens++
 		c, ok := idp.codes[r.Form.Get("code")]
 		delete(idp.codes, r.Form.Get("code"))
 		idp.mu.Unlock()
@@ -416,5 +426,116 @@ func TestConfigValidate(t *testing.T) {
 	}
 	if _, err := New(Config{}, nil, nil, logr.Discard()); err == nil {
 		t.Error("New accepted an empty configuration")
+	}
+}
+
+// The console uses a discovery document only when every endpoint in it is an absolute https
+// URL. It sends the client secret to the token endpoint and the access token to UserInfo, and
+// it trusts the keys behind jwks_uri. A refused document is read again at the next sign-in.
+func TestDiscoveredEndpointsMustBeHTTPS(t *testing.T) {
+	for _, field := range []string{"authorization_endpoint", "token_endpoint", "jwks_uri", "userinfo_endpoint"} {
+		for name, value := range map[string]func(base string) any{
+			"http":              func(base string) any { return "http://" + strings.TrimPrefix(base, "https://") + "/x" },
+			"http, other host":  func(string) any { return "http://collector.example/x" },
+			"no scheme":         func(string) any { return "/x" },
+			"other scheme":      func(string) any { return "ftp://idp.example/x" },
+			"credentials":       func(string) any { return "https://user:pass@idp.example/x" },
+			"no URL":            func(string) any { return "https://%zz" },
+			"empty when needed": func(string) any { return "" },
+		} {
+			if name == "empty when needed" && field == "userinfo_endpoint" {
+				continue // UserInfo is optional
+			}
+			c := newTestConsole(t, nil)
+			c.idp.discovery = func(doc map[string]any) { doc[field] = value(c.idp.srv.URL) }
+			resp := c.do(t, http.MethodGet, "/auth/login", nil)
+			if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Location") != "" {
+				t.Errorf("%s %s: login answered %d", field, name, resp.StatusCode)
+			}
+			if resp := c.do(t, http.MethodGet, "/auth/callback?code=code-1&state=s", nil); resp.StatusCode < 400 {
+				t.Errorf("%s %s: callback answered %d", field, name, resp.StatusCode)
+			}
+			if c.idp.tokens != 0 {
+				t.Errorf("%s %s: the console called the token endpoint", field, name)
+			}
+			if logs := c.logs.String(); !strings.Contains(logs, field+" is not an absolute https URL") || strings.Contains(logs, "collector.example") || strings.Contains(logs, "/x") {
+				t.Errorf("%s %s: log %q", field, name, logs)
+			}
+			// The provider corrects its document: the next sign-in works.
+			c.idp.discovery = nil
+			if resp := c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"admins"}}); resp.StatusCode != http.StatusFound {
+				t.Errorf("%s %s: sign-in after the correction answered %d", field, name, resp.StatusCode)
+			}
+		}
+	}
+	// An https endpoint on another host is what large providers publish, and no UserInfo
+	// endpoint is allowed.
+	c := newTestConsole(t, nil)
+	c.idp.discovery = func(doc map[string]any) {
+		doc["authorization_endpoint"] = "https://login.example/authorize"
+		delete(doc, "userinfo_endpoint")
+	}
+	if resp := c.do(t, http.MethodGet, "/auth/login", nil); resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "https://login.example/authorize?") {
+		t.Errorf("https endpoint on another host: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+// The console accepts the asymmetric signatures of RS, PS and ES, and of these the ones the
+// discovery document names. The document cannot add another algorithm.
+func TestDiscoveredSigningAlgorithms(t *testing.T) {
+	for _, tc := range []struct {
+		named []string
+		want  []string
+	}{
+		{nil, []string{"RS256"}},
+		{[]string{}, []string{"RS256"}},
+		{[]string{"RS256"}, []string{"RS256"}},
+		{[]string{"EdDSA", "RS256"}, []string{"RS256"}},
+		{[]string{"ES512", "HS256", "PS384", "none", "RS512"}, []string{"RS512", "PS384", "ES512"}},
+		{[]string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"},
+			[]string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"}},
+		{[]string{"EdDSA"}, nil},
+		{[]string{"HS256", "HS384", "HS512", "none", "ES256K", "rs256"}, nil},
+	} {
+		if got := acceptedAlgs(tc.named); !slices.Equal(got, tc.want) {
+			t.Errorf("document names %q: accepted %q, want %q", tc.named, got, tc.want)
+		}
+	}
+	admin := map[string]any{"groups": []string{"admins"}}
+	for name, tc := range map[string]struct {
+		named  any
+		status int
+	}{
+		"RS256 among others":      {[]string{"EdDSA", "RS256", "HS256"}, http.StatusFound},
+		"no algorithm named":      {nil, http.StatusFound},
+		"only refused algorithms": {[]string{"EdDSA", "HS256", "none"}, http.StatusServiceUnavailable},
+	} {
+		c := newTestConsole(t, nil)
+		c.idp.discovery = func(doc map[string]any) {
+			if tc.named == nil {
+				delete(doc, "id_token_signing_alg_values_supported")
+			} else {
+				doc["id_token_signing_alg_values_supported"] = tc.named
+			}
+		}
+		if tc.status != http.StatusFound {
+			if resp := c.do(t, http.MethodGet, "/auth/login", nil); resp.StatusCode != tc.status {
+				t.Errorf("%s: login answered %d, want %d", name, resp.StatusCode, tc.status)
+			}
+			if !strings.Contains(c.logs.String(), "id_token_signing_alg_values_supported names no algorithm") {
+				t.Errorf("%s: log %q", name, c.logs.String())
+			}
+			continue
+		}
+		if resp := c.signIn(t, flow{returnTo: "/"}, admin); resp.StatusCode != tc.status || cookie(resp, sessionCookie) == nil {
+			t.Errorf("%s: sign-in answered %d", name, resp.StatusCode)
+		}
+	}
+	// The document names ES256 alone, and the token is signed with RS256 by a key of the
+	// provider: the signature is good and the algorithm is not the accepted one.
+	c := newTestConsole(t, nil)
+	c.idp.discovery = func(doc map[string]any) { doc["id_token_signing_alg_values_supported"] = []string{"ES256"} }
+	if resp := c.signIn(t, flow{returnTo: "/"}, admin); resp.StatusCode < 400 || cookie(resp, sessionCookie) != nil {
+		t.Errorf("token with an algorithm the document does not name: %d", resp.StatusCode)
 	}
 }

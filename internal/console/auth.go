@@ -148,6 +148,67 @@ func (a *authenticator) ctx(ctx context.Context) context.Context {
 	return oidc.ClientContext(ctx, a.client)
 }
 
+// signingAlgs are the ID token signatures the console accepts: the asymmetric ones of RFC 7518.
+// The discovery document chooses among them and cannot add one.
+var signingAlgs = []string{oidc.RS256, oidc.RS384, oidc.RS512, oidc.PS256, oidc.PS384, oidc.PS512, oidc.ES256, oidc.ES384, oidc.ES512}
+
+// acceptedAlgs is what the console accepts of the algorithms a discovery document names. A
+// document that names none means RS256, which every provider must support.
+func acceptedAlgs(named []string) []string {
+	if len(named) == 0 {
+		return []string{oidc.RS256}
+	}
+	var out []string
+	for _, alg := range signingAlgs {
+		if slices.Contains(named, alg) {
+			out = append(out, alg)
+		}
+	}
+	return out
+}
+
+// discoveryRefused is why the console does not use a discovery document it could read. The
+// text names a field of the document and never a URL, so it may be logged.
+type discoveryRefused string
+
+func (e discoveryRefused) Error() string { return "discovery refused: " + string(e) }
+
+// checkDiscovery returns the signature algorithms to accept, and refuses a document with an
+// endpoint that is not an absolute https URL. The issuer is https by configuration, but its
+// document may name any URL, and the console sends the client secret to the token endpoint, the
+// access token to UserInfo, and trusts the keys behind jwks_uri.
+func checkDiscovery(p *oidc.Provider) ([]string, error) {
+	var doc struct {
+		Authorization string   `json:"authorization_endpoint"`
+		Token         string   `json:"token_endpoint"`
+		JWKS          string   `json:"jwks_uri"`
+		UserInfo      string   `json:"userinfo_endpoint"`
+		Algs          []string `json:"id_token_signing_alg_values_supported"`
+	}
+	if err := p.Claims(&doc); err != nil {
+		return nil, discoveryRefused("the document does not parse")
+	}
+	for _, e := range []struct {
+		name, value string
+		optional    bool
+	}{
+		{"authorization_endpoint", doc.Authorization, false}, {"token_endpoint", doc.Token, false},
+		{"jwks_uri", doc.JWKS, false}, {"userinfo_endpoint", doc.UserInfo, true},
+	} {
+		if e.value == "" && e.optional {
+			continue
+		}
+		if u, err := url.Parse(e.value); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return nil, discoveryRefused(e.name + " is not an absolute https URL")
+		}
+	}
+	algs := acceptedAlgs(doc.Algs)
+	if len(algs) == 0 {
+		return nil, discoveryRefused("id_token_signing_alg_values_supported names no algorithm of RS256/384/512, PS256/384/512 or ES256/384/512")
+	}
+	return algs, nil
+}
+
 func (a *authenticator) discover() (*oidcClient, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -159,9 +220,14 @@ func (a *authenticator) discover() (*oidcClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Nothing of a refused document is kept: the next sign-in reads it again.
+	algs, err := checkDiscovery(p)
+	if err != nil {
+		return nil, err
+	}
 	a.oc = &oidcClient{
 		provider: p,
-		verifier: p.Verifier(&oidc.Config{ClientID: a.cfg.ClientID, Now: a.now}),
+		verifier: p.Verifier(&oidc.Config{ClientID: a.cfg.ClientID, Now: a.now, SupportedSigningAlgs: algs}),
 		oauth: oauth2.Config{ClientID: a.cfg.ClientID, ClientSecret: a.cfg.ClientSecret, Endpoint: p.Endpoint(),
 			RedirectURL: strings.TrimSuffix(a.cfg.URL, "/") + "/auth/callback", Scopes: a.cfg.Scopes},
 	}
@@ -188,6 +254,12 @@ func safeReturn(p string) string {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	oc, err := s.auth.discover()
+	if refused := discoveryRefused(""); errors.As(err, &refused) {
+		s.log.Info("identity provider discovery refused", "reason", string(refused))
+		s.message(w, r, http.StatusServiceUnavailable, "Sign-in unavailable",
+			"The console does not accept the configuration that the identity provider publishes. The console log names the reason.")
+		return
+	}
 	if err != nil {
 		s.log.Info("identity provider discovery failed")
 		s.message(w, r, http.StatusServiceUnavailable, "Sign-in unavailable", "The identity provider cannot be reached. Try again later.")

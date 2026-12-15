@@ -37,6 +37,13 @@ environment variable from the chart.
   before the upgrade has no mark and can still be renewed until the cleanup deletes it
   (`retentionDays`, 30 by default). To close that gap, delete these grants, or set the annotation
   on them with any value. After a rollback the annotation stays without effect.
+- **Sign-in.** The console now refuses a discovery document of the identity provider with an
+  endpoint that is not an absolute `https://` URL, and it accepts an ID token only with a
+  signature of RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 or ES512. Before the
+  upgrade, read `https://<issuer>/.well-known/openid-configuration`: the four endpoints start
+  with `https://`, and `id_token_signing_alg_values_supported` names one of these algorithms. A
+  provider that signs with EdDSA only can no longer be used; the sign-in then answers "Sign-in
+  unavailable" (503) ([Set up the console](../console/setup.md#1-register-a-client-at-the-identity-provider)).
 
 ## Server authentication on issued certificates (v0.32.1)
 

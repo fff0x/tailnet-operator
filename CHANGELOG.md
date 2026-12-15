@@ -63,6 +63,16 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   ([Grants](docs/console/access-management.md#grants),
   [Compatibility](docs/reference/compatibility.md#console-limits-and-checks-v0322)).
 
+- Console: the sign-in uses the discovery document of the identity provider only when its
+  authorization, token, JWKS and UserInfo endpoints are absolute `https://` URLs. Before, the
+  console checked the issuer URL alone and sent the client secret and the access token to the
+  endpoints that the document named, also over `http://`. The console also accepts an ID token
+  only with a signature of the RS, PS or ES family with SHA-256, SHA-384 or SHA-512, and of these
+  the ones the document names. Before, the document chose among all algorithms of the OIDC
+  library, EdDSA included. A provider that signs with EdDSA only can no longer be used
+  ([Set up the console](docs/console/setup.md#1-register-a-client-at-the-identity-provider),
+  [Compatibility](docs/reference/compatibility.md#console-limits-and-checks-v0322)).
+
 ## [0.32.1] - 2026-12-12
 
 ### Changed
