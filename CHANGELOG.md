@@ -10,6 +10,9 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   its build, and to move the digest for a security fix that the agents need
   ([Upgrade and roll back](docs/how-to/upgrade-rollback.md)).
 
+- Console: a grant without an expiry shows "never" under **Expires**, not "permanent". The
+  duration **Permanent** and the audit log keep their word.
+
 ### Fixed
 
 - The compatibility note of v0.32.1 said that cert-manager issues every Certificate of the

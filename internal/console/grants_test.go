@@ -230,6 +230,14 @@ func TestGrantLifecycle(t *testing.T) {
 	if g := c.grant(t, name); g.Spec.ExpiresAt != nil {
 		t.Fatalf("permanent grant expires %v", g.Spec.ExpiresAt)
 	}
+	// A grant without an expiry: "Expires" says never, the duration to choose says Permanent,
+	// and the audit log keeps "permanent".
+	contains(t, "expiry of a permanent grant", c.page(t, "/grants", admin),
+		[]string{`<dt>Expires</dt><dd><span data-clock>never</span>`, `<option value="permanent">Permanent</option>`},
+		[]string{`<span data-clock>permanent</span>`})
+	if e := c.lastEntry(t, "grant.extend"); e.Details["to"] != "permanent" {
+		t.Errorf("audit entry of the extension: %v", e.Details)
+	}
 	if resp := c.post(t, "/grants/"+name+"/revoke", admin, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("revoke: %d", resp.StatusCode)
 	}

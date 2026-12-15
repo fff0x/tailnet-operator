@@ -49,7 +49,8 @@ changes only the grants it created, which carry the label
    - **Duration.** 1 hour, 8 hours, 24 hours, 7 days, 30 days or permanent, counted from now.
 
 The server checks every field again against the same lists. The grant is named `console-` plus ten
-random characters. **Extend** sets a new `expiresAt` from now with the same durations; on an
+random characters. A grant without an expiry shows "never" under **Expires**; the audit log
+writes `permanent` for it. **Extend** sets a new `expiresAt` from now with the same durations; on an
 expired grant the button says **Renew**. **Revoke** sets `expiresAt` to now: the operator removes
 the rule at its next reconcile, and the object stays until the
 [cleanup](reference.md#observed-changes-and-cleanup) deletes it. A grant that expired already cannot be

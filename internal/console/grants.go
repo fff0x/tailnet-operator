@@ -486,7 +486,8 @@ type grantsBody struct {
 func grantRowOf(g *tnv1.TailnetGrant, names map[string]string, now time.Time) grantRow {
 	row := grantRow{Name: g.Name, Tailnet: g.Spec.TailnetRef.Name, Description: g.Spec.Description, Ports: tcpPorts(g.Spec.Ports),
 		Ready: condState(g.Status.Conditions, "Ready"), Managed: g.Labels[managedByLabel] == managedBy, Revoked: revoked(g),
-		Expires: detailed{Text: "permanent"}}
+		// "never" answers "Expires"; the duration and the audit log say "permanent".
+		Expires: detailed{Text: "never"}}
 	if g.Spec.Target.Tag != "" {
 		row.Target = []string{g.Spec.Target.Tag}
 	}
