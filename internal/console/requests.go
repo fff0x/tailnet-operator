@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -384,15 +383,33 @@ func (r requestRow) triageRank() int {
 	}
 }
 
+// text is what the search of a list reads: what the row shows its reader.
+func (r requestRow) text() []string {
+	out := slices.Concat([]string{r.Name, r.Tailnet, r.Action, r.Grant, r.Duration, r.Description, r.Requester, r.RequestedAs, r.Phase},
+		r.Target, r.Ports)
+	for _, p := range r.Recipients {
+		out = append(out, p.Text, p.Detail)
+	}
+	return out
+}
+
+// requestsBody is the page "Requests". Simple to Reload are the page with another view or
+// filter and the page as it is; Keep is the query its forms carry, see kept.
 type requestsBody struct {
-	Advanced     bool
-	DecisionOnly bool
-	Decisions    int
-	Rows         []requestRow
-	Grants       []grantRow
-	Admin        bool
-	FourEyes     bool
-	Durations    any
+	Advanced          bool
+	DecisionOnly      bool
+	Decisions         int // independent of the search
+	Rows              []requestRow
+	Window            window
+	Grants            []grantRow
+	GrantWindow       window
+	Search            listSearch
+	Simple, Detailed  string
+	Mine, All, Reload string
+	Keep              string
+	Admin             bool
+	FourEyes          bool
+	Durations         any
 }
 
 func durationLabel(v string) string {
@@ -431,6 +448,7 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 	names := map[string]map[string]string{}
 	body := requestsBody{Admin: admin, Advanced: r.URL.Query().Get("view") == "advanced", FourEyes: s.fourEyes, Durations: grantDurations}
 	body.DecisionOnly = admin && r.URL.Query().Get("filter") == "decision"
+	query, words := searchOf(r)
 	for i := range list.Items {
 		req := &list.Items[i]
 		if !admin && req.Spec.Requester != me {
@@ -503,7 +521,9 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 		} else if body.DecisionOnly {
 			continue
 		}
-		body.Rows = append(body.Rows, row)
+		if found(words, row.text()...) {
+			body.Rows = append(body.Rows, row)
+		}
 	}
 	slices.SortStableFunc(body.Rows, func(a, b requestRow) int {
 		if rank := a.triageRank() - b.triageRank(); rank != 0 {
@@ -518,12 +538,35 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 		now := s.now()
 		for i := range grants.Items {
 			g := &grants.Items[i]
-			if extendable(g, g.Spec.TailnetRef.Name, me, true) {
-				body.Grants = append(body.Grants, grantRowOf(g, nil, now))
+			if !extendable(g, g.Spec.TailnetRef.Name, me, true) {
+				continue
+			}
+			if row := grantRowOf(g, nil, now); found(words, row.text()...) {
+				body.Grants = append(body.Grants, row)
 			}
 		}
-		slices.SortFunc(body.Grants, func(a, b grantRow) int { return strings.Compare(a.Name, b.Name) })
+		sortGrants(body.Grants)
 	}
+	view, filter, n, gn := "", "", rowsAsked(r, "n"), rowsAsked(r, "gn")
+	if body.Advanced {
+		view = "advanced"
+	}
+	if body.DecisionOnly {
+		filter = "decision"
+	}
+	link := func(view, filter string, n, gn int) string {
+		return pageURL("/requests", "view", view, "filter", filter, "q", query, "n", rowsParam(n), "gn", rowsParam(gn))
+	}
+	body.Simple, body.Detailed, body.Reload = link("", filter, n, gn), link("advanced", filter, n, gn), link(view, filter, n, gn)
+	// Another filter is another list: it starts with its first rows.
+	body.Mine, body.All, body.Keep = link(view, "decision", 0, 0), link(view, "", 0, 0), kept(r)
+	body.Search = listSearch{Path: "/requests", Label: "Find requests", Query: query, Clear: pageURL("/requests", "view", view, "filter", filter),
+		Keep: [][2]string{{"view", view}, {"filter", filter}}}
+	if !admin {
+		body.Search.Label = "Find requests and grants"
+	}
+	body.Rows, body.Window = cut(body.Rows, n, func(n int) string { return link(view, filter, n, gn) + "#more" })
+	body.Grants, body.GrantWindow = cut(body.Grants, gn, func(gn int) string { return link(view, filter, n, gn) + "#more-grants" })
 	s.render(w, http.StatusOK, "requests", page{Title: "Requests", Session: sess, Body: body})
 }
 
@@ -634,17 +677,11 @@ func (s *Server) readHistories(w http.ResponseWriter, r *http.Request) (map[stri
 
 // After a decision, keep the reviewer's detail level and the request they acted on.
 func showDecision(w http.ResponseWriter, r *http.Request, name string) {
-	target := url.URL{Path: "/requests", Fragment: name}
-	q := url.Values{}
-	if r.URL.Query().Get("view") == "advanced" {
-		q.Set("view", "advanced")
+	target := "/requests" + kept(r)
+	if r.URL.Query().Get("filter") != "decision" { // else the reviewed request has left this admin's queue
+		target += "#" + name
 	}
-	if r.URL.Query().Get("filter") == "decision" {
-		q.Set("filter", "decision")
-		target.Fragment = "" // the reviewed request has left this admin's queue
-	}
-	target.RawQuery = q.Encode()
-	http.Redirect(w, r, target.String(), http.StatusSeeOther)
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 // decide approves, rejects or withdraws a request. One decision runs at a time; the status

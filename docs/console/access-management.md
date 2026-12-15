@@ -18,6 +18,10 @@ approval, set the chart value `admissionPolicy.enabled`, see
 changes only the grants it created, which carry the label
 `app.kubernetes.io/managed-by: tailnet-console`; for all others the page says "Git or kubectl".
 
+Grants in effect come first: the next to expire at the top, grants without an expiry last. The
+ended grants follow, the latest end first. See [Long lists](#long-lists) for the search and the
+number of grants shown.
+
 **New grant** has two steps and works without JavaScript:
 
 1. Choose a target. A table for every Tailnet that writes its policy (mode `DryRun` or `Apply`
@@ -93,6 +97,22 @@ admin every request. Pending requests come first. For admins, **Needs my decisio
 requests they can approve, including requests they can close after the grant was written. **All
 requests** lists these first, followed by requests the admin already approved and can still reject,
 other pending requests, then history. An admin's own requests never count toward **Needs my decision**.
+Within each of these groups the newest request comes first.
+
+### Long lists
+
+**Grants**, **Requests** and a user's grants on **Requests** show 25 entries each. Below the
+list, "25 of N shown" gives the total, and **Show 25 more** loads the page with 25 more entries.
+
+The field above the list searches all entries, also those the page does not show. An entry
+matches when it contains every word; upper and lower case are equal. The search reads what the
+entry shows: target, ports, tailnet, description, recipients, grant name, and for a request also
+its ID, state, duration and requester. It takes 100 characters. On a user's **Requests** page
+one search covers the requests and the grants. The number in **Needs my decision (N)** does not
+follow the search.
+
+**Approve**, **Reject**, **Withdraw**, **Extend** and **Revoke** lead back to the same search and
+the same number of entries. The search and **Show 25 more** need no JavaScript.
 
 Review the target, ports, duration and recipients on the request itself before choosing **Approve** or **Reject**. For a pending extension, admins
 see the current grant's scope when it is available. **Simple** keeps the request ID and history

@@ -466,7 +466,7 @@ func TestRequestTriage(t *testing.T) {
 		[]string{"Needs my decision", `id="b-own"`, "Ada Example", c.id("ada")})
 	reply := c.post(t, "/requests/d-review/approve?view=advanced&filter=decision", ada, nil)
 	c.expect(t, "approve remaining", reply, http.StatusSeeOther)
-	if got := reply.Header.Get("Location"); got != "/requests?filter=decision&view=advanced" {
+	if got := reply.Header.Get("Location"); got != "/requests?view=advanced&filter=decision" {
 		t.Fatalf("left decision queue: %s", got)
 	}
 	contains(t, "empty queue", c.page(t, queue, ada), []string{"Needs my decision (0)", "No request needs your decision."}, nil)

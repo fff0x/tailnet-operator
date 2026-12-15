@@ -3,9 +3,10 @@
   <h1>Grants</h1>
   <a class="button button--brand" href="/grants/new">New grant</a>
 </div>
-<p class="lede">Every TailnetGrant in the cluster. Only console-managed grants can be changed here. Revoking expires a grant immediately. Every change is recorded in the <a href="/audit">audit log</a> before it is made. <span class="live" data-live-status>The page shows the state when it loaded; reload for the current one.</span></p>
+<p class="lede">Every TailnetGrant in the cluster. Grants in effect come first, the next to expire at the top. Only console-managed grants can be changed here. Revoking expires a grant immediately. Every change is recorded in the <a href="/audit">audit log</a> before it is made. <span class="live" data-live-status>The page shows the state when it loaded; reload for the current one.</span></p>
 {{if .Body.FourEyes}}<p class="notice">Four-eyes approval is on: a new grant or an extension becomes a <a href="/requests">request</a> that another admin approves; revoking acts at once. With only one admin, nothing can be approved.</p>{{end}}
-<p class="notice" data-live-notice role="status" hidden>The list changed after this page loaded. <a href="/grants">Reload the page</a> to see the change.</p>
+<p class="notice" data-live-notice role="status" hidden>The list changed after this page loaded. <a href="{{.Body.Reload}}">Reload the page</a> to see the change.</p>
+{{template "list-search" .Body.Search}}
 <div data-live="notify" data-poll="{{.PollMS}}">
 {{template "grant-records" .}}
 </div>

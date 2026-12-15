@@ -10,6 +10,13 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   its build, and to move the digest for a security fix that the agents need
   ([Upgrade and roll back](docs/how-to/upgrade-rollback.md)).
 
+- Console: **Grants** lists the grants in effect first, the next to expire at the top, then the
+  ended grants, the latest end first. Before, the list was sorted by the random grant name.
+  **Grants**, **Requests** and a user's grants show 25 entries with the total and **Show 25
+  more**. A search field above **Grants**, **Requests** and **Audit log** searches every entry
+  on the server, also those the page does not show. A decision or a change leads back to the
+  same search. None of it needs JavaScript
+  ([Long lists](docs/console/access-management.md#long-lists)).
 - Console: a grant without an expiry shows "never" under **Expires**, not "permanent". The
   duration **Permanent** and the audit log keep their word.
 

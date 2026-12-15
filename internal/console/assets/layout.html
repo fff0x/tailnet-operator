@@ -40,5 +40,13 @@
 {{end}}
 {{define "state"}}<span class="state state--{{.Class}}">{{.Text}}</span>{{end}}
 {{define "expiry"}}{{if .Text}}<span data-clock>{{.Text}}</span>{{with .Detail}}<span class="target__name">{{.}}</span>{{end}}{{else}}<span class="muted">—</span>{{end}}{{end}}
+{{define "list-search"}}<form method="get" action="{{.Path}}" role="search" class="filter target-search">
+  {{range .Keep}}{{if index . 1}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}{{end}}
+  <label for="list-search">{{.Label}}</label>
+  <div class="record__actions access-search"><input type="search" id="list-search" name="q" maxlength="100" value="{{.Query}}">
+    <button type="submit" class="button">Search</button>{{if .Query}}<a href="{{.Clear}}">Clear</a>{{end}}
+  </div>
+</form>{{end}}
+{{define "list-more"}}{{if .More}}<p class="muted">{{.Shown}} of {{.Total}} shown. <a href="{{.More}}">Show 25 more</a></p>{{end}}{{end}}
 {{define "detail"}}{{if .Text}}{{.Text}}{{with .Detail}}<span class="target__name">{{.}}</span>{{end}}{{else}}<span class="muted">—</span>{{end}}{{end}}
 {{define "list"}}{{$long := gt (len .) 8}}{{if $long}}<details><summary>{{len .}} entries</summary>{{end}}{{range $i, $v := .}}{{if $i}}<br>{{end}}<code>{{$v}}</code>{{else}}<span class="muted">—</span>{{end}}{{if $long}}</details>{{end}}{{end}}

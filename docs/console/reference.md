@@ -43,6 +43,10 @@ chain every 10 minutes in the background for the metric below.
 without a person shows `unknown` (an observed change), `operator` (a confirmed expiry) or
 `console`.
 
+The field above the table searches every entry, also those on older pages. An entry matches when
+its action, name, time, person, tailnet and details together contain every word; upper and lower
+case are equal. The link to older entries keeps the search.
+
 The page narrows to one grant, one spoke fragment or one gateway, and the link to older entries
 keeps the filter:
 

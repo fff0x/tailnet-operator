@@ -112,7 +112,9 @@ When the session has expired, the script stops and shows a notice with a sign-in
 overview in place of the map and the tables, on **Grants** and **Requests** above the lists, which
 stay. Without JavaScript every page works as before: it shows the state of its load, every
 inventory stays foldable, and a wide table has its own scrollbar at its end. **New grant** and
-**New request** work in full; **New grant** then lists every person without the filter.
+**New request** work in full; **New grant** then lists every person without the filter. The search
+and **Show 25 more** on **Grants**, **Requests** and **Audit log** are plain links and forms
+([Long lists](access-management.md#long-lists)).
 
 The Content Security Policy allows scripts and fetches from the console's own origin only
 (`script-src 'self'; connect-src 'self'`), and no inline script or style.

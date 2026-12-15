@@ -1,5 +1,5 @@
 {{define "grant-records"}}
-{{range .Body.Grants}}
+{{range $i, $g := .Body.Grants}}{{if and $i (eq $i $.Body.GrantWindow.Mark)}}<span id="more-grants"></span>{{end}}
 <article class="record">
   <header class="record__header">
     <h3>{{if eq (len .Target) 1}}<code>{{index .Target 0}}</code>{{else}}Access to {{len .Target}} destinations{{end}}</h3>
@@ -16,14 +16,15 @@
   {{if and .Managed .Revoked}}<p class="muted">Revoked. {{if $.Manage}}Create a new grant to give the access again.{{else}}Ask for a new grant when you need the access again.{{end}}</p>
   {{else if .Managed}}
   <div class="record__actions" role="group" aria-label="Actions for {{.Name}}">
-    <form class="inline" method="post" action="/grants/{{.Name}}/{{if $.Manage}}extend{{else}}request{{end}}">
+    <form class="inline" method="post" action="/grants/{{.Name}}/{{if $.Manage}}extend{{else}}request{{end}}{{$.Body.Keep}}">
       <label class="visually-hidden" for="d-{{.Name}}">Duration for {{.Name}}</label>
       <select id="d-{{.Name}}" name="duration">{{range $.Body.Durations}}<option value="{{.Value}}"{{if eq .Value "8h"}} selected{{end}}>{{.Label}}</option>{{end}}</select>
       <button type="submit" class="button">{{if $.Manage}}{{if .Expired}}Renew{{else}}Extend{{end}}{{else}}Ask to {{if .Expired}}renew{{else}}extend{{end}}{{end}}</button>
     </form>
-    {{if not .Expired}}<form method="post" action="/grants/{{.Name}}/revoke"><button type="submit" class="button button--danger">Revoke</button></form>{{end}}
+    {{if not .Expired}}<form method="post" action="/grants/{{.Name}}/revoke{{$.Body.Keep}}"><button type="submit" class="button button--danger">Revoke</button></form>{{end}}
   </div>{{else}}<p class="muted">Managed through Git or kubectl.</p>{{end}}
   {{if $.Manage}}<p class="target__name">Grant: <code>{{.Name}}</code></p>{{else}}<details class="record__details"><summary>Grant details</summary><code>{{.Name}}</code></details>{{end}}
 </article>
-{{else}}<p class="muted">{{if .Manage}}No TailnetGrant yet.{{else}}No console grant names you alone.{{end}}</p>{{end}}
+{{else}}<p class="muted">{{if .Body.Search.Query}}No grant matches the search.{{else if .Manage}}No TailnetGrant yet.{{else}}No console grant names you alone.{{end}}</p>{{end}}
+{{template "list-more" .Body.GrantWindow}}
 {{end}}

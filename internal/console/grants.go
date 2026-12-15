@@ -474,12 +474,55 @@ type grantRow struct {
 	Revoked                    bool // revoked in the console: not extended again
 	Ready                      state
 	Managed                    bool
+	ends                       time.Time // zero without an expiry
 }
 
+// text is what the search of a list reads.
+func (g grantRow) text() []string {
+	out := slices.Concat([]string{g.Name, g.Tailnet, g.Description}, g.Target, g.Ports)
+	for _, r := range g.Recipients {
+		out = append(out, r.Text, r.Detail)
+	}
+	return out
+}
+
+// sortGrants puts the grants in effect first: the next to expire at the top, those without an
+// expiry last. The ended grants follow, the latest end first.
+func sortGrants(rows []grantRow) {
+	slices.SortFunc(rows, func(a, b grantRow) int {
+		c := 0
+		switch {
+		case a.Expired != b.Expired:
+			if a.Expired {
+				return 1
+			}
+			return -1
+		case a.Expired:
+			c = b.ends.Compare(a.ends)
+		case a.ends.IsZero() != b.ends.IsZero():
+			if a.ends.IsZero() {
+				return 1
+			}
+			return -1
+		default:
+			c = a.ends.Compare(b.ends)
+		}
+		if c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+}
+
+// grantsBody is the page "Grants". Keep is the query its forms carry; see kept.
 type grantsBody struct {
-	Grants    []grantRow
-	Durations any
-	FourEyes  bool
+	Grants      []grantRow
+	GrantWindow window
+	Search      listSearch
+	Reload      string
+	Keep        string
+	Durations   any
+	FourEyes    bool
 }
 
 // grantRowOf names recipients from names, the persons by provider identifier.
@@ -499,7 +542,7 @@ func grantRowOf(g *tnv1.TailnetGrant, names map[string]string, now time.Time) gr
 	}
 	if g.Spec.ExpiresAt != nil {
 		row.Expired = !now.Before(g.Spec.ExpiresAt.Time)
-		row.Expires = expiryOf(g.Spec.ExpiresAt, now)
+		row.Expires, row.ends = expiryOf(g.Spec.ExpiresAt, now), g.Spec.ExpiresAt.Time
 	}
 	return row
 }
@@ -513,14 +556,21 @@ func (s *Server) grantsPage(w http.ResponseWriter, r *http.Request, sess *sessio
 	}
 	names := map[string]map[string]string{}
 	now := s.now()
+	q, words := searchOf(r)
 	var rows []grantRow
 	for i := range list.Items {
 		g := &list.Items[i]
-		rows = append(rows, grantRowOf(g, s.people(r.Context(), names, g.Spec.TailnetRef.Name), now))
+		if row := grantRowOf(g, s.people(r.Context(), names, g.Spec.TailnetRef.Name), now); found(words, row.text()...) {
+			rows = append(rows, row)
+		}
 	}
-	slices.SortFunc(rows, func(a, b grantRow) int { return strings.Compare(a.Name, b.Name) })
-	s.render(w, http.StatusOK, "grants", page{Title: "Grants", Session: sess,
-		Body: grantsBody{Grants: rows, Durations: grantDurations, FourEyes: s.fourEyes}})
+	sortGrants(rows)
+	n := rowsAsked(r, "n")
+	link := func(n int) string { return pageURL("/grants", "q", q, "n", rowsParam(n)) }
+	body := grantsBody{Durations: grantDurations, FourEyes: s.fourEyes, Reload: link(n), Keep: kept(r),
+		Search: listSearch{Path: "/grants", Label: "Find grants", Query: q, Clear: "/grants"}}
+	body.Grants, body.GrantWindow = cut(rows, n, func(n int) string { return link(n) + "#more-grants" })
+	s.render(w, http.StatusOK, "grants", page{Title: "Grants", Session: sess, Body: body})
 }
 
 // portChoice is one known port of the target in the form's list.
@@ -753,6 +803,7 @@ func (s *Server) setExpiry(revoke bool) func(http.ResponseWriter, *http.Request,
 			}
 			back = "/requests"
 		}
+		back += kept(r)
 		now := s.now().UTC().Truncate(time.Second)
 		if revoke && g.Spec.ExpiresAt != nil && !g.Spec.ExpiresAt.After(now) {
 			// A later expiresAt would start the retention anew.
@@ -811,7 +862,14 @@ type auditBody struct {
 	Problem bool
 	Total   int
 	Filter  string // what the page is narrowed to; empty for the whole log
-	Older   string // the next page, with the same filter; empty when there is none
+	Older   string // the next page, with the same filter and search; empty when there is none
+	All     string // the whole log, with the same search
+	Search  listSearch
+}
+
+// text is what the search of the audit log reads.
+func (a auditRow) text() []string {
+	return append([]string{a.Action, a.About, a.Time, a.Actor, a.Subject, a.Origin, a.Tailnet}, a.Details...)
 }
 
 const auditPage = 200
@@ -870,7 +928,9 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sess *session
 	if v := r.URL.Query().Get("before"); v != "" {
 		before, _ = strconv.ParseUint(v, 10, 64)
 	}
-	body := auditBody{Breaks: st.Breaks, Problem: st.Err != nil, Total: len(st.Entries)}
+	q, words := searchOf(r)
+	body := auditBody{Breaks: st.Breaks, Problem: st.Err != nil, Total: len(st.Entries),
+		All: pageURL("/audit", "q", q), Search: listSearch{Path: "/audit", Label: "Find entries", Query: q}}
 	// The page narrows to one grant, spoke or gateway by the keys the rows carry. The chain is
 	// checked over the whole log all the same.
 	want := map[string]string{}
@@ -878,7 +938,15 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sess *session
 		if v := r.URL.Query().Get(kind); v != "" {
 			want[kind] = v
 			body.Filter = strings.TrimSpace(body.Filter + " " + kind + " " + v)
+			body.Search.Keep = append(body.Search.Keep, [2]string{kind, v})
 		}
+	}
+	narrowed := url.Values{}
+	for kind, v := range want {
+		narrowed.Set(kind, v)
+	}
+	if body.Search.Clear = "/audit"; len(narrowed) > 0 {
+		body.Search.Clear += "?" + narrowed.Encode()
 	}
 	match := func(row auditRow) bool {
 		return (want["grant"] == "" || row.Grant == want["grant"]) && (want["spoke"] == "" || row.Spoke == want["spoke"]) &&
@@ -892,15 +960,20 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sess *session
 		if len(want) > 0 && !about(st.Entries, i, match) {
 			continue
 		}
+		// The search reads every entry, so a hit on an older page is found from the first one.
+		row := auditRowOf(e)
+		if !found(words, row.text()...) {
+			continue
+		}
 		if len(body.Rows) == auditPage {
-			next := url.Values{"before": {strconv.FormatUint(body.Rows[len(body.Rows)-1].Seq, 10)}}
-			for kind, v := range want {
-				next.Set(kind, v)
+			narrowed.Set("before", strconv.FormatUint(body.Rows[len(body.Rows)-1].Seq, 10))
+			if q != "" {
+				narrowed.Set("q", q)
 			}
-			body.Older = "/audit?" + next.Encode()
+			body.Older = "/audit?" + strings.ReplaceAll(narrowed.Encode(), "+", "%20")
 			break
 		}
-		body.Rows = append(body.Rows, auditRowOf(e))
+		body.Rows = append(body.Rows, row)
 	}
 	s.render(w, http.StatusOK, "audit", page{Title: "Audit log", Session: sess, Body: body})
 }

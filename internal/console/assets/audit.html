@@ -13,7 +13,8 @@
   </details>
 </section>
 <section class="panel">
-{{with .Body.Filter}}<p>Only the entries about <strong>{{.}}</strong>. <a href="/audit">Show all</a></p>{{end}}
+{{template "list-search" .Body.Search}}
+{{with .Body.Filter}}<p>Only the entries about <strong>{{.}}</strong>. <a href="{{$.Body.All}}">Show all</a></p>{{end}}
 {{with .Body.Rows}}
   <div class="scroll"><table>
     <thead><tr><th>Action / About</th><th>#</th><th>Time</th><th>By</th><th>Tailnet</th><th>Details</th></tr></thead>
@@ -26,7 +27,7 @@
   </table></div>
   {{with $.Body.Older}}<p><a href="{{.}}">Older entries</a></p>{{end}}
 {{else}}
-  <p class="muted">No entry yet.</p>
+  <p class="muted">{{if .Body.Search.Query}}No entry matches the search.{{else}}No entry yet.{{end}}</p>
 {{end}}
 </section>
 {{end}}

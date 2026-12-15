@@ -1,4 +1,3 @@
-{{define "review-query"}}{{if .Advanced}}?view=advanced{{if .DecisionOnly}}&amp;filter=decision{{end}}{{else if .DecisionOnly}}?filter=decision{{end}}{{end}}
 {{define "content"}}
 <div class="heading">
   <h1>{{if .Body.Admin}}Requests{{else}}My requests{{end}}</h1>
@@ -8,22 +7,21 @@
 <details class="record__details"><summary>{{if .Body.FourEyes}}Four-eyes approval is on{{else}}How approval works{{end}}</summary>
   <p>{{if .Body.FourEyes}}A user's request needs two admins, an admin's request one other admin. With only one admin, nothing can be approved.{{else}}One admin other than the requester must approve.{{end}} One rejection ends the request. The duration starts at the last approval.</p>
 </details>
-{{$all := "/requests"}}{{$mine := "/requests?filter=decision"}}
-{{if .Body.Advanced}}{{$all = "/requests?view=advanced"}}{{$mine = "/requests?view=advanced&filter=decision"}}{{end}}
-<p class="notice" data-live-notice role="status" hidden>The list changed after this page loaded. <a href="{{if .Body.DecisionOnly}}{{$mine}}{{else}}{{$all}}{{end}}">Reload the page</a> to see the change.</p>
+<p class="notice" data-live-notice role="status" hidden>The list changed after this page loaded. <a href="{{.Body.Reload}}">Reload the page</a> to see the change.</p>
+{{template "list-search" .Body.Search}}
 <div data-live="notify" data-poll="{{.PollMS}}">
 <div class="heading list-heading">
   <h2>{{if .Body.DecisionOnly}}Needs my decision{{else if .Body.Admin}}All requests{{else}}Your requests{{end}}</h2>
   <nav class="views" aria-label="Request detail level">
-    <a href="/requests{{if .Body.DecisionOnly}}?filter=decision{{end}}"{{if not .Body.Advanced}} aria-current="page"{{end}}>Simple</a>
-    <a href="/requests?view=advanced{{if .Body.DecisionOnly}}&amp;filter=decision{{end}}"{{if .Body.Advanced}} aria-current="page"{{end}}>Advanced</a>
+    <a href="{{.Body.Simple}}"{{if not .Body.Advanced}} aria-current="page"{{end}}>Simple</a>
+    <a href="{{.Body.Detailed}}"{{if .Body.Advanced}} aria-current="page"{{end}}>Advanced</a>
   </nav>
 </div>
 {{if .Body.Admin}}<nav class="views" aria-label="Request filter">
-  <a href="{{$mine}}"{{if .Body.DecisionOnly}} aria-current="page"{{end}}>Needs my decision ({{.Body.Decisions}})</a>
-  <a href="{{$all}}"{{if not .Body.DecisionOnly}} aria-current="page"{{end}}>All requests</a>
+  <a href="{{.Body.Mine}}"{{if .Body.DecisionOnly}} aria-current="page"{{end}}>Needs my decision ({{.Body.Decisions}})</a>
+  <a href="{{.Body.All}}"{{if not .Body.DecisionOnly}} aria-current="page"{{end}}>All requests</a>
 </nav>{{end}}
-{{range .Body.Rows}}
+{{range $i, $row := .Body.Rows}}{{if and $i (eq $i $.Body.Window.Mark)}}<span id="more"></span>{{end}}
 <article class="record" id="{{.Name}}">
   <header class="record__header">
     <h3>{{if eq .Action "Extend"}}Extend <code>{{.Grant}}</code>{{else if eq (len .Target) 1}}Access to <code>{{index .Target 0}}</code>{{else}}Access to {{len .Target}} destinations{{end}}</h3>
@@ -42,9 +40,9 @@
   </dl>
   {{with .Description}}<p>{{.}}</p>{{end}}
   {{if or .Approve .Reject .Withdraw}}<div class="record__actions" role="group" aria-label="Actions for {{.Name}}">
-    {{if .Approve}}<form method="post" action="/requests/{{.Name}}/approve{{template "review-query" $.Body}}"><button type="submit" class="button button--brand">Approve</button></form>{{end}}
-    {{if .Reject}}<form method="post" action="/requests/{{.Name}}/reject{{template "review-query" $.Body}}"><button type="submit" class="button button--danger">Reject</button></form>{{end}}
-    {{if .Withdraw}}<form method="post" action="/requests/{{.Name}}/withdraw{{if $.Body.Advanced}}?view=advanced{{end}}"><button type="submit" class="button">Withdraw</button></form>{{end}}
+    {{if .Approve}}<form method="post" action="/requests/{{.Name}}/approve{{$.Body.Keep}}"><button type="submit" class="button button--brand">Approve</button></form>{{end}}
+    {{if .Reject}}<form method="post" action="/requests/{{.Name}}/reject{{$.Body.Keep}}"><button type="submit" class="button button--danger">Reject</button></form>{{end}}
+    {{if .Withdraw}}<form method="post" action="/requests/{{.Name}}/withdraw{{$.Body.Keep}}"><button type="submit" class="button">Withdraw</button></form>{{end}}
   </div>{{end}}
   <details class="record__details"{{if $.Body.Advanced}} open{{end}}><summary>Request details</summary>
     <dl class="record__facts">
@@ -56,7 +54,8 @@
     </dl>
   </details>
 </article>
-{{else}}<p class="muted">{{if .Body.DecisionOnly}}No request needs your decision.{{else}}No request yet.{{end}}</p>{{end}}
+{{else}}<p class="muted">{{if .Body.Search.Query}}No request matches the search.{{else if .Body.DecisionOnly}}No request needs your decision.{{else}}No request yet.{{end}}</p>{{end}}
+{{template "list-more" .Body.Window}}
 {{if not .Body.Admin}}<h2 class="list-heading">Your grants</h2>{{template "grant-records" .}}{{end}}
 </div>
 {{end}}
