@@ -27,6 +27,9 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ### Fixed
 
+- Console: **Find a target** on **New request** and **New grant** finds a site by any of its
+  prefixes. Before, the target table named the first three prefixes of a site and "and N more",
+  so a search for a later prefix found nothing.
 - The compatibility note of v0.32.1 said that cert-manager issues every Certificate of the
   operator again after the upgrade. cert-manager does not do so for a Certificate without the
   CertificateRequest of its current leaf, for example one that took over a leftover Secret. Such

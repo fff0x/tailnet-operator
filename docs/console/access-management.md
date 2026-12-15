@@ -27,7 +27,8 @@ number of grants shown.
 1. Choose a target. A table for every Tailnet that writes its policy (mode `DryRun` or `Apply`
    with a base ConfigMap) lists its TailnetIngresses with a `status.tag`, its spoke tags as the
    [map](use.md#map) assigns them, and its TailnetSites. Each row shows the address (the hosts of
-   an ingress, else the tag or the prefixes) and the known TCP ports.
+   an ingress, else the tag or every prefix of a site) and the known TCP ports. A row folds more
+   than 8 prefixes; the filter reads the folded ones too.
 2. Fill in the grant:
    - **Ports.** The known ports of the target stand in a list to tick: an ingress's `exposes` with
      their names, the TCP ports of the live rules for a spoke tag. Each port stands once, in

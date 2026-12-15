@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -154,6 +155,24 @@ func TestBrowserLive(t *testing.T) {
 	checks["request filter advanced"] = check{path: "/requests/new", query: "?mode=advanced&q=apps%2Fwiki", still: true, setup: requester,
 		verify: func(t *testing.T, _ *testConsole, dom string) {
 			contains(t, "prefilled advanced picker", dom, []string{"No matching target.", `<tr hidden="">`}, []string{"2. Access to"})
+		}}
+	// A site is found by any of its prefixes, also by one the table folds away.
+	checks["request filter by a late prefix"] = check{path: "/requests/new", query: "?mode=advanced&q=10.9.0.10", still: true,
+		setup: func(t *testing.T) (*testConsole, []*http.Cookie) {
+			c, cookies := requester(t)
+			site := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "hosts"}, Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}}}
+			for i := range 10 {
+				site.Spec.Prefixes = append(site.Spec.Prefixes, tnv1.GatewayPrefix("10.9.0."+strconv.Itoa(i+1)+"/32"))
+			}
+			if err := c.reader.(client.Client).Create(context.Background(), site); err != nil {
+				t.Fatal(err)
+			}
+			return c, cookies
+		},
+		verify: func(t *testing.T, _ *testConsole, dom string) {
+			if !regexp.MustCompile(`>1 of [2-9] targets shown<`).MatchString(dom) || !strings.Contains(dom, "<summary>10 entries</summary>") {
+				t.Errorf("the site is not found by its tenth prefix:\n%s", dom)
+			}
 		}}
 	// The filter: words in any case and without accents, and the ticked person whatever the words.
 	people := func(t *testing.T) (*testConsole, []*http.Cookie) {

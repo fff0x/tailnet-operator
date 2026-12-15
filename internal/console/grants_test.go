@@ -130,7 +130,8 @@ func TestGrantOptions(t *testing.T) {
 	if want := []grantRecipient{{aliceRef, "Alice A · alice@example.com", "person"}, {"group:staff", "group:staff", "group"}}; !slices.Equal(opts[0].Recipients, want) || !opts[0].EveryoneOff {
 		t.Errorf("recipients %+v", opts[0].Recipients)
 	}
-	// The label is the text of a heading: a long site names its first three prefixes.
+	// The label is the text of a heading: a long site names its first three prefixes. The
+	// target table names all of them, so the filter finds the site by its last prefix too.
 	hosts := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "hosts"}, Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"},
 		Prefixes: []tnv1.GatewayPrefix{"10.9.0.1/32", "10.9.0.2/32", "10.9.0.3/32", "10.9.0.4/32", "10.9.0.5/32"}}}
 	if err := c.reader.(client.Client).Create(context.Background(), hosts); err != nil {
@@ -143,6 +144,10 @@ func TestGrantOptions(t *testing.T) {
 	if i < 0 || opts[0].Targets[i].Label != "site hosts (10.9.0.1/32, 10.9.0.2/32, 10.9.0.3/32 and 2 more)" || len(opts[0].Targets[i].Site) != 5 {
 		t.Errorf("long site target %+v", opts[0].Targets)
 	}
+	if got := opts[0].Targets[i].Address; !slices.Equal(got, opts[0].Targets[i].Site) {
+		t.Errorf("the target table names %v of the site's prefixes %v", got, opts[0].Targets[i].Site)
+	}
+	contains(t, "target table", c.page(t, "/grants/new", c.admin(t)), []string{"<code>10.9.0.5/32</code>"}, nil)
 }
 
 // The server checks every field against the options.

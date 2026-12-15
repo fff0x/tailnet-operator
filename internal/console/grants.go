@@ -158,8 +158,9 @@ func (s *Server) grantOptions(ctx context.Context) ([]grantTailnet, error) {
 			if len(ps) > 3 { // the form lists every prefix under its field
 				shown = strings.Join(ps[:3], ", ") + " and " + strconv.Itoa(len(ps)-3) + " more"
 			}
+			// The target table names every prefix, so the filter finds the site by any of them.
 			gt.Targets = append(gt.Targets, grantTarget{Key: tn.Name + "/site/" + st.Name, Tailnet: tn.Name,
-				Label: "site " + st.Name + " (" + shown + ")", Site: ps, Kind: "Site", Name: st.Name, Address: []string{shown}})
+				Label: "site " + st.Name + " (" + shown + ")", Site: ps, Kind: "Site", Name: st.Name, Address: ps})
 		}
 		slices.SortFunc(gt.Targets, func(a, b grantTarget) int { return strings.Compare(a.Key, b.Key) })
 		// Every port once and ascending, whatever the source: two HTTP exposes share 443, and the
