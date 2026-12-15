@@ -263,7 +263,7 @@ new mint it can also require the issued key ID. The receipt contains only node
 ID, IPv4 and Secret UID/revision. This reads **private Tailscale key material in
 operator memory**; it never returns or logs it. The Go module pins Tailscale
 1.94.1 while the modeled kernel image is 1.102.4. The isolated fresh-Pod gate
-below verifies this state layout against Headscale 0.29.7 on Linux amd64,
+below verifies this state layout against Headscale 0.29.8 on Linux amd64,
 including Pod recreation. The check alone does not establish service, DNS or route
 health, or authorize adoption. The controller combines it with retained provenance,
 Pod readiness and advertised-route observations. Read snapshots are not exclusive
@@ -383,7 +383,7 @@ references before creating the Pod. A containerd archive-index alias is accepted
 only when it belongs to that same verified image configuration.
 
 `TestGatewayFreshPod` uses real Tailscale 1.102.4, CoreDNS 1.14.6 and Headscale
-0.29.7. The test admits an active fresh CR and drives the production reconciler
+0.29.8. The test admits an active fresh CR and drives the production reconciler
 in-process against the real Kubernetes API and Headscale REST endpoint.
 The controller mints the key and creates state, receipts and rendered resources;
 the StatefulSet controller creates the Pod. The test supplies the working API key

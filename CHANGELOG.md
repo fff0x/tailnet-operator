@@ -9,7 +9,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - The upgrade guide says that a pinned `agentImage` keeps the Go version and the dependencies of
   its build, and to move the digest for a security fix that the agents need
   ([Upgrade and roll back](docs/how-to/upgrade-rollback.md)).
-
+- The tests run against Headscale 0.29.8 instead of 0.29.7: Tier 1 with the pinned release
+  binaries, the kind suites with the image pinned by digest. 0.28.0 stays the oldest tested
+  version. 0.29.8 is the lower bound once a client runs Tailscale 1.106 or later
+  ([Compatibility](docs/reference/compatibility.md)).
 - Console: **Grants** lists the grants in effect first, the next to expire at the top, then the
   ended grants, the latest end first. Before, the list was sorted by the random grant name.
   **Grants**, **Requests** and a user's grants show 25 entries with the total and **Show 25
