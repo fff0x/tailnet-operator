@@ -30,6 +30,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Console: **Find a target** on **New request** and **New grant** finds a site by any of its
   prefixes. Before, the target table named the first three prefixes of a site and "and N more",
   so a search for a later prefix found nothing.
+- Console: a message page, for example "Grant revoked" or "Too many requests", leads a
+  signed-in person back to the overview. Before, its only button was **Sign in**, also for a
+  person with a valid session.
+- The upgrade guide ended a sentence after "Breaking changes per version are". It now names
+  [Compatibility](docs/reference/compatibility.md) and asks to read every section between the
+  two versions.
 - The compatibility note of v0.32.1 said that cert-manager issues every Certificate of the
   operator again after the upgrade. cert-manager does not do so for a Certificate without the
   CertificateRequest of its current leaf, for example one that took over a leftover Secret. Such

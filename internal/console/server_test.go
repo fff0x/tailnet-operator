@@ -248,3 +248,28 @@ func TestMessagePage(t *testing.T) {
 	}
 	writePreview(t, "no-access.html", string(body))
 }
+
+// A message page leads a signed-in person back to the overview. Anybody else, and whoever just
+// signed out, gets the sign-in.
+func TestMessagePageLeadsOn(t *testing.T) {
+	c := newGrantConsole(t)
+	admin := c.admin(t)
+	const back, signIn = `href="/">Back to the overview</a>`, `href="/auth/login">Sign in</a>`
+	read := func(resp *http.Response) string {
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+	resp := c.post(t, "/grants/console-missing/extend", admin, url.Values{"duration": {"1h"}})
+	if resp.StatusCode < 400 {
+		t.Fatalf("extend of a missing grant: %d", resp.StatusCode)
+	}
+	contains(t, "message with a session", read(resp), []string{back}, []string{signIn})
+	contains(t, "message without a session", read(c.do(t, http.MethodGet, "/auth/callback?code=x&state=y", nil)), []string{signIn}, []string{back})
+	forged := []*http.Cookie{{Name: sessionCookie, Value: "forged"}}
+	contains(t, "message with a forged session", read(c.do(t, http.MethodGet, "/auth/callback?code=x&state=y", forged)), []string{signIn}, []string{back})
+	out := c.post(t, "/auth/logout", admin, nil)
+	if ck := cookie(out, sessionCookie); out.StatusCode != http.StatusOK || ck == nil || ck.MaxAge >= 0 {
+		t.Fatalf("sign-out: %d, cookie %+v", out.StatusCode, ck)
+	}
+	contains(t, "sign-out", read(out), []string{"Signed out", signIn}, []string{back})
+}

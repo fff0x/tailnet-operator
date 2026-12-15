@@ -66,7 +66,12 @@ type page struct {
 	Body     any
 }
 
-type message struct{ Heading, Text string }
+// message is the body of a message page. SignedIn chooses the way on: the overview for a person
+// with a session, the sign-in for anybody else.
+type message struct {
+	Heading, Text string
+	SignedIn      bool
+}
 
 // New creates the server with a fresh session key: a restart signs everybody out.
 // writer creates and patches TailnetGrants and the audit anchor; it is used only when
@@ -199,6 +204,9 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, p page) 
 }
 
 // message pages show no session: they also answer sign-in failures and the sign-out.
-func (s *Server) message(w http.ResponseWriter, _ *http.Request, status int, heading, text string) {
-	s.render(w, status, "message", page{Title: heading, Body: message{Heading: heading, Text: text}})
+// message answers with a heading and a text. r is nil when the answer ends the session.
+func (s *Server) message(w http.ResponseWriter, r *http.Request, status int, heading, text string) {
+	var sess session
+	in := r != nil && s.auth.seal.readCookie(r, sessionCookie, &sess) == nil && sess.Role != ""
+	s.render(w, status, "message", page{Title: heading, Body: message{Heading: heading, Text: text, SignedIn: in}})
 }

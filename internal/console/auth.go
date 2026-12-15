@@ -369,9 +369,10 @@ func (s *Server) role(groups []string) string {
 	return ""
 }
 
-func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+func (s *Server) logout(w http.ResponseWriter, _ *http.Request) {
 	clearCookie(w, sessionCookie)
-	s.message(w, r, http.StatusOK, "Signed out", "You are signed out of the console. Your session at the identity provider stays.")
+	// The request still carries the session that this answer ends.
+	s.message(w, nil, http.StatusOK, "Signed out", "You are signed out of the console. Your session at the identity provider stays.")
 }
 
 // signedIn serves page only with a valid session; otherwise it starts the sign-in and returns here.

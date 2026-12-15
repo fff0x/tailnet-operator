@@ -55,7 +55,8 @@ digest. An ingress agent keeps its node identity across the roll, an egress agen
 A pinned agent also keeps the Go version and the dependencies of its build. Move the digest when
 a release lists a security fix that you need in the agents.
 
-Breaking changes per version are
+Breaking changes per version are in [Compatibility](../reference/compatibility.md). Read every
+section between your version and the new one before the upgrade.
 
 ### Verify after the upgrade
 
