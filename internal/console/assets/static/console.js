@@ -136,28 +136,15 @@ document.addEventListener("pointerdown", (e) => { if (!nodeOf(e)) hide(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
 window.addEventListener("blur", hide);
 
-// In the audit log every row of the same grant, spoke fragment, or gateway under the pointer is
-// marked, so its lifecycle stands out. Each kind has its own data attribute, class and colour.
-const rowGroups = [
-  { key: "grant", cls: "row--same" },
-  { key: "spoke", cls: "row--spoke" },
-  { key: "gateway", cls: "row--gateway" },
-];
-const rowSelector = rowGroups.map((g) => `tr[data-${g.key}]`).join(",");
-let marked = "";
-function mark(row) {
-  const tag = rowGroups.map((g) => row?.dataset[g.key] ?? "").join("\u0000");
-  if (tag === marked) return;
-  marked = tag;
-  for (const g of rowGroups) {
-    const want = row?.dataset[g.key] ?? "";
-    document.querySelectorAll(`tr[data-${g.key}]`).forEach((r) => {
-      r.classList.toggle(g.cls, want !== "" && r.dataset[g.key] === want);
-    });
-  }
-}
-document.addEventListener("pointerover", (e) => mark(e.target.closest?.(rowSelector) ?? null));
-document.documentElement.addEventListener("pointerleave", () => mark(null));
+// In the audit log a click on a row opens the history of its grant, spoke fragment or gateway:
+// the address of the link in its first cell. A click with a modifier key, a click on the link
+// itself and the end of a text selection keep their own meaning.
+document.addEventListener("click", (e) => {
+  const row = e.target.closest?.("tr[data-href]");
+  if (!row || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  if (e.target.closest("a, button, summary") || String(getSelection()) !== "") return;
+  location.assign(row.dataset.href);
+});
 
 // The filter over a list of the grant form shows the entries whose text has every word typed,
 // whatever the case and the accents, and every ticked entry: a recipient that the form sends is

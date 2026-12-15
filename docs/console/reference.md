@@ -57,10 +57,11 @@ keeps the filter:
 | `/audit?gateway=<tailnet>/<gateway>` | the restarts of a gateway of the hub's cluster |
 | `/audit?gateway=<tailnet>/<gateway>@<spoke>` | the restarts of a gateway of that spoke |
 
-In the whole log, pointing at a row marks the same entries on the page; a narrowed log marks
-only the row under the pointer. In the column **About**, a grant's name
-leads to its entries; a spoke's or a gateway's name leads to its page, which lists the same
-history. The chain is checked over the whole log whatever the filter.
+In the whole log, a click on a row opens the log narrowed to the grant, spoke fragment or gateway
+of that row. The name under the action is a link to the same page, for the keyboard and without
+JavaScript. A row that names none of the three leads nowhere, and so do the rows of a narrowed
+log. The page of a spoke or of a gateway lists the same history. The chain is checked over the
+whole log whatever the filter.
 
 The chain shows changes made on the volume alone. Whoever can write both the volume and the
 ConfigMap, such as a cluster admin, can rewrite the log unnoticed by the console; the head in the

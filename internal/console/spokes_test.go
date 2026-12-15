@@ -207,11 +207,11 @@ func TestSpokeApprove(t *testing.T) {
 		t.Error("the spoke's history hides the failed release")
 	}
 
-	// The audit log groups the fragment's lifecycle: the release and its later failure both carry
-	// the spoke, so hovering one highlights the whole history.
+	// The audit log groups the fragment's lifecycle: the release and its later failure both lead
+	// to the history of the spoke.
 	audit, _ := io.ReadAll(c.do(t, http.MethodGet, "/audit", admin).Body)
-	if n := strings.Count(string(audit), `data-spoke="lab/alpha"`); n < 2 {
-		t.Errorf("audit log groups %d spoke rows, want the release and its failure", n)
+	if n := strings.Count(string(audit), `data-href="/audit?spoke=lab%2Falpha"`); n < 2 {
+		t.Errorf("audit log leads %d rows to the spoke's history, want the release and its failure", n)
 	}
 
 	// Without the anchor the console refuses before it asks.
@@ -465,10 +465,10 @@ func TestGatewayRestart(t *testing.T) {
 		t.Fatalf("failure entry %+v", f)
 	}
 
-	// The audit log keeps the two gateways apart: in its groups, in its links and on their pages.
+	// The audit log keeps the two gateways apart: in its rows, in its links and on their pages.
 	audit := c.page(t, "/audit", admin)
-	for want, n := range map[string]int{`data-gateway="lab/hub-gw"`: 1, `data-gateway="lab/hub-gw@alpha"`: 3,
-		`href="/gateways/lab/hub-gw"><code>hub-gw</code>`: 1, `href="/gateways/lab/hub-gw?cluster=alpha"><code>hub-gw@alpha</code>`: 3} {
+	for want, n := range map[string]int{`data-href="/audit?gateway=lab%2Fhub-gw"`: 1, `data-href="/audit?gateway=lab%2Fhub-gw%40alpha"`: 3,
+		`href="/audit?gateway=lab%2Fhub-gw"><code>hub-gw</code>`: 1, `href="/audit?gateway=lab%2Fhub-gw%40alpha"><code>hub-gw@alpha</code>`: 3} {
 		if got := strings.Count(audit, want); got != n {
 			t.Errorf("audit log has %d of %s, want %d", got, want, n)
 		}
@@ -529,14 +529,23 @@ func TestAuditFilter(t *testing.T) {
 			t.Errorf("%s hides the chain state or the way back", target)
 		}
 	}
-	// Only the whole log marks the entries of one grant, spoke or gateway together: a
-	// narrowed page gives the script nothing to group, and its introduction does not promise it.
-	const groups, promise = ` data-grant="| data-spoke="| data-gateway="`, "Point at a row to highlight"
+	// Only the whole log leads from a row to a history: a narrowed page is that history, so its
+	// rows lead nowhere and name the grant, spoke or gateway as text. No row is marked with
+	// others any more.
+	gone := []string{` data-grant="`, ` data-spoke="`, ` data-gateway="`, "Point at a row"}
 	for _, target := range []string{auditLink("grant", "console-a"), auditLink("spoke", spokeKey("lab", "alpha")), auditLink("gateway", gatewayKey("lab", "", "gw"))} {
-		contains(t, target, c.page(t, target, admin), nil, append(strings.Split(groups, "|"), promise))
+		contains(t, target, c.page(t, target, admin), []string{`<span class="target__name"><code>`}, append(gone, ` data-href="`, "row-link"))
 	}
-	// The newest page of the whole log holds the entries about the spoke gamma.
-	contains(t, "/audit", c.page(t, "/audit", admin), []string{` data-spoke="`, promise}, nil)
+	// The newest page of the whole log holds the entries about the spoke gamma. The row and the
+	// name in it lead to the same history; the search keeps the rows active.
+	const history = `data-href="/audit?spoke=lab%2Fgamma"`
+	contains(t, "/audit", c.page(t, "/audit", admin), []string{history,
+		`<a class="target__name row-link" href="/audit?spoke=lab%2Fgamma"><code>gamma</code></a>`}, gone)
+	contains(t, "searched audit log", c.page(t, "/audit?q=gamma", admin), []string{history}, nil)
+	// A failure that names nothing has no history to lead to.
+	if failed := c.page(t, "/audit?q=spoke.approve+409", admin); strings.Contains(failed, "data-href") || !strings.Contains(failed, "status: 409") {
+		t.Error("a row without a grant, spoke or gateway leads somewhere")
+	}
 	// The next page keeps the filter.
 	first := c.page(t, auditLink("spoke", spokeKey("lab", "gamma")), admin)
 	older := regexp.MustCompile(`href="(/audit\?before=[^"]+)"`).FindStringSubmatch(first)

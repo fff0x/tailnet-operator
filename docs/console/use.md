@@ -86,10 +86,10 @@ list scrolls sideways without a trip to its end:
   the table work as before.
 - The table fades out at each edge that hides more of it.
 
-In the **Audit log** the script marks every row of the grant under the pointer, so the history of
-one grant stands out: its requests, approvals, creation, extensions and end. It marks the rows of
-the page shown, not those of older pages. A log narrowed to one grant, spoke fragment or gateway
-marks only the row under the pointer.
+In the **Audit log** the script makes the whole row a link: a click opens the history of its
+grant, spoke fragment or gateway, with its requests, approvals, creation, extensions and end. A
+click with Ctrl, Shift, Alt or the command key and a click that ends a text selection do
+nothing. Without the script the name under the action is that link.
 
 On **New request** and **New grant** the script filters the target list. On **New grant** it also
 filters the people of the recipient list

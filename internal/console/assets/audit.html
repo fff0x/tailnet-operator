@@ -1,6 +1,6 @@
 {{define "content"}}
 <h1>Audit log</h1>
-<p class="lede">Changes the console attempted or observed, newest first. Select a grant to filter its history, or a spoke or gateway to open its page.</p>
+<p class="lede">Changes the console attempted or observed, newest first. Select a row to see the history of its grant, spoke or gateway.</p>
 <section class="panel">
   <h2>Chain</h2>
   {{if .Body.Problem}}<p class="notice notice--bad">The console cannot read the audit log or its anchor. It refuses every change until it can.</p>
@@ -9,7 +9,6 @@
   {{else}}<p><span class="state state--ok">intact</span> {{.Body.Total}} {{if eq .Body.Total 1}}entry{{else}}entries{{end}}.</p>{{end}}
   <details><summary>How to read the log</summary>
     <p>Entries are written oldest first. Each carries the hash of the one before it; the head is also kept in a ConfigMap and in the pod log. Observed changes can come from <code>unknown</code> or <code>operator</code>.</p>
-    {{if not .Body.Filter}}<p>Point at a row to highlight entries for the same grant, spoke fragment or gateway.</p>{{end}}
   </details>
 </section>
 <section class="panel">
@@ -18,8 +17,8 @@
 {{with .Body.Rows}}
   <div class="scroll"><table>
     <thead><tr><th>Action / About</th><th>#</th><th>Time</th><th>By</th><th>Tailnet</th><th>Details</th></tr></thead>
-    <tbody>{{range .}}<tr{{if .Broken}} class="row--bad"{{end}}{{if not $.Body.Filter}}{{with .Grant}} data-grant="{{.}}"{{end}}{{with .Spoke}} data-spoke="{{.}}"{{end}}{{with .Gateway}} data-gateway="{{.}}"{{end}}{{end}}>
-      <td class="identity"><code>{{.Action}}</code>{{if .Link}}<a class="target__name" href="{{.Link}}"><code>{{.About}}</code></a>{{end}}</td><td>{{.Seq}}</td><td>{{.Time}}</td>
+    <tbody>{{range .}}<tr{{if .Broken}} class="row--bad"{{end}}{{if and .Link (not $.Body.Filter)}} data-href="{{.Link}}"{{end}}>
+      <td class="identity"><code>{{.Action}}</code>{{if .About}}{{if $.Body.Filter}}<span class="target__name"><code>{{.About}}</code></span>{{else}}<a class="target__name row-link" href="{{.Link}}"><code>{{.About}}</code></a>{{end}}{{end}}</td><td>{{.Seq}}</td><td>{{.Time}}</td>
       <td>{{if .Actor}}<span title="{{.Subject}}">{{.Actor}}</span>{{else}}<span class="muted">{{.Origin}}</span>{{end}}</td>
       <td>{{with .Tailnet}}<code>{{.}}</code>{{end}}</td>
       <td class="wrap">{{range $i, $d := .Details}}{{if $i}}<br>{{end}}{{$d}}{{end}}</td>

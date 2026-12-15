@@ -26,7 +26,8 @@ import (
 // the map by a notice, and a table wider than a narrow window gets the sticky bar.
 // Grants stays quiet while only the time left moves; Requests shows the notice and the new count
 // but keeps its rows. The grant form filters 5,000 people by the words in its filter field and
-// keeps a ticked person in view. Set CONSOLE_BROWSER to a Chromium binary to run it.
+// keeps a ticked person in view. A click on a row of the audit log opens the history of its grant.
+// Set CONSOLE_BROWSER to a Chromium binary to run it.
 func TestBrowserLive(t *testing.T) {
 	browser := os.Getenv("CONSOLE_BROWSER")
 	if browser == "" {
@@ -39,7 +40,10 @@ func TestBrowserLive(t *testing.T) {
 		still       bool       // the page does not fetch itself again
 		keepSession bool
 		window      string // --window-size, default the browser's
-		setup       func(t *testing.T) (*testConsole, []*http.Cookie)
+		// act is a module the test server adds to the page, to do what a person does. It is
+		// served from the console's origin, so the console's CSP holds for it too.
+		act   string
+		setup func(t *testing.T) (*testConsole, []*http.Cookie)
 		// change runs once, after the first page load.
 		change func(t *testing.T, c *testConsole)
 		verify func(t *testing.T, c *testConsole, dom string)
@@ -174,6 +178,23 @@ func TestBrowserLive(t *testing.T) {
 				t.Errorf("ticked person: %d people hidden", strings.Count(dom, hiddenPerson))
 			}
 		}}
+	checks["audit row"] = check{path: "/audit", still: true, keepSession: true, setup: func(t *testing.T) (*testConsole, []*http.Cookie) {
+		c := newGrantConsole(t)
+		for _, e := range []auditEntry{{Action: "grant.create", Grant: "console-a", Tailnet: "lab"}, {Action: "grant.create", Grant: "console-b", Tailnet: "lab"},
+			{Action: "grant.extend", Grant: "console-a", Tailnet: "lab"}} {
+			if err := c.audit.append(context.Background(), e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return c, c.admin(t)
+	},
+		// A click on the time of the second row from the top, which is about console-b.
+		act: `const cell = document.querySelectorAll("tr[data-href]")[1]?.cells[2];
+cell?.dispatchEvent(new MouseEvent("click", {bubbles: true, button: 0}));`,
+		verify: func(t *testing.T, _ *testConsole, dom string) {
+			contains(t, "history after a click on a row", dom, []string{"Only the entries about <strong>grant console-b</strong>", "<code>console-b</code>"},
+				[]string{"console-a", "data-href"})
+		}}
 	for name, tc := range checks {
 		t.Run(name, func(t *testing.T) {
 			c, cookies := tc.setup(t)
@@ -193,7 +214,20 @@ func TestBrowserLive(t *testing.T) {
 					_, _ = io.Copy(w, resp.Body)
 					return
 				}
-				c.h.ServeHTTP(w, r)
+				switch {
+				case tc.act != "" && r.URL.Path == "/static/act.js":
+					w.Header().Set("Content-Type", "text/javascript")
+					_, _ = io.WriteString(w, tc.act)
+				case tc.act != "" && r.URL.Path == tc.path:
+					rec := httptest.NewRecorder()
+					c.h.ServeHTTP(rec, r)
+					maps.Copy(w.Header(), rec.Header())
+					w.Header().Del("Content-Length")
+					w.WriteHeader(rec.Code)
+					_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", `<script type="module" src="/static/act.js"></script></body>`, 1))
+				default:
+					c.h.ServeHTTP(w, r)
+				}
 				if r.URL.Path == tc.path && pages.Load() == 1 && tc.change != nil {
 					tc.change(t, c)
 				}
@@ -201,7 +235,10 @@ func TestBrowserLive(t *testing.T) {
 			t.Cleanup(srv.Close)
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
-			args := []string{"--headless=new", "--disable-gpu", "--no-sandbox", "--user-data-dir=" + t.TempDir(), "--virtual-time-budget=5000", "--dump-dom"}
+			args := []string{"--headless=new", "--disable-gpu", "--no-sandbox", "--user-data-dir=" + t.TempDir(), "--dump-dom"}
+			if tc.act == "" { // the browser does not end a virtual time budget across a navigation
+				args = append(args, "--virtual-time-budget=5000")
+			}
 			if tc.window != "" {
 				args = append(args, "--window-size="+tc.window)
 			}

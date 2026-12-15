@@ -17,6 +17,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   on the server, also those the page does not show. A decision or a change leads back to the
   same search. None of it needs JavaScript
   ([Long lists](docs/console/access-management.md#long-lists)).
+- Console: a click on a row of the **Audit log** opens the history of its grant, spoke fragment
+  or gateway. The log no longer marks the rows of the same grant, spoke fragment or gateway
+  under the pointer. The name under the action leads to the same history and looks like text.
+  Before, the name of a spoke or of a gateway led to its page; that page still lists the history
+  ([Audit log](docs/console/reference.md#audit-log)).
 - Console: a grant without an expiry shows "never" under **Expires**, not "permanent". The
   duration **Permanent** and the audit log keep their word.
 

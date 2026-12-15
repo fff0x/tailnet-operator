@@ -851,7 +851,7 @@ type auditRow struct {
 	Origin              string // who acted when the entry names nobody
 	Tailnet, Grant      string
 	Spoke, Gateway      string // the fragment or gateway this entry belongs to: spokeKey, gatewayKey
-	About, Link         string // the grant, spoke or gateway by name, and where its name leads
+	About, Link         string // the grant, spoke or gateway by name, and the audit log narrowed to it
 	Details             []string
 	Broken              bool
 }
@@ -879,14 +879,14 @@ const auditPage = 200
 func auditRowOf(e auditEntry) auditRow {
 	row := auditRow{Seq: e.Seq, Time: e.Time.UTC().Format("2006-01-02 15:04:05 UTC"), Action: e.Action,
 		Tailnet: e.Tailnet, Grant: e.Grant, Broken: e.Action == actionBroken}
-	// A grant, a spoke fragment and a gateway each form a lifecycle: the audit page highlights it
-	// as one group and filters by it. A grant has no page of its own, so its name leads to its
-	// entries; a spoke and a gateway lead to their page.
+	// A grant, a spoke fragment and a gateway each form a lifecycle: the audit page filters by
+	// it, and the row leads to that history.
 	if e.Grant != "" {
 		row.About, row.Link = e.Grant, auditLink("grant", e.Grant)
 	}
 	if sp, ok := e.Details["spoke"].(string); ok && sp != "" {
-		row.Spoke, row.About, row.Link = spokeKey(e.Tailnet, sp), sp, spokeLink(e.Tailnet, sp)
+		row.Spoke, row.About = spokeKey(e.Tailnet, sp), sp
+		row.Link = auditLink("spoke", row.Spoke)
 	}
 	if gw, ok := e.Details["gateway"].(string); ok && gw != "" {
 		cluster, _ := e.Details["cluster"].(string)
@@ -894,7 +894,7 @@ func auditRowOf(e auditEntry) auditRow {
 			cluster = ""
 		}
 		row.Gateway = gatewayKey(e.Tailnet, cluster, gw)
-		row.About, row.Link = strings.TrimPrefix(row.Gateway, e.Tailnet+"/"), gatewayLink(e.Tailnet, cluster, gw)
+		row.About, row.Link = strings.TrimPrefix(row.Gateway, e.Tailnet+"/"), auditLink("gateway", row.Gateway)
 	}
 	switch {
 	case e.Actor != nil:

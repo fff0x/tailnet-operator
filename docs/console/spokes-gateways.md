@@ -155,8 +155,7 @@ hub and a gateway of a spoke that share a name have separate histories. A Pod de
 `kubectl` is not in the log.
 
 Both pages link to the [audit log](reference.md#audit-log) narrowed to that spoke or gateway. In
-the whole audit log, pointing at a row marks every entry of the same grant, spoke fragment or
-gateway.
+the whole audit log, a click on a row opens the same narrowed log.
 
 ## Audit entries
 
