@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.32.2] - 2026-12-15
+
 ### Changed
 
 - The upgrade guide says that a pinned `agentImage` keeps the Go version and the dependencies of
@@ -45,7 +47,6 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   a leaf has no extended key usage until the next issuance. The note now names the case, two
   commands that find it, the manual renewal and what the ingress reports during it
   ([Compatibility](docs/reference/compatibility.md#server-authentication-on-issued-certificates-v0321)).
-
 - Console API: the operator gives the API server five seconds for the token review of a request
   and answers 503 after that. Before, a request waited for the API server for as long as the
   caller kept the connection open.
@@ -70,7 +71,6 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   the console kept this order, and one call to the console API could approve a key. The chart
   passes the setting to the operator as `CONSOLE_API_FOUR_EYES`
   ([Spokes and gateways](docs/console/spokes-gateways.md#approve-a-spokes-access-to-the-control-server)).
-
 - Console: one person may have 15 requests that wait for a decision and may make 3 requests
   within 15 minutes, as a user. Before, a signed-in user could make any number of requests, each
   with an object, an audit entry and a row in the admins' queue. The console refuses a request
@@ -79,7 +79,6 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   not limited. The new counter `tailnet_console_access_requests_refused_total` counts the
   refusals by limit ([Requests](docs/console/access-management.md#requests),
   [Compatibility](docs/reference/compatibility.md#console-limits-and-checks-v0322)).
-
 - Console: a revoked grant is not extended. Before, **Renew** and **Ask to renew** treated a
   revoked grant like an expired one, so one admin, or a user's request with one approval, put
   revoked access back. An extension that was written while somebody revoked the grant could also
@@ -89,7 +88,6 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   was revoked before this version has no mark
   ([Grants](docs/console/access-management.md#grants),
   [Compatibility](docs/reference/compatibility.md#console-limits-and-checks-v0322)).
-
 - Console: the sign-in uses the discovery document of the identity provider only when its
   authorization, token, JWKS and UserInfo endpoints are absolute `https://` URLs. Before, the
   console checked the issuer URL alone and sent the client secret and the access token to the
