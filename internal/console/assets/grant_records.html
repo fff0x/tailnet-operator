@@ -13,7 +13,8 @@
     <div><dt>Expires</dt><dd>{{template "expiry" .Expires}}</dd></div>
     {{if $.Manage}}<div><dt>Recipients</dt><dd>{{range .Recipients}}<div>{{template "detail" .}}</div>{{end}}</dd></div>{{end}}
   </dl>
-  {{if .Managed}}
+  {{if and .Managed .Revoked}}<p class="muted">Revoked. {{if $.Manage}}Create a new grant to give the access again.{{else}}Ask for a new grant when you need the access again.{{end}}</p>
+  {{else if .Managed}}
   <div class="record__actions" role="group" aria-label="Actions for {{.Name}}">
     <form class="inline" method="post" action="/grants/{{.Name}}/{{if $.Manage}}extend{{else}}request{{end}}">
       <label class="visually-hidden" for="d-{{.Name}}">Duration for {{.Name}}</label>

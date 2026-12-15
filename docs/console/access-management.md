@@ -53,8 +53,13 @@ random characters. **Extend** sets a new `expiresAt` from now with the same dura
 expired grant the button says **Renew**. **Revoke** sets `expiresAt` to now: the operator removes
 the rule at its next reconcile, and the object stays until the
 [cleanup](reference.md#observed-changes-and-cleanup) deletes it. A grant that expired already cannot be
-revoked ("Already expired", 409). To change ports or recipients, revoke the grant and create a new
-one. The operator's checks still apply: a grant whose target goes away
+revoked ("Already expired", 409). A revocation also sets the annotation
+`tsunaro.io/revoked-at` to its time. **A revoked grant is not extended**, by nobody and on no
+way: its page shows "Revoked" in place of the buttons, and the console answers "Grant revoked"
+(409). An expired grant can run again; a revoked grant needs a new grant. An extension is written
+against the grant as the console read it. When somebody revokes the grant in between, the
+extension fails with "Changed meanwhile" (409). To change ports or recipients, revoke the grant and
+create a new one. The operator's checks still apply: a grant whose target goes away
 reports `TargetUnknown`, see [Grant temporary access](../how-to/grants.md).
 
 With `fourEyes`, **Create grant** and **Extend** make a request instead (the button says
@@ -112,7 +117,7 @@ who may see the approvers or take an action.
    starts at the last approval. After submission, the list highlights your new request.
    The server checks both modes in the same way.
 2. **Ask to extend** and **Revoke** are offered for console grants whose `sources` are exactly the
-   person's own reference. Admins extend on **Grants**.
+   person's own reference. Admins extend on **Grants**. A revoked grant offers neither.
 3. A request needs approvals by admins other than the requester:
 
    | Requested by | `fourEyes: false` | `fourEyes: true` |
@@ -126,8 +131,8 @@ who may see the approvers or take an action.
 4. **Reject**: any admin except the requester; one rejection ends the request. **Withdraw**: the
    requester, while the request is pending.
 5. The last approval checks the request again: the target, ports and recipients must still be
-   offered, and an extended grant must still exist, be a console grant and, for a user, name only
-   that user. Otherwise the console answers "Request no longer valid" (409) and changes nothing;
+   offered, and an extended grant must still exist, be a console grant, not be revoked and, for a
+   user, name only that user. Otherwise the console answers "Request no longer valid" (409) and changes nothing;
    reject the request then.
 6. The duration counts from the last approval. A new grant is named `console-` plus the ten
    characters of the request's name `request-<ten>`, and carries the annotation

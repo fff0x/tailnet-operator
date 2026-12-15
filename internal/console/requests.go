@@ -22,13 +22,16 @@ import (
 const (
 	requestAnnotation    = "tsunaro.io/access-request"
 	extendedByAnnotation = "tsunaro.io/extended-by"
-	phasePending         = "Pending"
-	phaseApproved        = "Approved"
-	phaseRejected        = "Rejected"
-	phaseWithdrawn       = "Withdrawn"
-	phaseExpired         = "Expired" // nobody decided within the retention
-	requestedAsUser      = "User"
-	requestedAsAdmin     = "Admin"
+	// revokedAnnotation carries the time of a revocation in the console. expiresAt alone does
+	// not tell a revoked grant from an expired one, and only the expired one may run again.
+	revokedAnnotation = "tsunaro.io/revoked-at"
+	phasePending      = "Pending"
+	phaseApproved     = "Approved"
+	phaseRejected     = "Rejected"
+	phaseWithdrawn    = "Withdrawn"
+	phaseExpired      = "Expired" // nobody decided within the retention
+	requestedAsUser   = "User"
+	requestedAsAdmin  = "Admin"
 )
 
 func phaseOf(req *tnv1.TailnetAccessRequest) string { return or(req.Status.Phase, phasePending) }
@@ -200,6 +203,18 @@ func grantSpecFor(spec tnv1.TailnetAccessRequestSpec, opts []grantTailnet, now t
 func extendable(g *tnv1.TailnetGrant, tailnet, requester string, user bool) bool {
 	return g.Labels[managedByLabel] == managedBy && g.Spec.TailnetRef.Name == tailnet &&
 		(!user || slices.Equal(g.Spec.Sources, []string{requester + "@"}))
+}
+
+// revoked tells whether somebody revoked g in the console. Such a grant is not extended.
+func revoked(g *tnv1.TailnetGrant) bool { return g.Annotations[revokedAnnotation] != "" }
+
+// refuseRevoked answers a request to extend a revoked grant and reports whether it did.
+func (s *Server) refuseRevoked(w http.ResponseWriter, r *http.Request, g *tnv1.TailnetGrant) bool {
+	if !revoked(g) {
+		return false
+	}
+	s.message(w, r, http.StatusConflict, "Grant revoked", "A revoked grant is not extended. Create a new grant or ask for one.")
+	return true
 }
 
 func createRequest(g tnv1.TailnetGrantSpec, duration, requester, as string) tnv1.TailnetAccessRequestSpec {
@@ -589,6 +604,9 @@ func (s *Server) requestExtend(w http.ResponseWriter, r *http.Request, sess *ses
 		s.message(w, r, http.StatusForbidden, "Not your grant", "You may ask to extend only a console grant that names you alone.")
 		return
 	}
+	if s.refuseRevoked(w, r, g) {
+		return
+	}
 	s.submitRequest(w, r, sess, extendRequest(g, d, me, requestedAs(sess)))
 }
 
@@ -757,6 +775,10 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, sess *session, 
 			stale("The grant is no longer a console grant of this tailnet that names the requester alone.")
 			return
 		}
+		if revoked(&g) {
+			stale("Somebody revoked the grant since the request.")
+			return
+		}
 		d, _ := durationOf(string(req.Spec.Duration))
 		var next *metav1.Time
 		if d > 0 {
@@ -768,7 +790,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, sess *session, 
 		g.Spec.ExpiresAt = next
 		metav1.SetMetaDataAnnotation(&g.ObjectMeta, extendedByAnnotation, req.Name)
 		apply = func() error {
-			if err := s.writer.Patch(ctx, &g, client.MergeFrom(orig)); err != nil {
+			if err := s.writer.Patch(ctx, &g, extensionOf(orig)); err != nil {
 				return err
 			}
 			return s.writer.Status().Update(ctx, req)

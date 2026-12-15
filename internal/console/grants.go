@@ -471,6 +471,7 @@ type grantRow struct {
 	Recipients                 []detailed
 	Expires                    detailed
 	Expired                    bool
+	Revoked                    bool // revoked in the console: not extended again
 	Ready                      state
 	Managed                    bool
 }
@@ -484,7 +485,8 @@ type grantsBody struct {
 // grantRowOf names recipients from names, the persons by provider identifier.
 func grantRowOf(g *tnv1.TailnetGrant, names map[string]string, now time.Time) grantRow {
 	row := grantRow{Name: g.Name, Tailnet: g.Spec.TailnetRef.Name, Description: g.Spec.Description, Ports: tcpPorts(g.Spec.Ports),
-		Ready: condState(g.Status.Conditions, "Ready"), Managed: g.Labels[managedByLabel] == managedBy, Expires: detailed{Text: "permanent"}}
+		Ready: condState(g.Status.Conditions, "Ready"), Managed: g.Labels[managedByLabel] == managedBy, Revoked: revoked(g),
+		Expires: detailed{Text: "permanent"}}
 	if g.Spec.Target.Tag != "" {
 		row.Target = []string{g.Spec.Target.Tag}
 	}
@@ -719,9 +721,18 @@ func (s *Server) managedGrant(w http.ResponseWriter, r *http.Request) *tnv1.Tail
 	return &g
 }
 
+// extensionOf is the patch of an extension against the grant as it was read. It carries the
+// resource version: a revocation between the read and the write then fails the extension with
+// a conflict, where a plain patch would set the later expiry over the revocation. A revocation
+// carries none, so it always wins.
+func extensionOf(read *tnv1.TailnetGrant) client.Patch {
+	return client.MergeFromWithOptions(read, client.MergeFromWithOptimisticLock{})
+}
+
 // setExpiry extends (a duration from now) or revokes (expiresAt now) a console grant. With
-// four-eyes approval an extension becomes a request; a revocation acts at once. A user revokes
-// only a console grant that names them alone.
+// four-eyes approval an extension becomes a request; a revocation acts at once and marks the
+// grant, which nobody extends after that. A user revokes only a console grant that names them
+// alone.
 func (s *Server) setExpiry(revoke bool) func(http.ResponseWriter, *http.Request, *session) {
 	return func(w http.ResponseWriter, r *http.Request, sess *session) {
 		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
@@ -748,12 +759,20 @@ func (s *Server) setExpiry(revoke bool) func(http.ResponseWriter, *http.Request,
 			return
 		}
 		next, action := &metav1.Time{Time: now}, "grant.revoke"
-		if !revoke {
+		orig := g.DeepCopy()
+		patch := client.MergeFrom(orig)
+		if revoke {
+			metav1.SetMetaDataAnnotation(&g.ObjectMeta, revokedAnnotation, now.Format(time.RFC3339))
+		} else {
 			d, ok := durationOf(r.PostForm.Get("duration"))
 			if !ok {
 				s.message(w, r, http.StatusBadRequest, "Invalid duration", "Choose a duration from the list.")
 				return
 			}
+			if s.refuseRevoked(w, r, g) {
+				return
+			}
+			patch = extensionOf(orig)
 			if s.fourEyes {
 				s.submitRequest(w, r, sess, extendRequest(g, r.PostForm.Get("duration"), identityOf(sess), requestedAsAdmin))
 				return
@@ -765,9 +784,8 @@ func (s *Server) setExpiry(revoke bool) func(http.ResponseWriter, *http.Request,
 		}
 		e := auditEntry{Action: action, Actor: actorOf(sess), Grant: g.Name, Tailnet: g.Spec.TailnetRef.Name,
 			Details: map[string]any{"from": expiresText(g.Spec.ExpiresAt), "to": expiresText(next)}}
-		orig := g.DeepCopy()
 		g.Spec.ExpiresAt = next
-		if s.change(w, r, e, func() error { return s.writer.Patch(r.Context(), g, client.MergeFrom(orig)) }) {
+		if s.change(w, r, e, func() error { return s.writer.Patch(r.Context(), g, patch) }) {
 			http.Redirect(w, r, back, http.StatusSeeOther)
 		}
 	}

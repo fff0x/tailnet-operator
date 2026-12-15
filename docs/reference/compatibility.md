@@ -32,6 +32,11 @@ environment variable from the chart.
   requests gets no new one until some are decided. Change the limits in
   `console.accessManagement.requestLimits`; 0 switches a limit off
   ([Requests](../console/access-management.md#requests)).
+- **Revoked grants.** A revocation in the console now marks the grant with the annotation
+  `tsunaro.io/revoked-at`, and the console extends no grant with it. A grant that was revoked
+  before the upgrade has no mark and can still be renewed until the cleanup deletes it
+  (`retentionDays`, 30 by default). To close that gap, delete these grants, or set the annotation
+  on them with any value. After a rollback the annotation stays without effect.
 
 ## Server authentication on issued certificates (v0.32.1)
 

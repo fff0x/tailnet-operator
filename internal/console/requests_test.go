@@ -846,3 +846,183 @@ func TestRequestLimitsLeaveAdminsAlone(t *testing.T) {
 		off.expect(t, "request without limits", off.post(t, "/requests", uma, wikiForm), http.StatusSeeOther)
 	}
 }
+
+// approvedGrant makes uma's request for the wiki and approves it; it returns the grant's name.
+func (c *testConsole) approvedGrant(t *testing.T, uma []*http.Cookie, admins ...[]*http.Cookie) string {
+	t.Helper()
+	var seen []string
+	for _, r := range c.requests(t) {
+		seen = append(seen, r.Name)
+	}
+	c.expect(t, "request", c.post(t, "/requests", uma, wikiForm), http.StatusSeeOther)
+	c.approveLatest(t, seen, admins...)
+	return "console-" + strings.TrimPrefix(c.latest(t, seen...).Name, "request-")
+}
+
+// approveLatest lets each of admins approve the one request not in seen.
+func (c *testConsole) approveLatest(t *testing.T, seen []string, admins ...[]*http.Cookie) {
+	t.Helper()
+	req := c.latest(t, seen...)
+	for _, admin := range admins {
+		c.expect(t, "approve", c.post(t, "/requests/"+req.Name+"/approve", admin, nil), http.StatusSeeOther)
+	}
+}
+
+// A revoked grant is not extended, on any of the ways to extend one; an expired grant is, on
+// each of them. The ways: an admin on Grants (with four-eyes approval a request), a user's
+// request, and the last approval of a request to extend that was made before.
+func TestRevokedGrantIsNotExtended(t *testing.T) {
+	extend := url.Values{"duration": {"7d"}}
+	for _, fourEyes := range []bool{false, true} {
+		c := newRequestConsole(t, fourEyes)
+		now := grantNow
+		c.now = func() time.Time { return now }
+		c.audit.now = c.now
+		uma, ada, bea, cy := c.as(t, "uma", false), c.as(t, "ada", true), c.as(t, "bea", true), c.as(t, "cy", true)
+		forUser := [][]*http.Cookie{ada} // who approves a user's request
+		if fourEyes {
+			forUser = [][]*http.Cookie{ada, bea}
+		}
+		names := func() (out []string) {
+			for _, r := range c.requests(t) {
+				out = append(out, r.Name)
+			}
+			return out
+		}
+
+		// Revoked.
+		grant := c.approvedGrant(t, uma, forUser...)
+		c.expect(t, "request to extend before the revocation", c.post(t, "/grants/"+grant+"/request", uma, extend), http.StatusSeeOther)
+		waiting := c.latest(t, "request-"+strings.TrimPrefix(grant, "console-"))
+		now = now.Add(time.Hour)
+		c.expect(t, "revoke", c.post(t, "/grants/"+grant+"/revoke", cy, nil), http.StatusSeeOther)
+		revokedAt := now
+		if g := c.grant(t, grant); !g.Spec.ExpiresAt.Time.Equal(revokedAt) || g.Annotations[revokedAnnotation] != revokedAt.UTC().Format(time.RFC3339) {
+			t.Fatalf("four-eyes %v: revoked grant expires %v, annotations %v", fourEyes, g.Spec.ExpiresAt, g.Annotations)
+		}
+		before, entries := names(), len(c.audit.state(context.Background()).Entries)
+		now = now.Add(time.Hour)
+		c.expect(t, "admin extends a revoked grant", c.post(t, "/grants/"+grant+"/extend", ada, extend), http.StatusConflict)
+		c.expect(t, "user asks to extend a revoked grant", c.post(t, "/grants/"+grant+"/request", uma, extend), http.StatusConflict)
+		if got := names(); !slices.Equal(got, before) || len(c.audit.state(context.Background()).Entries) != entries {
+			t.Errorf("four-eyes %v: a refused extension left a request or an audit entry: %v", fourEyes, got)
+		}
+		// The request from before the revocation: every approval but the last is only recorded.
+		for _, admin := range forUser[:len(forUser)-1] {
+			c.expect(t, "first approval", c.post(t, "/requests/"+waiting.Name+"/approve", admin, nil), http.StatusSeeOther)
+		}
+		c.expect(t, "last approval of a request to extend a revoked grant",
+			c.post(t, "/requests/"+waiting.Name+"/approve", forUser[len(forUser)-1], nil), http.StatusConflict)
+		if g := c.grant(t, grant); !g.Spec.ExpiresAt.Time.Equal(revokedAt) || g.Annotations[extendedByAnnotation] != "" {
+			t.Errorf("four-eyes %v: revoked grant now expires %v, annotations %v", fourEyes, g.Spec.ExpiresAt, g.Annotations)
+		}
+		if r := c.request(t, waiting.Name); phaseOf(&r) != phasePending {
+			t.Errorf("four-eyes %v: the refused request is %s", fourEyes, phaseOf(&r))
+		}
+		if got := actions(c.audit.state(context.Background())); slices.Contains(got, "grant.extend") {
+			t.Errorf("four-eyes %v: audit %q", fourEyes, got)
+		}
+		contains(t, "admin's page of a revoked grant", c.page(t, "/grants", ada), []string{"Revoked. Create a new grant"}, []string{"/grants/" + grant + "/extend", "/grants/" + grant + "/revoke"})
+		contains(t, "user's page of a revoked grant", c.page(t, "/requests", uma), []string{"Revoked. Ask for a new grant"}, []string{"/grants/" + grant + "/request"})
+		// The mark is the console's own change: the observer has nothing to record.
+		c.runRound(t)
+		for _, e := range c.observed(t) {
+			if e.Grant == grant {
+				t.Errorf("four-eyes %v: observed %+v", fourEyes, e)
+			}
+		}
+		c.expect(t, "reject", c.post(t, "/requests/"+waiting.Name+"/reject", ada, nil), http.StatusSeeOther)
+
+		// Expired. A revocation of an expired grant is refused and leaves no mark.
+		grant = c.approvedGrant(t, uma, forUser...)
+		c.expect(t, "request to extend before the expiry", c.post(t, "/grants/"+grant+"/request", uma, extend), http.StatusSeeOther)
+		waiting = c.latest(t, append(before, "request-"+strings.TrimPrefix(grant, "console-"))...)
+		now = now.Add(9 * time.Hour)
+		c.expect(t, "revoke an expired grant", c.post(t, "/grants/"+grant+"/revoke", ada, nil), http.StatusConflict)
+		if g := c.grant(t, grant); revoked(g) || now.Before(g.Spec.ExpiresAt.Time) {
+			t.Fatalf("four-eyes %v: expired grant expires %v, annotations %v", fourEyes, g.Spec.ExpiresAt, g.Annotations)
+		}
+		contains(t, "admin's page of an expired grant", c.page(t, "/grants", ada), []string{"/grants/" + grant + "/extend", "Renew"}, nil)
+		contains(t, "user's page of an expired grant", c.page(t, "/requests", uma), []string{"/grants/" + grant + "/request", "Ask to renew"}, nil)
+		expires := func(what string, want time.Time) {
+			t.Helper()
+			if g := c.grant(t, grant); !g.Spec.ExpiresAt.Time.Equal(want) {
+				t.Errorf("four-eyes %v, %s: expires %v, want %v", fourEyes, what, g.Spec.ExpiresAt, want)
+			}
+		}
+		for _, admin := range forUser {
+			c.expect(t, "approval of a request to extend an expired grant", c.post(t, "/requests/"+waiting.Name+"/approve", admin, nil), http.StatusSeeOther)
+		}
+		expires("request from before the expiry", now.Add(7*24*time.Hour))
+		now = now.Add(8 * 24 * time.Hour)
+		seen := names()
+		c.expect(t, "user asks to renew", c.post(t, "/grants/"+grant+"/request", uma, extend), http.StatusSeeOther)
+		c.approveLatest(t, seen, forUser...)
+		expires("user's request", now.Add(7*24*time.Hour))
+		now = now.Add(8 * 24 * time.Hour)
+		seen = names()
+		c.expect(t, "admin renews", c.post(t, "/grants/"+grant+"/extend", ada, extend), http.StatusSeeOther)
+		if fourEyes {
+			c.approveLatest(t, seen, bea)
+		}
+		expires("admin on Grants", now.Add(7*24*time.Hour))
+	}
+}
+
+// An extension is written against the grant as it was read. A revocation between the read and
+// the write fails the extension, for an admin on Grants and for the last approval of a request.
+func TestExtensionLosesToRevocation(t *testing.T) {
+	c := newRequestConsole(t, false)
+	uma, ada := c.as(t, "uma", false), c.as(t, "ada", true)
+	grant := c.approvedGrant(t, uma, ada)
+	revokedAt := grantNow.Add(-time.Minute)
+	race := false
+	c.writer = interceptor.NewClient(c.writer.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, w client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, ok := obj.(*tnv1.TailnetGrant); ok && race {
+				// Another admin, or the console's second request, revokes now.
+				var g tnv1.TailnetGrant
+				if err := w.Get(ctx, client.ObjectKeyFromObject(obj), &g); err != nil {
+					return err
+				}
+				g.Spec.ExpiresAt = &metav1.Time{Time: revokedAt}
+				metav1.SetMetaDataAnnotation(&g.ObjectMeta, revokedAnnotation, revokedAt.Format(time.RFC3339))
+				if err := w.Update(ctx, &g); err != nil {
+					return err
+				}
+			}
+			return w.Patch(ctx, obj, patch, opts...)
+		}})
+	check := func(what string) {
+		t.Helper()
+		g := c.grant(t, grant)
+		if !g.Spec.ExpiresAt.Time.Equal(revokedAt) || !revoked(g) || g.Annotations[extendedByAnnotation] != "" {
+			t.Fatalf("%s: the grant expires %v, annotations %v", what, g.Spec.ExpiresAt, g.Annotations)
+		}
+		// Take the revocation back for the next way.
+		g.Spec.ExpiresAt = &metav1.Time{Time: grantNow.Add(8 * time.Hour)}
+		delete(g.Annotations, revokedAnnotation)
+		race = false
+		if err := c.writer.Update(context.Background(), g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	race = true
+	c.expect(t, "admin extends while the grant is revoked", c.post(t, "/grants/"+grant+"/extend", ada, url.Values{"duration": {"7d"}}), http.StatusConflict)
+	check("admin on Grants")
+	seen := []string{"request-" + strings.TrimPrefix(grant, "console-")}
+	c.expect(t, "request to extend", c.post(t, "/grants/"+grant+"/request", uma, url.Values{"duration": {"7d"}}), http.StatusSeeOther)
+	req := c.latest(t, seen...)
+	race = true
+	c.expect(t, "approval while the grant is revoked", c.post(t, "/requests/"+req.Name+"/approve", ada, nil), http.StatusConflict)
+	check("last approval")
+	if r := c.request(t, req.Name); phaseOf(&r) != phasePending {
+		t.Errorf("the request is %s after a failed extension", phaseOf(&r))
+	}
+	// Without a revocation in between, both ways extend.
+	c.expect(t, "approval", c.post(t, "/requests/"+req.Name+"/approve", ada, nil), http.StatusSeeOther)
+	c.expect(t, "admin extends", c.post(t, "/grants/"+grant+"/extend", ada, url.Values{"duration": {"30d"}}), http.StatusSeeOther)
+	if g := c.grant(t, grant); !g.Spec.ExpiresAt.Time.Equal(grantNow.Add(30 * 24 * time.Hour)) {
+		t.Errorf("extended to %v", g.Spec.ExpiresAt)
+	}
+}

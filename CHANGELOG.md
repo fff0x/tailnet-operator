@@ -53,6 +53,16 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   refusals by limit ([Requests](docs/console/access-management.md#requests),
   [Compatibility](docs/reference/compatibility.md#console-limits-and-checks-v0322)).
 
+- Console: a revoked grant is not extended. Before, **Renew** and **Ask to renew** treated a
+  revoked grant like an expired one, so one admin, or a user's request with one approval, put
+  revoked access back. An extension that was written while somebody revoked the grant could also
+  replace the revocation. A revocation now marks the grant with the annotation
+  `tsunaro.io/revoked-at`. The console refuses every extension of a marked grant with "Grant
+  revoked" (409), and it writes an extension only against the grant as it was read. A grant that
+  was revoked before this version has no mark
+  ([Grants](docs/console/access-management.md#grants),
+  [Compatibility](docs/reference/compatibility.md#console-limits-and-checks-v0322)).
+
 ## [0.32.1] - 2026-12-12
 
 ### Changed
