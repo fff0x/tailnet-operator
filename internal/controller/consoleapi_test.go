@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr/funcr"
 	authv1 "k8s.io/api/authentication/v1"
@@ -194,5 +195,32 @@ func TestConsoleAPIOrigins(t *testing.T) {
 				t.Fatalf("origins = %s, want record=%v", got, tc.want)
 			}
 		})
+	}
+}
+
+// An API server that does not answer the token review costs the caller the review's time limit,
+// not the time the caller is willing to wait, and the request is not served.
+func TestConsoleAPITokenReviewTimeLimit(t *testing.T) {
+	old := tokenReviewTimeout
+	tokenReviewTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { tokenReviewTimeout = old })
+	c := fake.NewClientBuilder().WithScheme(exportScheme(t)).
+		WithObjects(&tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "corp"}}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, _ client.WithWatch, _ client.Object, _ ...client.CreateOption) error {
+				<-ctx.Done() // an API server that never answers
+				return ctx.Err()
+			},
+		}).Build()
+	h := (&ConsoleAPI{Client: c, OperatorNamespace: "operator", Subject: consoleSubject}).Handler()
+	done := make(chan int, 1)
+	go func() { done <- consoleCall(h, http.MethodGet, "/v1/tailnets/corp/users", "console-token").Code }()
+	select {
+	case code := <-done:
+		if code != http.StatusServiceUnavailable {
+			t.Fatalf("code = %d, want %d", code, http.StatusServiceUnavailable)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request waits for the API server beyond the time limit")
 	}
 }

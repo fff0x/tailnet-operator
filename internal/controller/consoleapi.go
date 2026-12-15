@@ -134,6 +134,11 @@ func (a *ConsoleAPI) Handler() http.Handler {
 	})
 }
 
+// tokenReviewTimeout bounds the token review of one request. Nothing is served before it, so an
+// API server that does not answer must not hold the request until the caller gives up. A
+// variable for the tests.
+var tokenReviewTimeout = 5 * time.Second
+
 func (a *ConsoleAPI) authenticate(r *http.Request) int {
 	log := logf.FromContext(r.Context()).WithName("console-api")
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -142,7 +147,9 @@ func (a *ConsoleAPI) authenticate(r *http.Request) int {
 		return http.StatusUnauthorized
 	}
 	tr := &authv1.TokenReview{Spec: authv1.TokenReviewSpec{Token: token, Audiences: []string{ConsoleAPIAudience}}}
-	if err := a.Client.Create(r.Context(), tr); err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), tokenReviewTimeout)
+	defer cancel()
+	if err := a.Client.Create(ctx, tr); err != nil {
 		log.Error(err, "token review failed")
 		return http.StatusServiceUnavailable
 	}

@@ -19,6 +19,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   commands that find it, the manual renewal and what the ingress reports during it
   ([Compatibility](docs/reference/compatibility.md#server-authentication-on-issued-certificates-v0321)).
 
+- Console API: the operator gives the API server five seconds for the token review of a request
+  and answers 503 after that. Before, a request waited for the API server for as long as the
+  caller kept the connection open.
+
 ### Security
 
 - Hub broker: the hub takes a published spoke key only when it is the one encoding of a point of
