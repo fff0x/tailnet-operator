@@ -1,8 +1,14 @@
 package broker
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
 	"testing"
 	"time"
+
+	"filippo.io/edwards25519"
 )
 
 func TestToken(t *testing.T) {
@@ -105,5 +111,98 @@ func TestState(t *testing.T) {
 	}
 	if got := ParseState("{not json"); len(got) != 0 {
 		t.Fatalf("a broken annotation approves %v", got)
+	}
+}
+
+// smallOrder are the eight points of Ed25519 whose order divides eight, in canonical encoding.
+var smallOrder = []string{
+	"0100000000000000000000000000000000000000000000000000000000000000",
+	"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+	"0000000000000000000000000000000000000000000000000000000000000000",
+	"0000000000000000000000000000000000000000000000000000000000000080",
+	"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+	"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+	"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+	"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+}
+
+// A key is a point of the prime-order group, in its one encoding. For every other 32 bytes the
+// text has no fingerprint, and no signature under it counts.
+func TestKeyOutsideTheGroup(t *testing.T) {
+	neutral := edwards25519.NewIdentityPoint()
+	point := func(raw []byte) *edwards25519.Point {
+		t.Helper()
+		p, err := new(edwards25519.Point).SetBytes(raw)
+		if err != nil {
+			t.Fatalf("%x is no point: %v", raw, err)
+		}
+		return p
+	}
+	refused := map[string][]byte{}
+	var eight *edwards25519.Point
+	for _, text := range smallOrder {
+		raw, _ := hex.DecodeString(text)
+		p := point(raw)
+		if !bytes.Equal(p.Bytes(), raw) || new(edwards25519.Point).MultByCofactor(p).Equal(neutral) != 1 {
+			t.Fatalf("%s is not the canonical encoding of a point of small order", text)
+		}
+		if two := new(edwards25519.Point).Add(p, p); new(edwards25519.Point).Add(two, two).Equal(neutral) != 1 {
+			eight = p
+		}
+		refused["small order "+text[:8]+text[62:]] = raw
+	}
+	if len(refused) != 8 || eight == nil {
+		t.Fatalf("%d distinct points of small order, one of order eight: %v", len(refused), eight != nil)
+	}
+	// The same point in a second encoding: the neutral point with the sign of x set, and with
+	// y written as p+1.
+	for name, text := range map[string]string{
+		"neutral point, sign set": "0100000000000000000000000000000000000000000000000000000000000080",
+		"neutral point, y = p+1":  "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+	} {
+		raw, _ := hex.DecodeString(text)
+		if p := point(raw); p.Equal(neutral) != 1 || bytes.Equal(p.Bytes(), raw) {
+			t.Fatalf("%s is not a second encoding of the neutral point", name)
+		}
+		refused[name] = raw
+	}
+	// An honest key plus a point of order eight: of full size, and outside the group.
+	seed, _ := NewKey()
+	honest, _ := base64.StdEncoding.DecodeString(PublicKey(seed))
+	mixed := new(edwards25519.Point).Add(point(honest), eight)
+	if new(edwards25519.Point).MultByCofactor(mixed).Equal(neutral) == 1 {
+		t.Fatal("the mixed point has small order")
+	}
+	refused["honest key plus a point of order eight"] = mixed.Bytes()
+
+	// What the check is for: crypto/ed25519 accepts this signature under the neutral point for
+	// every text.
+	forged := append(neutral.Bytes(), make([]byte, 32)...)
+	for _, text := range []string{"one", "another"} {
+		if !ed25519.Verify(neutral.Bytes(), signed("corp", "prod-2", []byte(text)), forged) {
+			t.Fatalf("the library refuses the forged signature for %q; the vector proves nothing", text)
+		}
+	}
+	for name, raw := range refused {
+		public := base64.StdEncoding.EncodeToString(raw)
+		if id := KeyID(public); id != "" {
+			t.Errorf("%s: fingerprint %q", name, id)
+		}
+		for _, text := range []string{"one", "another"} {
+			if VerifySignature(public, "corp", "prod-2", []byte(text), base64.StdEncoding.EncodeToString(forged)) {
+				t.Errorf("%s: forged signature accepted for %q", name, text)
+			}
+			if VerifySignature(public, "corp", "prod-2", []byte(text), Sign(seed, "corp", "prod-2", []byte(text))) {
+				t.Errorf("%s: signature of the honest key accepted for %q", name, text)
+			}
+		}
+	}
+	// Honest keys stay keys.
+	for range 32 {
+		seed, _ := NewKey()
+		public := PublicKey(seed)
+		if KeyID(public) == "" || !VerifySignature(public, "corp", "prod-2", []byte("one"), Sign(seed, "corp", "prod-2", []byte("one"))) {
+			t.Fatalf("honest key %s refused", public)
+		}
 	}
 }

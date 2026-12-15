@@ -57,7 +57,9 @@ Service references can still resolve to administrator-controlled endpoints or Ex
 - The bootstrap API key stays in the operator-namespace Secret you create; the operator only reads
   it and mints its own working key, rotated at half-life after the replacement has been verified.
 - A spoke with `spec.hub` holds neither key. It holds an Ed25519 key that proves it to the hub and
-  a token of the hub, renewed at half-life. The token is an HMAC over tailnet, spoke, key
+  a token of the hub, renewed at half-life. The hub takes a published text as a key only when it
+  is the one encoding of a point of the prime-order group. For other points a signature can be
+  made without a private key, so the hub issues no token for them. The token is an HMAC over tailnet, spoke, key
   fingerprint and expiry; the control server does not know it. When `spec.hub` replaces
   `apiSecretRef`, the operator expires its working key once; expire the bootstrap key yourself.
 - Agent preauth keys are reusable until expiry. A key is expired on the server once it is replaced

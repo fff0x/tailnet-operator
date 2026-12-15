@@ -109,7 +109,7 @@ fingerprint of its key. The spoke's page shows the section **Access to the contr
 
 | Line | Meaning |
 | --- | --- |
-| Published | the fingerprint of the key the spoke publishes now, as the hub last read it |
+| Published | the fingerprint of the key the spoke publishes now, as the hub last read it; "none" for a spoke that publishes no key or a text that is not a valid Ed25519 key |
 | Approved | the fingerprint of the approved key; "not in use" when the spoke publishes another key |
 | Waiting | the fingerprint the spoke asked with, and since when |
 

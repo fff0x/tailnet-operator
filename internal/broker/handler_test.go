@@ -3,6 +3,8 @@ package broker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -440,5 +442,36 @@ func TestAuthorization(t *testing.T) {
 	}
 	if len(f.hub.requests) != 0 {
 		t.Errorf("noted %v", f.hub.requests)
+	}
+}
+
+// A spoke that publishes the neutral point gets neither a token nor a note for the admins, and a
+// token with the fingerprint of these bytes opens nothing: so an approval and a token from
+// before the check end with it.
+func TestKeyOutsideTheGroupAtTheHub(t *testing.T) {
+	f := newFixture(t)
+	raw := append([]byte{1}, make([]byte, 31)...)
+	neutral := base64.StdEncoding.EncodeToString(raw)
+	forged := base64.StdEncoding.EncodeToString(append(raw, make([]byte, 32)...))
+	body, _ := json.Marshal(TokenRequest{Time: f.now})
+	for _, approved := range []string{neutral, ""} {
+		f.spoke.PublishedKey, f.spoke.ApprovedKey = neutral, approved
+		if got, _ := f.post("corp", "prod-2", body, forged); got != http.StatusUnauthorized {
+			t.Errorf("approved %q: token request answered %d", approved, got)
+		}
+	}
+	if len(f.hub.requests) != 0 {
+		t.Errorf("a refused key left a note: %v", f.hub.requests)
+	}
+	f.spoke.PublishedKey, f.spoke.ApprovedKey = neutral, neutral
+	sum := sha256.Sum256(raw)
+	for name, id := range map[string]string{
+		"fingerprint of the bytes": "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]),
+		"no fingerprint":           KeyID(neutral),
+	} {
+		token := Issue(f.hub.secret, Claims{Tailnet: "corp", Spoke: "prod-2", Key: id, Expires: f.now.Add(time.Hour).Unix()})
+		if _, err := headscale.New(BaseURL(f.server.URL, "corp", "prod-2"), token).ListNodes(context.Background()); !headscale.IsUnauthorized(err) {
+			t.Errorf("token with %s: %v", name, err)
+		}
 	}
 }

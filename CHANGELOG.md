@@ -19,6 +19,17 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   commands that find it, the manual renewal and what the ingress reports during it
   ([Compatibility](docs/reference/compatibility.md#server-authentication-on-issued-certificates-v0321)).
 
+### Security
+
+- Hub broker: the hub takes a published spoke key only when it is the one encoding of a point of
+  the prime-order group of Ed25519. Before, it took any 32 bytes. For the neutral point and the
+  other points of small order a signature can be made without a private key, so a spoke with
+  such a key, once approved, could be used by anybody who reaches the broker. A key from the
+  operator is never such a point; only whoever can write the spoke's fragment ConfigMap can
+  publish one. The hub now issues no token for such a key, the console shows no fingerprint for
+  it, and a token that an older hub issued for it is refused
+  ([Security model](docs/explanation/security-model.md)).
+
 ## [0.32.1] - 2026-12-12
 
 ### Changed

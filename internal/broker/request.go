@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"filippo.io/edwards25519"
 )
 
 const (
@@ -51,9 +53,28 @@ func PublicKey(seed []byte) string {
 	return base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
 }
 
+// orderMinusOne is the order of the prime-order group of Ed25519, less one.
+var orderMinusOne = func() *edwards25519.Scalar {
+	one, _ := edwards25519.NewScalar().SetCanonicalBytes(append([]byte{1}, make([]byte, 31)...))
+	return edwards25519.NewScalar().Negate(one)
+}()
+
+// decodeKey returns the key of a published text, nil for a text that is no key. A key is the
+// canonical encoding of a point of the prime-order group other than the neutral point: the
+// points an honest spoke publishes. For a point outside of it somebody without the private part
+// can make a signature that crypto/ed25519 accepts; for the neutral point, one for every text.
 func decodeKey(public string) ed25519.PublicKey {
 	key, err := base64.StdEncoding.DecodeString(public)
 	if err != nil || len(key) != ed25519.PublicKeySize {
+		return nil
+	}
+	p, err := new(edwards25519.Point).SetBytes(key)
+	if err != nil || !bytes.Equal(p.Bytes(), key) {
+		return nil
+	}
+	neutral := edwards25519.NewIdentityPoint()
+	times := new(edwards25519.Point).ScalarMult(orderMinusOne, p)
+	if p.Equal(neutral) == 1 || times.Add(times, p).Equal(neutral) != 1 {
 		return nil
 	}
 	return key

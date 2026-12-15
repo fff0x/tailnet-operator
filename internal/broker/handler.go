@@ -170,7 +170,8 @@ func (h *Handler) authorize(r *http.Request) (*Spoke, int) {
 	if err != nil {
 		return nil, http.StatusServiceUnavailable
 	}
-	if sp == nil || sp.ApprovedKey == "" || sp.ApprovedKey != sp.PublishedKey || KeyID(sp.ApprovedKey) != claims.Key {
+	// A text that is no key has the fingerprint "", and a token must not match that.
+	if sp == nil || sp.ApprovedKey == "" || sp.ApprovedKey != sp.PublishedKey || claims.Key == "" || KeyID(sp.ApprovedKey) != claims.Key {
 		return nil, http.StatusUnauthorized
 	}
 	if sp.Headscale == nil {
