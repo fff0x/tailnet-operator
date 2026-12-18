@@ -24,7 +24,8 @@ import (
 
 // TestBrowserLive runs the page module in a real browser under the console's CSP. The overview
 // picks up a change after its first load and keeps its sections open, an ended session replaces
-// the map by a notice, and a table wider than a narrow window gets the sticky bar.
+// the map by a notice, and a table wider than a narrow window gets the sticky bar. A focused
+// entry keeps its focus: its part waits for the next round while the others are swapped.
 // Grants stays quiet while only the time left moves; Requests shows the notice and the new count
 // but keeps its rows. The grant form filters 5,000 people by the words in its filter field and
 // keeps a ticked person in view. A click on a row of the audit log opens the history of its grant.
@@ -43,7 +44,9 @@ func TestBrowserLive(t *testing.T) {
 		window      string // --window-size, default the browser's
 		// act is a module the test server adds to the page, to do what a person does. It is
 		// served from the console's origin, so the console's CSP holds for it too.
-		act   string
+		act string
+		// stays says that act does not leave the page, so the browser may run on virtual time.
+		stays bool
 		setup func(t *testing.T) (*testConsole, []*http.Cookie)
 		// change runs once, after the first page load.
 		change func(t *testing.T, c *testConsole)
@@ -65,7 +68,7 @@ func TestBrowserLive(t *testing.T) {
 	const shownNotice, hiddenNotice = `role="status">The list changed`, `role="status" hidden="">The list changed`
 	checks := map[string]check{
 		"overview defaults": {path: "/", keepSession: true, setup: overview, verify: func(t *testing.T, _ *testConsole, dom string) {
-			if strings.Count(dom, `<details `) != 6 || strings.Contains(dom, ` open=""`) || !strings.Contains(dom, `<section id="map"`) {
+			if strings.Count(dom, `<details `) != 7 || strings.Contains(dom, ` open=""`) || !strings.Contains(dom, `<section id="map"`) {
 				t.Error("the map must remain visible and inventories closed after polling")
 			}
 		}},
@@ -99,6 +102,20 @@ func TestBrowserLive(t *testing.T) {
 				t.Error("fragment did not reveal the spoke tag inventory")
 			}
 		}},
+		// A focused entry keeps its focus: the part that holds it waits, the others are swapped.
+		"focus holds the swap": {path: "/", keepSession: true, setup: overview, change: addSite, stays: true,
+			act: `document.querySelector("a.map__node")?.focus();`, verify: func(t *testing.T, _ *testConsole, dom string) {
+				if !strings.Contains(dom, "Live: a change waits while an entry has the focus.") {
+					t.Errorf("no waiting status line:\n%s", dom)
+				}
+				if !strings.Contains(dom, `id="site/added-after-load"`) {
+					t.Error("the table outside the focus was not swapped")
+				}
+				map_, _, _ := strings.Cut(strings.SplitN(dom, `<section id="map"`, 2)[1], "</section>")
+				if strings.Contains(map_, "added-after-load") {
+					t.Error("the map with the focused entry was swapped")
+				}
+			}},
 		"session expired": {path: "/", setup: overview, change: addSite, verify: func(t *testing.T, _ *testConsole, dom string) {
 			if !strings.Contains(dom, "Session expired.") || !strings.Contains(dom, `href="/auth/login?return=%2F"`) ||
 				strings.Contains(dom, `<figure class="map">`) {
@@ -255,7 +272,7 @@ cell?.dispatchEvent(new MouseEvent("click", {bubbles: true, button: 0}));`,
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			args := []string{"--headless=new", "--disable-gpu", "--no-sandbox", "--user-data-dir=" + t.TempDir(), "--dump-dom"}
-			if tc.act == "" { // the browser does not end a virtual time budget across a navigation
+			if tc.act == "" || tc.stays { // a navigation ends no virtual time budget of the browser
 				args = append(args, "--virtual-time-budget=5000")
 			}
 			if tc.window != "" {
