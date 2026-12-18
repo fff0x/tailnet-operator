@@ -131,8 +131,10 @@ the pre-auth keys it got stay; remove them at the control server when the spoke 
 trusted. A withdrawal also drops a first approval that waits for its second.
 
 The hub keeps the record in the annotation `tsunaro.io/spoke-keys` of its `Tailnet`: for each
-spoke the approved key, the key it asked with and when. An approval written into the annotation
-with `kubectl` takes effect and is not in the audit log.
+spoke the approved key, the key it asked with and when, and under `last` the time of the newest
+token request the hub answered. A request must be newer than that, so a request caught on the way
+gets no second token. An approval written into the annotation with `kubectl` takes effect and is
+not in the audit log.
 
 ## History
 

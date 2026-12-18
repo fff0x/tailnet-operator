@@ -44,6 +44,9 @@ type Backend interface {
 	Secret(ctx context.Context) ([]byte, error)
 	// RecordRequest notes that the spoke asked for a token with a key that is not approved.
 	RecordRequest(ctx context.Context, tailnet, spoke, key string, at time.Time) error
+	// Seen records that the request of time at gets a token. It reports false when a request of
+	// that time or a newer one got one already, so a caught request buys nothing.
+	Seen(ctx context.Context, tailnet, spoke string, at time.Time) (bool, error)
 }
 
 // Handler serves the token request and the Headscale calls of spokes. It writes no log: neither
@@ -117,7 +120,9 @@ func (h *Handler) Routes() http.Handler {
 }
 
 // token answers a spoke's signed request: a token for an approved key, 202 and a note for the
-// admins for a key that is not approved, and the one refusal for everything else.
+// admins for a key that is not approved, and the one refusal for everything else. Every token
+// request must be newer than the last one the hub answered, so a request caught on the way
+// gets no second token within its skew.
 func (h *Handler) token(w http.ResponseWriter, r *http.Request) int {
 	tailnet, spoke := r.PathValue("tailnet"), r.PathValue("spoke")
 	body, err := io.ReadAll(r.Body)
@@ -139,6 +144,12 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) int {
 			return status(w, http.StatusServiceUnavailable)
 		}
 		return status(w, http.StatusAccepted)
+	}
+	switch fresh, err := h.Backend.Seen(r.Context(), tailnet, spoke, req.Time); {
+	case err != nil:
+		return status(w, http.StatusServiceUnavailable)
+	case !fresh:
+		return refused(w)
 	}
 	secret, err := h.Backend.Secret(r.Context())
 	if err != nil || len(secret) == 0 {

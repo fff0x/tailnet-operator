@@ -60,6 +60,8 @@ type hub struct {
 	spokes   map[string]*Spoke
 	secret   []byte
 	requests []string
+	seen     State // the requests already answered, as the hub's record holds them
+	seenErr  error
 }
 
 func (h *hub) Spoke(_ context.Context, tailnet, spoke string) (*Spoke, error) {
@@ -72,6 +74,15 @@ func (h *hub) Secret(context.Context) ([]byte, error) { return h.secret, nil }
 func (h *hub) RecordRequest(_ context.Context, tailnet, spoke, key string, _ time.Time) error {
 	h.requests = append(h.requests, tailnet+"/"+spoke+" "+key)
 	return nil
+}
+func (h *hub) Seen(_ context.Context, tailnet, spoke string, at time.Time) (bool, error) {
+	if h.seenErr != nil {
+		return false, h.seenErr
+	}
+	if h.seen == nil {
+		h.seen = State{}
+	}
+	return h.seen.Seen(tailnet+"/"+spoke, at), nil
 }
 
 const livePolicy = `{
@@ -153,6 +164,13 @@ func (f *fixture) mustToken(spoke string, seed []byte) string {
 }
 
 // post sends a token request as written and returns the status with the body.
+// postToken asks for a token of prod-2, signed with the spoke's key, for the time at.
+func (f *fixture) postToken(at time.Time) (int, string) {
+	f.t.Helper()
+	body, _ := json.Marshal(TokenRequest{Time: at})
+	return f.post("corp", "prod-2", body, Sign(f.seed, "corp", "prod-2", body))
+}
+
 func (f *fixture) post(tailnet, spoke string, body []byte, signature string) (int, string) {
 	f.t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, f.server.URL+"/v1/tailnets/"+tailnet+"/spokes/"+spoke+"/token", bytes.NewReader(body))
@@ -175,6 +193,47 @@ func code(err error) int {
 		return -1
 	}
 	return http.StatusOK
+}
+
+// A token request caught on the way buys no second token: only a request newer than the last
+// one the hub answered gets one. Without a record of it the hub answers nothing.
+func TestTokenReplay(t *testing.T) {
+	f := newFixture(t)
+	ask := func(at time.Time) int {
+		t.Helper()
+		code, _ := f.postToken(at)
+		return code
+	}
+	// The fixture's own token request is the first one the hub answered.
+	caught := f.now.Add(time.Second)
+	if code := ask(caught); code != http.StatusOK {
+		t.Fatalf("a newer request: %d", code)
+	}
+	if code := ask(caught); code != http.StatusUnauthorized {
+		t.Errorf("the same request again: %d, want %d", code, http.StatusUnauthorized)
+	}
+	if code := ask(f.now.Add(-time.Minute)); code != http.StatusUnauthorized {
+		t.Errorf("an older request within the skew: %d, want %d", code, http.StatusUnauthorized)
+	}
+	if code := ask(caught.Add(time.Second)); code != http.StatusOK {
+		t.Errorf("the next request: %d, want %d", code, http.StatusOK)
+	}
+	newest := caught.Add(time.Second + time.Millisecond)
+	if code := ask(newest); code != http.StatusOK {
+		t.Errorf("a newer request of the same second: %d, want %d", code, http.StatusOK)
+	}
+	f.hub.seenErr = errors.New("api server down")
+	if code, body := f.postToken(caught.Add(2 * time.Second)); code != http.StatusServiceUnavailable || body != "" {
+		t.Errorf("without a writable record: %d %q, want %d", code, body, http.StatusServiceUnavailable)
+	}
+	// A key that waits for the admins is noted, but it gets no token, so it marks nothing.
+	f.hub.seenErr, f.spoke.ApprovedKey = nil, ""
+	if code := ask(f.now.Add(time.Minute)); code != http.StatusAccepted {
+		t.Fatalf("key without approval: %d", code)
+	}
+	if last := f.hub.seen["corp/prod-2"].Last; last == nil || !last.Equal(newest) {
+		t.Errorf("the record stands at %v, want %v", last, newest)
+	}
 }
 
 func TestTokenRequest(t *testing.T) {

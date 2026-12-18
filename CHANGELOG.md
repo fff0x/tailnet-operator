@@ -36,6 +36,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   429 and writes neither a request nor an audit entry, and
   `tailnet_console_access_requests_refused_total` counts it under `limit="open_total"` or
   `limit="rate_total"` ([Manage access](docs/console/access-management.md)).
+- A token the hub's broker already answered gets no second answer: the hub records the time of
+  the newest token request of each spoke under `last` in the annotation `tsunaro.io/spoke-keys`,
+  and a request that is not newer is refused with the same 401 as any other. A copy of a request
+  caught on the way is therefore worth nothing, at every replica of the hub
+  ([Spokes and gateways](docs/console/spokes-gateways.md)).
 - The operator's console API checks at most 20 tokens per second, 40 at once and for every caller
   together; above that it answers 429 and asks the API server nothing
   ([Limitations](docs/reference/limitations.md)).

@@ -298,6 +298,11 @@ func (a *ConsoleAPI) approveSpokeKey(ctx context.Context, tn *tnv1.Tailnet, spok
 	approved := false
 	err := changeSpokeKeys(ctx, a.Client, tn, func(s broker.State) bool {
 		approved = s.Approve(spoke, act.Key, act.Step == "final", a.FourEyes)
+		// A request signed before the approval gets no token: the approval is itself the newest
+		// request the hub counts as answered.
+		if approved && act.Step == "final" {
+			s.Seen(spoke, time.Now())
+		}
 		return approved
 	})
 	return a.spokeKeyAnswer(ctx, tn, spoke, "approval", approved, err)

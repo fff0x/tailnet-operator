@@ -462,3 +462,31 @@ func TestBrokerBackend(t *testing.T) {
 		t.Fatalf("a stale write = %v, want a conflict", err)
 	}
 }
+
+// The record of answered requests lies in the Tailnet, so every replica reads the same one: a
+// request that one replica answered gets no token from another.
+func TestBrokerReplayAcrossReplicas(t *testing.T) {
+	f := newHubFixture(t)
+	first := &Broker{Client: f.c, OperatorNamespace: "operator"}
+	second := &Broker{Client: f.c, OperatorNamespace: "operator"}
+	ctx := context.Background()
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if fresh, err := first.Seen(ctx, "corp", "edge-1", at); err != nil || !fresh {
+		t.Fatalf("the first request: %v, %v", fresh, err)
+	}
+	if fresh, err := second.Seen(ctx, "corp", "edge-1", at); err != nil || fresh {
+		t.Fatalf("the same request at another replica: %v, %v", fresh, err)
+	}
+	if fresh, err := second.Seen(ctx, "corp", "edge-1", at.Add(time.Second)); err != nil || !fresh {
+		t.Fatalf("a newer request at another replica: %v, %v", fresh, err)
+	}
+	// A replica whose record is one request old writes nothing: the API server refuses it.
+	stale := f.hubTailnet(t)
+	if _, err := first.Seen(ctx, "corp", "edge-1", at.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	err := changeSpokeKeys(ctx, f.c, stale, func(s broker.State) bool { return s.Seen("edge-1", at.Add(3*time.Second)) })
+	if !apierrors.IsConflict(err) {
+		t.Fatalf("a stale write = %v, want a conflict", err)
+	}
+}

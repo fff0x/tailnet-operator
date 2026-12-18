@@ -31,7 +31,8 @@ const (
 
 // Broker is the hub's side of spec.hub: it answers the token requests and the Headscale calls
 // of the spokes under policy.spokes with what the hub's Tailnets hold. Every replica serves it.
-// All it reads comes from the informer cache, so a request costs the API server nothing.
+// All it reads comes from the informer cache, so a request costs the API server nothing; a token
+// it issues costs one write to the Tailnet, which records the request it answers.
 type Broker struct {
 	Client            client.Client
 	OperatorNamespace string
@@ -105,6 +106,21 @@ func (b *Broker) RecordRequest(ctx context.Context, tailnet, spoke, key string, 
 		return err
 	}
 	return changeSpokeKeys(ctx, b.Client, &tn, func(s broker.State) bool { return s.Request(spoke, key, at) })
+}
+
+// Seen implements broker.Backend. The write carries the resource version, so the API server
+// holds the lock: a second replica with a stale record fails and issues no second token.
+func (b *Broker) Seen(ctx context.Context, tailnet, spoke string, at time.Time) (bool, error) {
+	var tn tnv1.Tailnet
+	if err := b.Client.Get(ctx, types.NamespacedName{Name: tailnet}, &tn); err != nil {
+		return false, err
+	}
+	var fresh bool
+	err := changeSpokeKeys(ctx, b.Client, &tn, func(s broker.State) bool {
+		fresh = s.Seen(spoke, at)
+		return fresh
+	})
+	return fresh, err
 }
 
 // changeSpokeKeys applies change to the Tailnet's record of spoke keys and writes it when change

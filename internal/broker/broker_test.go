@@ -123,6 +123,28 @@ func TestState(t *testing.T) {
 	if !s.Approve("prod-2", "key-c", false, true) || !s.Approve("prod-2", "key-c", true, true) || s["prod-2"] != (KeyState{Approved: "key-c"}) {
 		t.Fatalf("first and final approval: %+v", s["prod-2"])
 	}
+	// Only a request newer than the last one answered gets a token, and the final approval keeps
+	// that mark, so a request signed before it is too old.
+	if !s.Seen("prod-2", now) || s.Seen("prod-2", now) || s.Seen("prod-2", now.Add(-time.Minute)) {
+		t.Fatalf("replay register: %+v", s["prod-2"])
+	}
+	if !s.Seen("prod-2", now.Add(time.Second)) {
+		t.Fatalf("a newer request was refused: %+v", s["prod-2"])
+	}
+	if !s.Seen("prod-2", now.Add(time.Second+time.Nanosecond)) {
+		t.Fatalf("a newer request of the same second was refused: %+v", s["prod-2"])
+	}
+	s = ParseState(s.Encode())
+	if last := s["prod-2"].Last; last == nil || !last.Equal(now.Add(time.Second+time.Nanosecond)) {
+		t.Fatalf("after a round trip: %v", last)
+	}
+	if !s.Request("prod-2", "key-d", now) || !s.Approve("prod-2", "key-d", false, true) ||
+		!s.Approve("prod-2", "key-d", true, true) || s["prod-2"].Last == nil {
+		t.Fatalf("the approval dropped the replay register: %+v", s["prod-2"])
+	}
+	if s.Seen("prod-2", now) {
+		t.Fatalf("a request older than the approval got a token: %+v", s["prod-2"])
+	}
 	if got := ParseState("{not json"); len(got) != 0 {
 		t.Fatalf("a broken annotation approves %v", got)
 	}

@@ -226,7 +226,7 @@ func (r *TailnetReconciler) hubToken(ctx context.Context, tn *tnv1.Tailnet) (tok
 		if code == http.StatusAccepted {
 			return invalid("HubApprovalPending", fmt.Sprintf("the hub's admins have not approved this cluster's key %s; approve it in the hub's console", fingerprint))
 		}
-		return invalid("HubRefused", fmt.Sprintf("the hub refused the token request for spoke %q of tailnet %q with key %s: the hub must list the spoke under policy.spokes, read this cluster's fragment ConfigMap, and agree on the time within %s",
+		return invalid("HubRefused", fmt.Sprintf("the hub refused the token request for spoke %q of tailnet %q with key %s: the hub must list the spoke under policy.spokes, read this cluster's fragment ConfigMap, and agree on the time within %s; a request must also be newer than the last one the hub answered, so a clock that was set back is refused until it has caught up",
 			h.Spoke, hubTailnet(tn), fingerprint, broker.MaxSkew))
 	case 0:
 		return invalid("Error", "no answer from the hub at spec.hub.url")

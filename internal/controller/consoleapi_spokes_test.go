@@ -506,6 +506,7 @@ func TestConsoleAPISpokeKeyFinalAfterFirst(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Name: "corp"}, &tn); err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now().UTC().Truncate(time.Second)
 	if err := changeSpokeKeys(ctx, c, &tn, func(s broker.State) bool { return s.Request("prod-2", "key-a", time.Now()) }); err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +524,19 @@ func TestConsoleAPISpokeKeyFinalAfterFirst(t *testing.T) {
 	}
 	post("first approval again", "first", http.StatusNoContent)
 	post("final approval", "final", http.StatusNoContent)
-	if got := record(); got != (broker.KeyState{Approved: "key-a"}) {
+	// The approval counts as the newest answered request, so one signed before it gets no token.
+	got := record()
+	if got.Last == nil || got.Approved != "key-a" || got.Requested != "" || got.First != "" {
 		t.Fatalf("after both approvals: %+v", got)
+	}
+	if got.Last.Before(start) {
+		t.Errorf("the approval records %s, before the test started at %s", got.Last, start)
+	}
+	var after tnv1.Tailnet
+	if err := c.Get(ctx, types.NamespacedName{Name: "corp"}, &after); err != nil {
+		t.Fatal(err)
+	}
+	if broker.ParseState(after.Annotations[broker.Annotation]).Seen("prod-2", start) {
+		t.Error("a request signed before the approval would still get a token")
 	}
 }
