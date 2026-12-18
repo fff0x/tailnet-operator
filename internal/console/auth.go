@@ -37,9 +37,11 @@ type Config struct {
 	// Empty: every signed-in person is a user.
 	UserGroup string
 	// OperatorURL is the base URL of the operator's console API; TokenFile holds the projected
-	// ServiceAccount token presented to it.
-	OperatorURL string
-	TokenFile   string
+	// ServiceAccount token presented to it. The API speaks TLS only, so the URL is an https one
+	// and OperatorCAFile holds the certificate of the CA the operator issued itself.
+	OperatorURL    string
+	TokenFile      string
+	OperatorCAFile string
 	// AuditDir switches access management on: admins manage TailnetGrants, and every change is
 	// first appended to AuditDir/audit.jsonl, whose head the ConfigMap AuditAnchor in Namespace
 	// keeps. Empty: the console only reads.
@@ -63,7 +65,8 @@ type Config struct {
 func (c Config) Validate() error {
 	var missing []string
 	for name, v := range map[string]string{"URL": c.URL, "issuer": c.Issuer, "client ID": c.ClientID,
-		"client secret": c.ClientSecret, "admin group": c.AdminGroup, "operator URL": c.OperatorURL, "token file": c.TokenFile} {
+		"client secret": c.ClientSecret, "admin group": c.AdminGroup, "operator URL": c.OperatorURL, "token file": c.TokenFile,
+		"operator CA file": c.OperatorCAFile} {
 		if strings.TrimSpace(v) == "" {
 			missing = append(missing, name)
 		}
@@ -82,9 +85,9 @@ func (c Config) Validate() error {
 			return errors.New("console URL must not have a path")
 		}
 	}
-	if u, err := url.Parse(c.OperatorURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+	if u, err := url.Parse(c.OperatorURL); err != nil || u.Scheme != "https" || u.Host == "" ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return errors.New("console operator URL must be an http(s) URL without path, query or credentials")
+		return errors.New("console operator URL must be an https URL without path, query or credentials")
 	}
 	if c.AuditDir != "" && (strings.TrimSpace(c.AuditAnchor) == "" || strings.TrimSpace(c.Namespace) == "") {
 		return errors.New("console access management needs the audit anchor ConfigMap and its namespace")

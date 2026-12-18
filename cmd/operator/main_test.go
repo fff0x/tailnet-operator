@@ -92,6 +92,39 @@ func TestParseConsoleAPISubject(t *testing.T) {
 	}
 }
 
+func TestParseConsoleAPIService(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"": true, "tsunaro-console-api": true, "a": true,
+		"Console-API": false, "console.api": false, "console_api": false,
+		"-console": false, strings.Repeat("a", 64): false,
+	} {
+		got, err := parseConsoleAPIService(raw)
+		if (err == nil) != ok || (ok && got != raw) {
+			t.Errorf("%q: got %q, %v", raw, got, err)
+		}
+	}
+}
+
+// The console API speaks TLS only: without the Service that names its certificate it stays off,
+// and the operator says so once instead of serving plaintext.
+func TestConsoleAPISubjectFor(t *testing.T) {
+	const subject = "system:serviceaccount:operator:tsunaro-console"
+	for _, tc := range []struct {
+		subject, service, want string
+		off                    bool
+	}{
+		{subject, "tsunaro-console-api", subject, false},
+		{subject, "", "", true},
+		{"", "tsunaro-console-api", "", false},
+		{"", "", "", false},
+	} {
+		got, off := consoleAPISubjectFor(tc.subject, tc.service)
+		if got != tc.want || off != tc.off {
+			t.Errorf("subject %q, service %q: got %q, %t", tc.subject, tc.service, got, off)
+		}
+	}
+}
+
 func TestParseAgentImagePullSecretsErrorsDoNotExposeValues(t *testing.T) {
 	for _, raw := range []string{`["SENSITIVE-VALUE"]`, `{"SENSITIVE-VALUE":`, `"SENSITIVE-VALUE"`} {
 		_, err := parseAgentImagePullSecrets(raw)

@@ -49,6 +49,15 @@ func main() {
 		l.Error(err, "invalid CONSOLE_API_SUBJECT")
 		os.Exit(1)
 	}
+	consoleService, err := parseConsoleAPIService(os.Getenv("CONSOLE_API_SERVICE"))
+	if err != nil {
+		l.Error(err, "invalid CONSOLE_API_SERVICE")
+		os.Exit(1)
+	}
+	consoleSubject, off := consoleAPISubjectFor(consoleSubject, consoleService)
+	if off {
+		l.Info("console API off: CONSOLE_API_SERVICE is not set, so its certificate has no name; upgrade the chart")
+	}
 	brokerAddress := ""
 	if os.Getenv("BROKER_ENABLED") == "true" {
 		brokerAddress = ":8083"
@@ -58,7 +67,7 @@ func main() {
 		AgentScrapePeers:   scrapePeers,
 		LeaderElection:     *leaderElection,
 		MetricsBindAddress: ":8080", HealthProbeBindAddress: ":8081",
-		ConsoleAPISubject: consoleSubject, ConsoleAPIBindAddress: ":8082",
+		ConsoleAPISubject: consoleSubject, ConsoleAPIBindAddress: ":8082", ConsoleAPIService: consoleService,
 		ConsoleAPIActions:  os.Getenv("CONSOLE_API_ACTIONS") == "true",
 		ConsoleAPIFourEyes: os.Getenv("CONSOLE_API_FOUR_EYES") == "true",
 		BrokerBindAddress:  brokerAddress,
@@ -88,6 +97,29 @@ func parseConsoleAPISubject(raw string) (string, error) {
 	if len(parts) != 4 || parts[0] != "system" || parts[1] != "serviceaccount" ||
 		len(validation.IsDNS1123Label(parts[2])) > 0 || len(validation.IsDNS1123Subdomain(parts[3])) > 0 {
 		return "", fmt.Errorf("must be system:serviceaccount:<namespace>:<name>")
+	}
+	return raw, nil
+}
+
+// consoleAPISubjectFor decides whether the console API runs. It speaks TLS only and the name of
+// its certificate is the name of its Service, so a subject without a Service — a chart older than
+// this image — switches the API off and leaves everything else of the operator running. The
+// second result asks the caller for one line in the log.
+func consoleAPISubjectFor(subject, service string) (string, bool) {
+	if subject != "" && service == "" {
+		return "", true
+	}
+	return subject, false
+}
+
+// parseConsoleAPIService accepts only a Service name of the operator's own namespace: it becomes
+// the one DNS name of the console API's certificate. Empty switches the console API off.
+func parseConsoleAPIService(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	if len(validation.IsDNS1123Label(raw)) > 0 {
+		return "", fmt.Errorf("must be a DNS-1123 label")
 	}
 	return raw, nil
 }

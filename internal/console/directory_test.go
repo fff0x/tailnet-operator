@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"k8s.io/client-go/util/cert"
 )
 
 // fakeOperator answers the console API for Tailnet "lab" with the given users and policy JSON.
@@ -179,5 +182,96 @@ func TestDirectoryOrigins(t *testing.T) {
 				t.Fatalf("origin = %+v", o)
 			}
 		})
+	}
+}
+
+// caFile writes a certificate as the console would find the operator's CA in its pod.
+func caFile(t *testing.T, der []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The console reaches the operator over TLS and trusts the CA of its file alone. An unusable file
+// is an answer of its own: the operator never sees the request.
+func TestDirectoryTrustsOperatorCA(t *testing.T) {
+	calls := &atomic.Int32{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"users":[],"nodes":[],"policy":"{}"}`))
+	}))
+	t.Cleanup(srv.Close)
+	ours := caFile(t, srv.Certificate().Raw)
+	// httptest serves one and the same certificate everywhere, so the foreign CA is made here.
+	foreign := filepath.Join(t.TempDir(), "ca.crt")
+	foreignPEM, _, err := cert.GenerateSelfSignedCertKeyWithOptions(cert.SelfSignedCertKeyOptions{Host: "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(foreign, foreignPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d := newDirectory(srv.URL, tokenFile(t, "tok"))
+	d.caFile = ours
+	if _, err := d.get(context.Background(), "lab"); err != nil {
+		t.Fatalf("with the operator's CA: %v", err)
+	}
+	seen := calls.Load()
+	for name, path := range map[string]string{
+		"a foreign CA": foreign,
+		"an empty file": func() string {
+			p := filepath.Join(t.TempDir(), "ca.crt")
+			if err := os.WriteFile(p, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}(),
+		"no file at all": filepath.Join(t.TempDir(), "missing"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDirectory(srv.URL, tokenFile(t, "tok"))
+			d.caFile = path
+			if _, err := d.get(context.Background(), "lab"); err == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+	if name := "unreadable CA"; calls.Load() != seen {
+		t.Errorf("%s: the operator saw %d more requests", name, calls.Load()-seen)
+	}
+	// A file the kubelet replaced takes effect at the next call, without a restart.
+	d = newDirectory(srv.URL, tokenFile(t, "tok"))
+	d.caFile = foreign
+	if _, err := d.get(context.Background(), "lab"); err == nil {
+		t.Fatal("the foreign CA was accepted")
+	}
+	if err := os.WriteFile(d.caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.forget("lab")
+	if _, err := d.get(context.Background(), "lab"); err != nil {
+		t.Fatalf("after the exchange: %v", err)
+	}
+}
+
+// An answer that leads somewhere else is an answer, not a request to another server: the console
+// never carries its token to the target of a redirect.
+func TestDirectoryFollowsNoRedirect(t *testing.T) {
+	target := &atomic.Int32{}
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { target.Add(1) }))
+	t.Cleanup(elsewhere.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	if _, err := newDirectory(srv.URL, tokenFile(t, "tok")).get(context.Background(), "lab"); err == nil {
+		t.Fatal("a redirect was taken for an answer")
+	}
+	if target.Load() != 0 {
+		t.Errorf("the target of the redirect saw %d requests", target.Load())
 	}
 }

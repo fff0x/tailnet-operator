@@ -203,10 +203,14 @@ spec:
               value: {{ $c.oidc.adminGroup | quote }}
             - name: CONSOLE_USER_GROUP
               value: {{ $c.oidc.userGroup | quote }}
+            # The console API speaks TLS only. The host is the name of the Service, which is the
+            # one name in the operator's certificate; its CA comes from the ConfigMap below.
             - name: CONSOLE_OPERATOR_URL
-              value: {{ printf "http://%s-console-api.%s.svc:8082" (include "tailnet-operator.name" .) $ns | quote }}
+              value: {{ printf "https://%s-console-api.%s.svc:8082" (include "tailnet-operator.name" .) $ns | quote }}
             - name: CONSOLE_API_TOKEN_FILE
               value: /var/run/secrets/tsunaro.io/console-api/token
+            - name: CONSOLE_OPERATOR_CA_FILE
+              value: /var/run/secrets/tsunaro.io/console-api-ca/ca.crt
             {{- if $am.enabled }}
             - name: CONSOLE_AUDIT_DIR
               value: /var/lib/tsunaro-console
@@ -234,6 +238,9 @@ spec:
             - name: console-api-token
               mountPath: /var/run/secrets/tsunaro.io/console-api
               readOnly: true
+            - name: console-api-ca
+              mountPath: /var/run/secrets/tsunaro.io/console-api-ca
+              readOnly: true
             {{- if $am.enabled }}
             - name: audit
               mountPath: /var/lib/tsunaro-console
@@ -256,6 +263,12 @@ spec:
                   audience: tailnet-operator
                   expirationSeconds: 600
                   path: token
+        # The operator writes this ConfigMap minutes after its first start; until then the console
+        # reaches its API with nothing, which costs the pages their data from Headscale.
+        - name: console-api-ca
+          configMap:
+            name: {{ printf "%s-console-api-ca" (include "tailnet-operator.name" .) }}
+            optional: true
         {{- if $am.enabled }}
         - name: audit
           persistentVolumeClaim:

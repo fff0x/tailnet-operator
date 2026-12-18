@@ -56,7 +56,8 @@ func configFromEnv(getenv func(string) string) console.Config {
 		ClientSecret: getenv("OIDC_CLIENT_SECRET"), Scopes: strings.Fields(strings.ReplaceAll(getenv("OIDC_SCOPES"), ",", " ")),
 		AdminGroup: getenv("CONSOLE_ADMIN_GROUP"), UserGroup: getenv("CONSOLE_USER_GROUP"),
 		OperatorURL: getenv("CONSOLE_OPERATOR_URL"), TokenFile: getenv("CONSOLE_API_TOKEN_FILE"),
-		AuditDir: getenv("CONSOLE_AUDIT_DIR"), AuditAnchor: getenv("CONSOLE_AUDIT_ANCHOR"), Namespace: getenv("POD_NAMESPACE"),
+		OperatorCAFile: getenv("CONSOLE_OPERATOR_CA_FILE"),
+		AuditDir:       getenv("CONSOLE_AUDIT_DIR"), AuditAnchor: getenv("CONSOLE_AUDIT_ANCHOR"), Namespace: getenv("POD_NAMESPACE"),
 		FourEyes: getenv("CONSOLE_FOUR_EYES") == "true", RetentionDays: number("CONSOLE_RETENTION_DAYS", 0),
 		RequestLimitOpen: number("CONSOLE_REQUEST_LIMIT_OPEN", 15), RequestLimitRate: number("CONSOLE_REQUEST_LIMIT_PER_15M", 3),
 	}

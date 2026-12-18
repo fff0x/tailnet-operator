@@ -137,6 +137,19 @@ The `POST` and `DELETE` paths exist only with `CONSOLE_API_ACTIONS=true`, which 
 gateway is reported restartable. See
 [Release spoke fragments and restart gateways](spokes-gateways.md).
 
+The API speaks TLS 1.3 and nothing else. The operator issues the certificate itself, for the name
+of its Service (`<name>-console-api.<namespace>.svc`) and for 365 days, with a CA that signs this
+one certificate; it keeps the pair in the Secret `<name>-console-api-tls` and the CA in the
+ConfigMap `<name>-console-api-ca`, both owned by the Service. Thirty days before the end it issues
+the next pair, adds its CA to the ConfigMap and changes over an hour later, so neither pod
+restarts. The chart gives the operator `CONSOLE_API_SERVICE` (the Service, and so the name of the
+certificate) and the console `CONSOLE_OPERATOR_CA_FILE`
+(`/var/run/secrets/tsunaro.io/console-api-ca/ca.crt`, the ConfigMap mounted read-only and
+`optional`). The console trusts that file alone, reads it again at every call and follows no
+redirect. In the minutes after an install or an upgrade the file is still missing or old: the
+console's pages then say the operator cannot provide the Tailnet until the kubelet has brought the
+CA in.
+
 Every request carries a ServiceAccount token with the audience `tailnet-operator`, which the kubelet
 projects into the console pod and rotates (lifetime 10 minutes). The operator checks it with a
 `TokenReview` and accepts only the console's ServiceAccount
@@ -148,8 +161,8 @@ answers 502, the node list names the spoke's own nodes only, and the policy carr
 spoke's own grants. Error answers have no body, and logs name only the reason.
 
 The console keeps each Tailnet's answers, and its errors, for 15 seconds in memory and asks the API
-once per Tailnet at a time, so a change appears on the page up to 15 seconds late. The API speaks
-plain HTTP inside the cluster; with `networkPolicy.enabled` only the console reaches it (see [Network policy](setup.md#network-policy)).
+once per Tailnet at a time, so a change appears on the page up to 15 seconds late. With
+`networkPolicy.enabled` only the console reaches the API (see [Network policy](setup.md#network-policy)).
 
 ## Sessions
 

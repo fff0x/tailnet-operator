@@ -2,7 +2,10 @@
 {{- $name := printf "%s-console-api" (include "tailnet-operator.name" .) }}
 {{- $ns := include "tailnet-operator.namespace" . }}
 # The operator's console API: Headscale users, tagged nodes and the live policy per Tailnet, for
-# the console's ServiceAccount only. Every operator replica serves it.
+# the console's ServiceAccount only. Every operator replica serves it, over TLS: the operator
+# issues the certificate itself, for this Service's name, and keeps it in the Secret
+# "<name>-console-api-tls" and its CA in the ConfigMap "<name>-console-api-ca". Both objects
+# belong to this Service and go with it; the chart never writes them.
 apiVersion: v1
 kind: Service
 metadata:

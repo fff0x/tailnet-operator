@@ -1364,8 +1364,8 @@ func TestConsoleOffByDefault(t *testing.T) {
 	}
 	_, c := operator(t, m)
 	for _, e := range c.Env {
-		if e.Name == "CONSOLE_API_SUBJECT" {
-			t.Error("default operator enables the console API")
+		if e.Name == "CONSOLE_API_SUBJECT" || e.Name == "CONSOLE_API_SERVICE" {
+			t.Errorf("default operator carries %s", e.Name)
 		}
 	}
 	for _, p := range c.Ports {
@@ -1433,11 +1433,20 @@ func TestConsoleObjects(t *testing.T) {
 	// Console API: the projected token, the operator's listener and its TokenReview right.
 	equal(t, "console token volume", pod.Spec.Volumes, []corev1.Volume{{Name: "console-api-token", VolumeSource: corev1.VolumeSource{
 		Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-			Audience: "tailnet-operator", ExpirationSeconds: new(int64(600)), Path: "token"}}}}}}})
-	equal(t, "console token mount", c.VolumeMounts, []corev1.VolumeMount{{Name: "console-api-token", MountPath: "/var/run/secrets/tsunaro.io/console-api", ReadOnly: true}})
+			Audience: "tailnet-operator", ExpirationSeconds: new(int64(600)), Path: "token"}}}}}},
+		{Name: "console-api-ca", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: "tailnet-operator-console-api-ca"}, Optional: new(true)}}}})
+	equal(t, "console token mount", c.VolumeMounts, []corev1.VolumeMount{
+		{Name: "console-api-token", MountPath: "/var/run/secrets/tsunaro.io/console-api", ReadOnly: true},
+		{Name: "console-api-ca", MountPath: "/var/run/secrets/tsunaro.io/console-api-ca", ReadOnly: true}})
 	equal(t, "console token file", envVar(t, c, "CONSOLE_API_TOKEN_FILE").Value, "/var/run/secrets/tsunaro.io/console-api/token")
-	equal(t, "console operator URL", envVar(t, c, "CONSOLE_OPERATOR_URL").Value, "http://tailnet-operator-console-api."+releaseNamespace+".svc:8082")
+	equal(t, "console CA file", envVar(t, c, "CONSOLE_OPERATOR_CA_FILE").Value, "/var/run/secrets/tsunaro.io/console-api-ca/ca.crt")
+	// The host of the address is the name of the console API Service, which is the one name in
+	// the certificate the operator issues for it.
 	_, opc := operator(t, m)
+	service := envVar(t, opc, "CONSOLE_API_SERVICE").Value
+	equal(t, "console API service", service, "tailnet-operator-console-api")
+	equal(t, "console operator URL", envVar(t, c, "CONSOLE_OPERATOR_URL").Value, "https://"+service+"."+releaseNamespace+".svc:8082")
 	equal(t, "console API subject", envVar(t, opc, "CONSOLE_API_SUBJECT").Value, "system:serviceaccount:"+releaseNamespace+":tailnet-operator-console")
 	if !slices.Contains(opc.Ports, corev1.ContainerPort{Name: "console-api", ContainerPort: 8082}) {
 		t.Errorf("operator ports %v lack console-api", opc.Ports)

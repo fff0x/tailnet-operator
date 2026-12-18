@@ -76,6 +76,10 @@ spec:
             {{- if .Values.console.enabled }}
             - name: CONSOLE_API_SUBJECT
               value: {{ include "tailnet-operator.consoleSubject" . | quote }}
+            # The name of the Service is the one name in the certificate the operator issues for
+            # its console API, and it names the Secret and the ConfigMap that carry it.
+            - name: CONSOLE_API_SERVICE
+              value: {{ printf "%s-console-api" (include "tailnet-operator.name" .) | quote }}
             # The console API's write paths exist only with access management: they are audited
             # admin actions, and the audit log is part of it.
             - name: CONSOLE_API_ACTIONS

@@ -3,7 +3,9 @@
 package manager
 
 import (
+	"crypto/tls"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"time"
@@ -46,6 +48,10 @@ type Options struct {
 	// ConsoleAPISubject is the console's ServiceAccount username; empty disables the console API.
 	ConsoleAPISubject     string
 	ConsoleAPIBindAddress string
+	// ConsoleAPIService is the Service the console API is reached by. Its name gives the
+	// certificate its only DNS name and names the Secret and the ConfigMap the operator keeps.
+	// The console API serves TLS and nothing else, so a subject without a Service is an error.
+	ConsoleAPIService string
 	// ConsoleAPIActions admits the console API's write paths (approve a spoke fragment, restart
 	// a gateway Pod, approve or withdraw a spoke's key). Without the matching RBAC they answer 403.
 	ConsoleAPIActions bool
@@ -60,7 +66,7 @@ type Options struct {
 // New requires an explicit REST config; it never discovers the user's current kube-context.
 // With election enabled, the caller must exit the process when Start returns. A shutdown
 // timeout or leadership loss can leave workers running until process exit.
-func New(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
+func New(cfg *rest.Config, opts Options) (_ ctrl.Manager, err error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("REST config is required")
 	}
@@ -133,17 +139,37 @@ func New(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
 		}
 	}
 	if opts.ConsoleAPISubject != "" {
+		if opts.ConsoleAPIService == "" {
+			return nil, fmt.Errorf("console API: no Service name, so no certificate name")
+		}
 		// Every replica serves it; the Service spreads calls without leader election. The two
 		// write paths are idempotent and guarded (pending hash, Pod UID), so a second replica
 		// carrying out the same request changes nothing twice.
 		api := &controller.ConsoleAPI{Client: mgr.GetClient(), OperatorNamespace: opts.Namespace, Subject: opts.ConsoleAPISubject,
 			Metrics: metrics, Actions: opts.ConsoleAPIActions, FourEyes: opts.ConsoleAPIFourEyes}
+		// Only the leader issues and rotates; every replica serves the pair of the Secret.
+		certs := &controller.ConsoleAPICert{Client: mgr.GetClient(), Namespace: opts.Namespace, Service: opts.ConsoleAPIService}
+		listener, listenErr := net.Listen("tcp", opts.ConsoleAPIBindAddress)
+		if listenErr != nil {
+			return nil, fmt.Errorf("listen console API: %w", listenErr)
+		}
+		// New fails as a whole: whatever goes wrong after this line closes the port again.
+		defer func() {
+			if err != nil {
+				_ = listener.Close()
+			}
+		}()
 		timeout := 20 * time.Second
-		if err := mgr.Add(&runtimemanager.Server{Name: "console-api", ShutdownTimeout: &timeout, Server: &http.Server{
-			Addr: opts.ConsoleAPIBindAddress, Handler: api.Handler(), MaxHeaderBytes: 64 << 10,
-			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute,
-		}}); err != nil {
+		if err := mgr.Add(&runtimemanager.Server{Name: "console-api", ShutdownTimeout: &timeout,
+			Listener: tls.NewListener(listener, &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: certs.GetCertificate}),
+			Server: &http.Server{
+				Handler: api.Handler(), MaxHeaderBytes: 64 << 10,
+				ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute,
+			}}); err != nil {
 			return nil, fmt.Errorf("add console API: %w", err)
+		}
+		if err := mgr.Add(certs); err != nil {
+			return nil, fmt.Errorf("add console API certificate: %w", err)
 		}
 	}
 	if opts.BrokerBindAddress != "" {

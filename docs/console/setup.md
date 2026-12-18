@@ -52,7 +52,10 @@ Secrets or ConfigMaps; the client secret reaches it as an environment variable f
 
 The chart also turns on the operator's console API: port 8082 on every operator replica, the
 Service `<name>-console-api` and a ClusterRole of the same name that lets the operator create
-`TokenReviews`. See [Console API](reference.md#console-api).
+`TokenReviews`. The API speaks TLS; the operator writes its certificate into the Secret
+`<name>-console-api-tls` and the CA the console trusts into the ConfigMap `<name>-console-api-ca`,
+both in its own namespace, in the first minutes after the install. Until then the console's pages
+lack the data from Headscale. See [Console API](reference.md#console-api).
 
 With `networkPolicy.enabled`, set `console.networkPolicy.idpCIDRs` to the addresses of the identity
 provider; rendering fails without them. See [Network policy](#network-policy).

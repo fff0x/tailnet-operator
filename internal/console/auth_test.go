@@ -140,7 +140,7 @@ func newTestConsole(t *testing.T, mutate func(*Config), objs ...client.Object) *
 	idp := newFakeIdP(t)
 	cfg := Config{URL: "https://console.example", Issuer: idp.srv.URL, ClientID: "console", ClientSecret: "secret",
 		Scopes: []string{"openid", "profile", "groups"}, AdminGroup: "admins", UserGroup: "users",
-		OperatorURL: "http://127.0.0.1:1", TokenFile: "/nonexistent"}
+		OperatorURL: "https://127.0.0.1:1", TokenFile: "/nonexistent", OperatorCAFile: "/nonexistent"}
 	if mutate != nil {
 		mutate(&cfg)
 	}
@@ -395,7 +395,8 @@ func TestLogsCarryNoIdentity(t *testing.T) {
 
 func TestConfigValidate(t *testing.T) {
 	good := Config{URL: "https://console.example", Issuer: "https://id.example", ClientID: "c", ClientSecret: "s3cr3t",
-		Scopes: []string{"openid"}, AdminGroup: "admins", OperatorURL: "http://tsunaro-console-api.operator.svc:8082", TokenFile: "/token"}
+		Scopes: []string{"openid"}, AdminGroup: "admins", OperatorURL: "https://tsunaro-console-api.operator.svc:8082",
+		TokenFile: "/token", OperatorCAFile: "/ca.crt"}
 	if err := good.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -410,10 +411,14 @@ func TestConfigValidate(t *testing.T) {
 		"no admin group":  func(c *Config) { c.AdminGroup = "" },
 		"no openid scope": func(c *Config) { c.Scopes = []string{"profile"} },
 		"no operator URL": func(c *Config) { c.OperatorURL = "" },
-		"operator path":   func(c *Config) { c.OperatorURL = "http://op:8082/v1" },
+		"operator path":   func(c *Config) { c.OperatorURL = "https://op:8082/v1" },
 		"operator scheme": func(c *Config) { c.OperatorURL = "ftp://op:8082" },
-		"operator creds":  func(c *Config) { c.OperatorURL = "http://u:p@op:8082" },
-		"no token file":   func(c *Config) { c.TokenFile = "" },
+		// The console API speaks TLS only, so plaintext is a configuration error, and without
+		// the CA of the operator the console would have to trust the system roots.
+		"operator http":  func(c *Config) { c.OperatorURL = "http://op:8082" },
+		"operator creds": func(c *Config) { c.OperatorURL = "https://u:p@op:8082" },
+		"no token file":  func(c *Config) { c.TokenFile = "" },
+		"no CA file":     func(c *Config) { c.OperatorCAFile = " " },
 	} {
 		c := good
 		mutate(&c)

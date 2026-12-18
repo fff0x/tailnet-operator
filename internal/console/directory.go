@@ -3,6 +3,8 @@ package console
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"tsunaro.io/tailnet-operator/internal/certificates"
 	"tsunaro.io/tailnet-operator/internal/headscale"
 	"tsunaro.io/tailnet-operator/internal/policy"
 )
@@ -56,12 +59,22 @@ type taggedNode struct {
 type directory struct {
 	base      string
 	tokenFile string
-	client    *http.Client
-	now       func() time.Time
-	timeout   time.Duration
-	fetch     sync.Mutex // held while reading the operator
-	mu        sync.Mutex // guards cache
-	cache     map[string]cachedData
+	// caFile holds the certificate of the CA that issued the operator's. Empty means the client
+	// trusts the system roots, which only the tests use; in the cluster it is always set.
+	caFile  string
+	client  *http.Client
+	now     func() time.Time
+	timeout time.Duration
+	fetch   sync.Mutex // held while reading the operator
+	mu      sync.Mutex // guards cache and trust
+	cache   map[string]cachedData
+	trust   trusted
+}
+
+// trusted is the client built for one content of the CA file, kept until that content changes.
+type trusted struct {
+	bundle []byte
+	client *http.Client
 }
 
 type cachedData struct {
@@ -70,9 +83,47 @@ type cachedData struct {
 	err  error
 }
 
+// newDirectory leaves caFile to the caller: New sets it, the tests reach a server without TLS.
 func newDirectory(base, tokenFile string) *directory {
-	return &directory{base: strings.TrimSuffix(base, "/"), tokenFile: tokenFile, client: &http.Client{Timeout: 10 * time.Second},
+	return &directory{base: strings.TrimSuffix(base, "/"), tokenFile: tokenFile, client: apiClient(nil),
 		now: time.Now, timeout: loadTimeout, cache: map[string]cachedData{}}
+}
+
+// apiClient talks to one API and nothing else: it follows no redirect, so a moved answer stays an
+// answer of the operator, and with a bundle it trusts that CA alone, over TLS 1.3.
+func apiClient(pool *x509.CertPool) *http.Client {
+	c := &http.Client{Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if pool != nil {
+		c.Transport = &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool}}
+	}
+	return c
+}
+
+// trustedClient reads the CA file on every call, because the kubelet replaces it while the pod
+// runs, and builds a client only when its content changed.
+func (d *directory) trustedClient() (*http.Client, error) {
+	if d.caFile == "" {
+		return d.client, nil
+	}
+	bundle, err := os.ReadFile(d.caFile)
+	if err != nil {
+		return nil, &apiError{msg: "console API CA unreadable"}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.trust.client != nil && bytes.Equal(d.trust.bundle, bundle) {
+		return d.trust.client, nil
+	}
+	pool, err := certificates.ParseCABundle(bundle)
+	if err != nil {
+		return nil, &apiError{msg: "console API CA unreadable"}
+	}
+	if d.trust.client != nil {
+		d.trust.client.CloseIdleConnections()
+	}
+	d.trust = trusted{bundle: bundle, client: apiClient(pool)}
+	return d.trust.client, nil
 }
 
 func (d *directory) cached(key string) (cachedData, bool) {
@@ -222,6 +273,10 @@ func (d *directory) call(ctx context.Context, method, tailnet, kind string, body
 	if err != nil {
 		return &apiError{msg: "console API token unreadable"}
 	}
+	client, err := d.trustedClient()
+	if err != nil {
+		return err
+	}
 	var payload io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -238,7 +293,7 @@ func (d *directory) call(ctx context.Context, method, tailnet, kind string, body
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := d.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return &apiError{msg: fmt.Sprintf("console API %s unreachable", kind)}
 	}

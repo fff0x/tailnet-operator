@@ -29,6 +29,18 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ### Changed
 
+- The operator's console API speaks TLS 1.3 and no longer plain HTTP. The operator issues the
+  certificate itself, for the name of its Service and for 365 days, keeps it in the Secret
+  `<name>-console-api-tls` with its CA in the ConfigMap `<name>-console-api-ca`, and renews it
+  thirty days before the end with an hour in which both are good. The console trusts that CA
+  alone ([Console API](docs/console/reference.md#console-api)).
+- Raise chart and image together. An older image with the new chart ignores the certificate and
+  the console reaches nothing. A newer image with an older chart does not run the console: the
+  operator switches its console API off and says so in one log line, and the console exits at its
+  start because it has no CA file.
+- In the first minutes after an install or an upgrade the console's pages lack the data from
+  Headscale: the operator writes the certificate after its start, and the kubelet brings the CA
+  into the console pod with a delay ([Troubleshooting](docs/console/troubleshooting.md)).
 - The console's ClusterRole reads `tailnetegresses` as well, five kinds in all. `helm upgrade`
   renews it ([Set up the console](docs/console/setup.md)).
 - The example names of a `TailnetGrant` name target and purpose, not a person: the object name

@@ -150,7 +150,7 @@ flowchart LR
   con -.->|accessManagement: create / patch TailnetGrants<br/>and TailnetAccessRequests,<br/>write the audit head ConfigMap| api
   prom[Prometheus] -.->|accessManagement: HTTP :8081 /metrics| con
   con -.->|accessManagement: append + fsync| vol[(PVC audit.jsonl)]
-  con -->|HTTP :8082, projected token| op[tailnet-operator<br/>console API]
+  con -->|HTTPS :8082, projected token| op[tailnet-operator<br/>console API]
   op -->|TokenReview| api
   op -->|working key| hs[Headscale API<br/>users, nodes, policy]
   peer -.->|sign-in, PKCE| idp[OIDC identity provider]
