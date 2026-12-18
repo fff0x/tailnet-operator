@@ -159,7 +159,7 @@ TailnetAccessRequestSpec is what a person asked for. The console writes it once;
 | --- | --- | --- | --- |
 | `action` | string | yes | Create asks for a new TailnetGrant; Extend asks for a new expiresAt of grantName. One of `Create`, `Extend`. |
 | `description` | string | no | Max length 253. |
-| `duration` | string | yes | AccessDuration is a lifetime the console offers, counted from the last approval. One of `1h`, `8h`, `24h`, `7d`, `30d`, `permanent`. |
+| `duration` | string | yes | AccessDuration is a lifetime the console offers, counted from the last approval. One of `30m`, `1h`, `4h`, `8h`, `24h`, `7d`, `30d`, `365d`, `permanent`. |
 | `grantName` | string | no | The console grant to extend. Max length 253. |
 | `ports[]` | []integer | no | Items 1–16. |
 | `requestedAs` | string | yes | The requester's console role at the time of the request; it decides how many approvals the request needs. One of `User`, `Admin`. |

@@ -27,8 +27,18 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   `N unknown`. A reason that only names the chosen way of working stays neutral
   ([Tables](docs/console/use.md#tables)).
 
+- Console: the lifetimes of a grant and a request now also offer **30 minutes**, **4 hours** and
+  **1 year** (365 days). The preselected one stays 8 hours
+  ([Manage access](docs/console/access-management.md)).
+
 ### Changed
 
+- A request made as a user lasts one year at most: **Permanent** belongs to admins, who may write
+  such a grant without asking, and an admin raises a user's grant to permanent afterwards. Apply
+  the CRDs before the operator and the console (`task crd-upgrade`), or the API server refuses a
+  request with one of the three new lifetimes. A user's permanent request made before this change
+  stays open and can only be rejected or withdrawn
+  ([Manage access](docs/console/access-management.md)).
 - The operator's console API speaks TLS 1.3 and no longer plain HTTP. The operator issues the
   certificate itself, for the name of its Service and for 365 days, keeps it in the Secret
   `<name>-console-api-tls` with its CA in the ConfigMap `<name>-console-api-ca`, and renews it

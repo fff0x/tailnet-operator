@@ -51,7 +51,8 @@ number of grants shown.
      word typed, whatever the case and the accents. A ticked person always stays in view. The
      filter needs JavaScript; without it the block lists every person. The form is built for
      about 5,000 people in a tailnet.
-   - **Duration.** 1 hour, 8 hours, 24 hours, 7 days, 30 days or permanent, counted from now.
+   - **Duration.** 30 minutes, 1 hour, 4 hours, 8 hours, 24 hours, 7 days, 30 days, 1 year (365
+     days) or permanent, counted from now.
 
 The server checks every field again against the same lists. The grant is named `console-` plus ten
 random characters. A grant without an expiry shows "never" under **Expires**; the audit log
@@ -99,6 +100,12 @@ requests they can approve, including requests they can close after the grant was
 requests** lists these first, followed by requests the admin already approved and can still reject,
 other pending requests, then history. An admin's own requests never count toward **Needs my decision**.
 Within each of these groups the newest request comes first.
+
+A request carries the same lifetimes as a grant, with one difference: somebody who asks as a user
+chooses at most one year. "Permanent" belongs to admins, who may write such a grant without asking;
+an admin who asks for themselves still sees it. A user who needs access for longer asks for a year
+and an admin sets the grant to **Permanent** afterwards, on **Grants**. A user's permanent request
+from an older console, or one written with `kubectl`, can only be rejected or withdrawn.
 
 ### Long lists
 

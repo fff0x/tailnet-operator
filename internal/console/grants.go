@@ -38,8 +38,19 @@ var grantDurations = []struct {
 	Value, Label string
 	D            time.Duration
 }{
-	{"1h", "1 hour", time.Hour}, {"8h", "8 hours", 8 * time.Hour}, {"24h", "24 hours", 24 * time.Hour},
-	{"7d", "7 days", 7 * 24 * time.Hour}, {"30d", "30 days", 30 * 24 * time.Hour}, {"permanent", "Permanent", 0},
+	{"30m", "30 minutes", 30 * time.Minute}, {"1h", "1 hour", time.Hour}, {"4h", "4 hours", 4 * time.Hour},
+	{"8h", "8 hours", 8 * time.Hour}, {"24h", "24 hours", 24 * time.Hour}, {"7d", "7 days", 7 * 24 * time.Hour},
+	{"30d", "30 days", 30 * 24 * time.Hour}, {"365d", "1 year", 365 * 24 * time.Hour}, {"permanent", "Permanent", 0},
+}
+
+// durationsFor is what a role may ask for: an admin every lifetime, anybody else every one but
+// "Permanent". An admin who asks for themselves may choose it, because they could write the grant
+// without asking at all.
+func durationsFor(admin bool) any {
+	if admin {
+		return grantDurations
+	}
+	return grantDurations[:len(grantDurations)-1]
 }
 
 // grantTarget is one destination a grant may name: an ingress, a spoke tag or addresses inside a

@@ -1026,3 +1026,129 @@ func TestExtensionLosesToRevocation(t *testing.T) {
 		t.Errorf("extended to %v", g.Spec.ExpiresAt)
 	}
 }
+
+// The lifetimes a person may ask for: a user up to one year, an admin also "Permanent", in every
+// form and on every path that writes a request or a grant.
+func TestRequestDurations(t *testing.T) {
+	c := newRequestConsole(t, false)
+	uma, ada := c.as(t, "uma", false), c.as(t, "ada", true)
+	// The whole list, ascending, "Permanent" last.
+	var labels []string
+	for _, d := range grantDurations {
+		labels = append(labels, d.Label)
+	}
+	if !slices.Equal(labels, []string{"30 minutes", "1 hour", "4 hours", "8 hours", "24 hours", "7 days", "30 days", "1 year", "Permanent"}) {
+		t.Fatalf("durations %q", labels)
+	}
+	option := func(page, value string) bool { return strings.Contains(page, `<option value="`+value+`"`) }
+	// The request form offers a user every lifetime but "Permanent", an admin all of them.
+	const wiki = "?target=lab/ingress/apps/wiki"
+	for _, d := range grantDurations {
+		if option(c.page(t, "/requests/new"+wiki, uma), d.Value) != (d.Value != "permanent") {
+			t.Errorf("the request form offers a user %q wrongly", d.Value)
+		}
+		if !option(c.page(t, "/requests/new"+wiki, ada), d.Value) {
+			t.Errorf("the request form lacks %q for an admin", d.Value)
+		}
+	}
+	// The grant forms of an admin keep the whole list.
+	if page := c.page(t, "/grants/new"+wiki, ada); !option(page, "permanent") || !option(page, "365d") {
+		t.Error("the grant form lacks a lifetime")
+	}
+	// Every lifetime but "Permanent" becomes a request whose approval ends it that much later.
+	seen := []string{}
+	for _, d := range grantDurations {
+		if d.Value == "permanent" {
+			continue
+		}
+		t.Run(d.Value, func(t *testing.T) {
+			form := url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"443"}, "duration": {d.Value}}
+			c.expect(t, "request", c.post(t, "/requests", uma, form), http.StatusSeeOther)
+			req := c.latest(t, seen...)
+			seen = append(seen, req.Name)
+			at := grantNow.Add(time.Duration(len(seen)) * time.Minute)
+			c.now, c.audit.now = func() time.Time { return at }, func() time.Time { return at }
+			c.expect(t, "approve", c.post(t, "/requests/"+req.Name+"/approve", ada, nil), http.StatusSeeOther)
+			g := c.grant(t, "console-"+strings.TrimPrefix(req.Name, "request-"))
+			if g.Spec.ExpiresAt == nil || !g.Spec.ExpiresAt.Time.Equal(at.Add(d.D)) {
+				t.Fatalf("%s expires at %v, want %v", d.Value, g.Spec.ExpiresAt, at.Add(d.D))
+			}
+			// The same lifetime extends the grant.
+			c.expect(t, "extend request", c.post(t, "/grants/"+g.Name+"/request", uma, url.Values{"duration": {d.Value}}), http.StatusSeeOther)
+			ext := c.latest(t, seen...)
+			seen = append(seen, ext.Name)
+			c.expect(t, "approve extension", c.post(t, "/requests/"+ext.Name+"/approve", ada, nil), http.StatusSeeOther)
+			if g := c.grant(t, g.Name); !g.Spec.ExpiresAt.Time.Equal(at.Add(d.D)) {
+				t.Fatalf("extension to %s: %v", d.Value, g.Spec.ExpiresAt)
+			}
+		})
+	}
+	// "Ask to extend" on the Requests page follows the same rule: the user now has grants. An
+	// admin extends on the Grants page, which keeps the whole list.
+	for _, d := range grantDurations {
+		if option(c.page(t, "/requests", uma), d.Value) != (d.Value != "permanent") {
+			t.Errorf("Ask to extend offers a user %q wrongly", d.Value)
+		}
+	}
+	if page := c.page(t, "/grants", ada); !option(page, "permanent") || !option(page, "365d") {
+		t.Error("the grants page lacks a lifetime")
+	}
+
+	// A user's permanent request is refused before any object or audit entry is written.
+	before := len(c.audit.state(context.Background()).Entries)
+	grantName := "console-" + strings.TrimPrefix(seen[0], "request-")
+	for name, path := range map[string]string{"new request": "/requests", "extension": "/grants/" + grantName + "/request"} {
+		form := url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"443"}, "duration": {"permanent"}}
+		c.expect(t, name, c.post(t, path, uma, form), http.StatusBadRequest)
+	}
+	if got := c.latestOrNone(t, seen...); got != "" {
+		t.Errorf("a permanent user request was written: %s", got)
+	}
+	if now := len(c.audit.state(context.Background()).Entries); now != before {
+		t.Errorf("%d audit entries written for a refused request", now-before)
+	}
+	// A permanent request written before the rule may be rejected and withdrawn, never approved.
+	old := &tnv1.TailnetAccessRequest{ObjectMeta: metav1.ObjectMeta{Name: "request-permanent"},
+		Spec: tnv1.TailnetAccessRequestSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, Action: "Extend", GrantName: grantName,
+			Requester: c.id("uma"), RequestedAs: requestedAsUser, Duration: "permanent"}}
+	if err := c.writer.Create(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	c.expect(t, "approve old", c.post(t, "/requests/"+old.Name+"/approve", ada, nil), http.StatusConflict)
+	if page := c.page(t, "/requests", ada); !strings.Contains(page, `action="/requests/`+old.Name+`/reject"`) ||
+		strings.Contains(page, `action="/requests/`+old.Name+`/approve"`) {
+		t.Error("the old request offers approval, or no rejection")
+	}
+	c.expect(t, "withdraw old", c.post(t, "/requests/"+old.Name+"/withdraw", uma, nil), http.StatusSeeOther)
+	c.expect(t, "reject withdrawn", c.post(t, "/requests/"+old.Name+"/reject", ada, nil), http.StatusConflict)
+
+	// An admin writes a permanent grant, extends a user's grant to "Permanent", and under
+	// four-eyes asks for one themselves.
+	admin := url.Values{"target": {"lab/ingress/apps/wiki"}, "ports": {"443"}, "sources": {c.id("uma") + "@"}, "duration": {"permanent"}}
+	c.expect(t, "admin grant", c.post(t, "/grants", ada, admin), http.StatusSeeOther)
+	for _, g := range c.consoleGrants(t) {
+		if g.Name != grantName && g.Spec.ExpiresAt != nil && g.Annotations[requestAnnotation] == "" {
+			t.Fatalf("permanent grant %s expires at %v", g.Name, g.Spec.ExpiresAt)
+		}
+	}
+	c.expect(t, "extend to permanent", c.post(t, "/grants/"+grantName+"/extend", ada, url.Values{"duration": {"permanent"}}), http.StatusSeeOther)
+	if g := c.grant(t, grantName); g.Spec.ExpiresAt != nil {
+		t.Fatalf("extended grant still expires at %v", g.Spec.ExpiresAt)
+	}
+	c.fourEyes = true
+	c.expect(t, "admin asks", c.post(t, "/requests", ada, admin), http.StatusSeeOther)
+	if req := c.latest(t, append(seen, old.Name)...); req.Spec.Duration != "permanent" || req.Spec.RequestedAs != requestedAsAdmin {
+		t.Fatalf("admin request %+v", req.Spec)
+	}
+}
+
+// latestOrNone names the one request not in seen, or "" when there is none.
+func (c *testConsole) latestOrNone(t *testing.T, seen ...string) string {
+	t.Helper()
+	for _, r := range c.requests(t) {
+		if !slices.Contains(seen, r.Name) {
+			return r.Name
+		}
+	}
+	return ""
+}

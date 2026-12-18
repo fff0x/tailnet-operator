@@ -96,6 +96,10 @@ func refusal(req *tnv1.TailnetAccessRequest, decision, who, role string, approve
 		return "Nobody decides their own request."
 	case decision == "approve" && slices.Contains(approvers, who):
 		return "You already approved this request."
+	// A request written before the console had that limit, or with kubectl. The spec of a
+	// request never changes, so it can only be rejected.
+	case decision == "approve" && req.Spec.RequestedAs == requestedAsUser && req.Spec.Duration == "permanent":
+		return "A user's request cannot be permanent. Reject it; the person can ask again."
 	}
 	return ""
 }
@@ -258,6 +262,12 @@ func grantOf(req *tnv1.TailnetAccessRequest) string {
 func (s *Server) submitRequest(w http.ResponseWriter, r *http.Request, sess *session, spec tnv1.TailnetAccessRequestSpec) {
 	if spec.Requester == "" {
 		s.message(w, r, http.StatusForbidden, "No identity", "The sign-in gave no issuer and subject, so the console cannot name you in a request.")
+		return
+	}
+	// A user asks for a year at most; the form offers no more. An admin may ask for a permanent
+	// grant, because they could write it without asking.
+	if spec.RequestedAs == requestedAsUser && spec.Duration == "permanent" {
+		s.message(w, r, http.StatusBadRequest, "Invalid duration", "A user's request cannot be permanent. Choose a lifetime up to one year.")
 		return
 	}
 	// One request at a time: the limits count the requests that exist, so two requests of one
@@ -446,7 +456,7 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 	me, admin := identityOf(sess), sess.Role == roleAdmin
 	when := func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
 	names := map[string]map[string]string{}
-	body := requestsBody{Admin: admin, Advanced: r.URL.Query().Get("view") == "advanced", FourEyes: s.fourEyes, Durations: grantDurations}
+	body := requestsBody{Admin: admin, Advanced: r.URL.Query().Get("view") == "advanced", FourEyes: s.fourEyes, Durations: durationsFor(admin)}
 	body.DecisionOnly = admin && r.URL.Query().Get("filter") == "decision"
 	query, words := searchOf(r)
 	for i := range list.Items {
@@ -576,7 +586,7 @@ func (s *Server) requestsPage(w http.ResponseWriter, r *http.Request, sess *sess
 // request of either mode alike.
 func (s *Server) requestForm(sess *session, mode string, opts []grantTailnet) grantNewBody {
 	body := grantNewBody{Path: "/requests", Self: true, Simple: mode != "advanced", FourEyes: s.fourEyes, Admin: sess.Role == roleAdmin,
-		Tailnets: simpleOptions(opts, mode != "advanced"), Durations: grantDurations}
+		Tailnets: simpleOptions(opts, mode != "advanced"), Durations: durationsFor(sess.Role == roleAdmin)}
 	if !body.Simple {
 		body.Form.Mode = "advanced"
 	}

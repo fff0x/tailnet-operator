@@ -3,7 +3,7 @@ package v1alpha1
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // AccessDuration is a lifetime the console offers, counted from the last approval.
-// +kubebuilder:validation:Enum="1h";"8h";"24h";"7d";"30d";"permanent"
+// +kubebuilder:validation:Enum="30m";"1h";"4h";"8h";"24h";"7d";"30d";"365d";"permanent"
 type AccessDuration string
 
 // TailnetAccessRequestSpec is what a person asked for. The console writes it once; it never
