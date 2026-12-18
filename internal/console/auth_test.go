@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -345,7 +346,7 @@ func TestPagesRequireSession(t *testing.T) {
 	if resp := c.do(t, http.MethodGet, "/", []*http.Cookie{sc}); resp.StatusCode != http.StatusOK {
 		t.Fatalf("signed-in overview: %d", resp.StatusCode)
 	}
-	c.auth.seal.now = func() time.Time { return time.Now().Add(sessionTTL) }
+	c.auth.seal.now = func() time.Time { return time.Now().Add(userSessionTTL) }
 	if resp := c.do(t, http.MethodGet, "/", []*http.Cookie{sc}); resp.StatusCode != http.StatusFound {
 		t.Fatalf("expired session served: %d", resp.StatusCode)
 	}
@@ -360,9 +361,86 @@ func TestSignOut(t *testing.T) {
 	if resp := c.do(t, http.MethodGet, "/auth/logout", []*http.Cookie{sc}); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("GET sign-out: %d", resp.StatusCode)
 	}
+	second := cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"admins"}}), sessionCookie)
 	resp := c.do(t, http.MethodPost, "/auth/logout", []*http.Cookie{sc}, "Sec-Fetch-Site", "same-origin")
 	if cleared := cookie(resp, sessionCookie); resp.StatusCode != http.StatusOK || cleared == nil || cleared.MaxAge >= 0 {
 		t.Fatalf("sign-out: %d, cookie %+v", resp.StatusCode, cleared)
+	}
+	// A browser that keeps the cookie opens no page with it any more, and no message page says
+	// it is signed in; the person's other session is untouched.
+	if resp := c.do(t, http.MethodGet, "/", []*http.Cookie{sc}); resp.StatusCode != http.StatusFound {
+		t.Errorf("the cookie of a signed-out session served a page: %d", resp.StatusCode)
+	}
+	resp = c.do(t, http.MethodPost, "/auth/logout", []*http.Cookie{sc}, "Sec-Fetch-Site", "same-origin")
+	page, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(page), `href="/auth/login"`) {
+		t.Errorf("the message page of a signed-out session offers no sign-in:\n%s", page)
+	}
+	if resp := c.do(t, http.MethodGet, "/", []*http.Cookie{second}); resp.StatusCode != http.StatusOK {
+		t.Errorf("the person's second session ended too: %d", resp.StatusCode)
+	}
+	// Another text for the same bytes is the same cookie. Names of three lengths give cookies
+	// with and without spare bits in their last character.
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	rest := map[int]bool{}
+	for i := range 3 {
+		out := cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"admins"}, "name": testName + strings.Repeat("x", i)}), sessionCookie)
+		if resp := c.do(t, http.MethodPost, "/auth/logout", []*http.Cookie{out}, "Sec-Fetch-Site", "same-origin"); resp.StatusCode != http.StatusOK {
+			t.Fatalf("sign-out: %d", resp.StatusCode)
+		}
+		rest[len(out.Value)%4] = true
+		for _, last := range alphabet {
+			if byte(last) == out.Value[len(out.Value)-1] {
+				continue
+			}
+			other := *out
+			other.Value = out.Value[:len(out.Value)-1] + string(last)
+			if resp := c.do(t, http.MethodGet, "/", []*http.Cookie{&other}); resp.StatusCode != http.StatusFound {
+				t.Errorf("a signed-out session opens with %q as its last character: %d", last, resp.StatusCode)
+			}
+		}
+	}
+	if !rest[2] || !rest[3] {
+		t.Fatal("no cookie with spare bits in its last character")
+	}
+	// The list holds a cookie no longer than it would be valid anyway.
+	now := time.Now()
+	c.now = func() time.Time { return now.Add(userSessionTTL + time.Minute) }
+	c.do(t, http.MethodPost, "/auth/logout", []*http.Cookie{second}, "Sec-Fetch-Site", "same-origin")
+	if c.ended.has(sc.Value, c.now()) || len(c.ended.seen) != 1 {
+		t.Errorf("the list keeps %d expired entries", len(c.ended.seen))
+	}
+}
+
+// An admin session lasts 15 minutes, a user session an hour; the cookie says so and the console
+// refuses it afterwards.
+func TestSessionLifetimeByRole(t *testing.T) {
+	c := newTestConsole(t, nil)
+	for group, want := range map[string]int{"admins": 900, "users": 3600} {
+		sc := cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{group}}), sessionCookie)
+		if sc.MaxAge != want {
+			t.Errorf("%s cookie lasts %d seconds, want %d", group, sc.MaxAge, want)
+		}
+	}
+	admin := cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"admins"}}), sessionCookie)
+	user := cookie(c.signIn(t, flow{returnTo: "/"}, map[string]any{"groups": []string{"users"}}), sessionCookie)
+	now := time.Now()
+	for _, step := range []struct {
+		on    time.Duration
+		admin int
+		user  int
+	}{
+		{time.Minute, http.StatusOK, http.StatusOK},
+		{16 * time.Minute, http.StatusFound, http.StatusOK},
+		{61 * time.Minute, http.StatusFound, http.StatusFound},
+	} {
+		c.auth.seal.now = func() time.Time { return now.Add(step.on) }
+		if resp := c.do(t, http.MethodGet, "/", []*http.Cookie{admin}); resp.StatusCode != step.admin {
+			t.Errorf("admin session after %s: %d, want %d", step.on, resp.StatusCode, step.admin)
+		}
+		if resp := c.do(t, http.MethodGet, "/", []*http.Cookie{user}); resp.StatusCode != step.user {
+			t.Errorf("user session after %s: %d, want %d", step.on, resp.StatusCode, step.user)
+		}
 	}
 }
 

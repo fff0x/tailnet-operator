@@ -62,6 +62,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - The example names of a `TailnetGrant` name target and purpose, not a person: the object name
   stands in the `name` label of `tailnet_resource_ready` and in log lines
   ([Grant time-bound access](docs/how-to/grants.md)).
+- A console session of an admin lasts 15 minutes, one of a user stays at an hour; neither is a
+  setting. **Sign out** now also bars the cookie in the console until it would expire anyway, so
+  a copy of it opens nothing; the person's other sessions and the session at the identity
+  provider stay ([Console reference](docs/console/reference.md#sessions)).
 - The console reads its audit log whole at its start and every 10 minutes; in between a check
   reads only the lines appended since the last one. A line changed in place therefore shows as a
   chain break with the next full read, after up to 10 minutes, instead of at the next page view

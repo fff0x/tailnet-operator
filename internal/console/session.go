@@ -4,19 +4,76 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 )
 
 const (
 	sessionCookie = "__Host-tsunaro-session"
 	loginCookie   = "__Host-tsunaro-login"
-	sessionTTL    = time.Hour
-	loginTTL      = 10 * time.Minute
+	// An admin session is the short one: it may write grants and read the audit log.
+	adminSessionTTL = 15 * time.Minute
+	userSessionTTL  = time.Hour
+	loginTTL        = 10 * time.Minute
 )
+
+func sessionTTL(role string) time.Duration {
+	if role == roleAdmin {
+		return adminSessionTTL
+	}
+	return userSessionTTL
+}
+
+// endedSessions holds the cookies of persons who signed out, until they would expire anyway. A
+// restart empties it and ends every session with it, because the session key is new.
+// ponytail: one entry of 56 bytes per sign-out, for an hour, without a cap; each needs a sign-in
+// at the identity provider. A cap with its own refusal would bound it.
+type endedSessions struct {
+	mu   sync.Mutex
+	seen map[[sha256.Size]byte]time.Time // the bytes of a cookie value to the moment it expires on its own
+}
+
+// sealedBytes reads a sealed value. base64 has several texts for the same bytes; what opens a
+// session and what bars it must read them alike.
+func sealedBytes(token string) ([]byte, error) {
+	return base64.RawURLEncoding.DecodeString(token)
+}
+
+// end bars value until, and forgets what expired before now. A value that is no sealed value
+// opens nothing, so there is nothing to bar.
+func (e *endedSessions) end(value string, until, now time.Time) {
+	raw, err := sealedBytes(value)
+	if err != nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.seen == nil {
+		e.seen = map[[sha256.Size]byte]time.Time{}
+	}
+	for k, t := range e.seen {
+		if !t.After(now) {
+			delete(e.seen, k)
+		}
+	}
+	e.seen[sha256.Sum256(raw)] = until
+}
+
+func (e *endedSessions) has(value string, now time.Time) bool {
+	raw, err := sealedBytes(value)
+	if err != nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t, ok := e.seen[sha256.Sum256(raw)]
+	return ok && t.After(now)
+}
 
 var errSealed = errors.New("sealed value is invalid or expired")
 
@@ -65,7 +122,7 @@ func (s *sealer) seal(purpose string, v any, ttl time.Duration) (string, error) 
 }
 
 func (s *sealer) open(purpose, token string, v any) error {
-	raw, err := base64.RawURLEncoding.DecodeString(token)
+	raw, err := sealedBytes(token)
 	if err != nil || len(raw) < s.aead.NonceSize() {
 		return errSealed
 	}

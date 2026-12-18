@@ -65,7 +65,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	s := testSealer(t, &now)
 	rec := httptest.NewRecorder()
-	if err := s.setCookie(rec, sessionCookie, session{Subject: "abc"}, sessionTTL); err != nil {
+	if err := s.setCookie(rec, sessionCookie, session{Subject: "abc"}, sessionTTL(roleUser)); err != nil {
 		t.Fatal(err)
 	}
 	c := rec.Result().Cookies()[0]

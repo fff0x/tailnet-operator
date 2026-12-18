@@ -313,7 +313,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		s.message(w, r, http.StatusForbidden, "No access", "Your account is in neither the admin group nor the user group of this console.")
 		return
 	}
-	if err := s.auth.seal.setCookie(w, sessionCookie, sess, sessionTTL); err != nil {
+	if err := s.auth.seal.setCookie(w, sessionCookie, sess, sessionTTL(sess.Role)); err != nil {
 		s.message(w, r, http.StatusInternalServerError, "Sign-in failed", "The console could not create the session.")
 		return
 	}
@@ -382,7 +382,30 @@ func (s *Server) role(groups []string) string {
 	return ""
 }
 
-func (s *Server) logout(w http.ResponseWriter, _ *http.Request) {
+// session opens the request's session cookie. A cookie that signed out opens no more, however
+// long it would still be valid.
+func (s *Server) session(r *http.Request) (*session, bool) {
+	if r == nil {
+		return nil, false
+	}
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || s.ended.has(c.Value, s.now()) {
+		return nil, false
+	}
+	var sess session
+	if s.auth.seal.open(sessionCookie, c.Value, &sess) != nil || sess.Role == "" {
+		return nil, false
+	}
+	return &sess, true
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	// The cookie stays valid until it expires, so the console bars it for that long.
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		if _, ok := s.session(r); ok {
+			s.ended.end(c.Value, s.now().Add(userSessionTTL), s.now())
+		}
+	}
 	clearCookie(w, sessionCookie)
 	// The request still carries the session that this answer ends.
 	s.message(w, nil, http.StatusOK, "Signed out", "You are signed out of the console. Your session at the identity provider stays.")
@@ -391,12 +414,12 @@ func (s *Server) logout(w http.ResponseWriter, _ *http.Request) {
 // signedIn serves page only with a valid session; otherwise it starts the sign-in and returns here.
 func (s *Server) signedIn(page func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var sess session
-		if s.auth.seal.readCookie(r, sessionCookie, &sess) != nil || sess.Role == "" {
+		sess, ok := s.session(r)
+		if !ok {
 			http.Redirect(w, r, "/auth/login?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 			return
 		}
-		page(w, r, &sess)
+		page(w, r, sess)
 	}
 }
 

@@ -168,7 +168,9 @@ once per Tailnet at a time, so a change appears on the page up to 15 seconds lat
 
 The console keeps no tokens. After the sign-in it sets the cookie `__Host-tsunaro-session`
 (`Secure`, `HttpOnly`, `SameSite=Lax`). The cookie holds issuer, subject, display name and role,
-encrypted and authenticated with AES-256-GCM, and expires after one hour. The key is generated at
-every start, so a restart or a rollout signs everybody out. **Sign out** deletes the cookie; the
-session at the identity provider stays. Logs record the outcome of a sign-in and the role, never a
+encrypted and authenticated with AES-256-GCM. An admin session expires after 15 minutes, a user
+session after one hour; neither is a setting. The key is generated at every start, so a restart or
+a rollout signs everybody out. **Sign out** deletes the cookie and bars it in the console until it
+would expire anyway, so a copy of it opens nothing; the person's other sessions and the session at
+the identity provider stay. Logs record the outcome of a sign-in and the role, never a
 subject, a name or a mail address.

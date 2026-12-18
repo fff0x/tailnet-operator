@@ -130,8 +130,8 @@ code. Versions and the preflight matrix are in [Compatibility](compatibility.md)
 | The overview, Grants and Requests poll the whole page every 10 seconds. | No server push; the console renders the page again for every check. | Close idle tabs; polling pauses while a tab is hidden. |
 | Grants and Requests do not update their rows; a notice asks to reload. | A row that moved under the pointer could approve, reject or revoke the wrong entry, and a chosen duration would reset. | Reload the page. |
 | **One replica**; a restart signs everybody out. | The session key lives in memory only, so no Secret holds it and no second replica could open its cookies. | Sign in again after a rollout. |
-| A session stays valid for its hour after the person leaves the group or the IdP. | The console checks the groups at sign-in only and keeps no refresh token. | Remove the person from the console ingress's `allowFrom` source group to cut access at the network level. |
-| Sign-out ends the console session only. | No RP-initiated logout at the IdP. | Sign out at the IdP as well. |
+| A session stays valid to its end after the person leaves the group or the IdP: at most 15 minutes for an admin, an hour for a user. | The console checks the groups at sign-in only and keeps no refresh token. | Remove the person from the console ingress's `allowFrom` source group to cut access at the network level. |
+| Sign-out ends the console session only. | No RP-initiated logout at the IdP; the console bars the cookie itself, in the memory of the one replica, until it would expire anyway. | Sign out at the IdP as well. |
 | The page shows the state at load time without JavaScript. | Live updates need the page module. | Reload the page. |
 | A folded section of the overview opens again when the page is reloaded. | The console keeps no state per viewer. | Fold it again. |
 | Without JavaScript a wide table's scrollbar sits at the table's end, and no edge fades. | The bar that stays in the window and the fade need the page module. | Scroll the table with the touchpad or Shift and the wheel. |

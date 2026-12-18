@@ -50,11 +50,12 @@ type Server struct {
 	// requests of everybody who asks as a user; 0 switches a limit off.
 	limitOpen, limitRate               int
 	limitOpenTotal, limitRateTotal     int
-	refusedOpen, refusedRate           atomic.Int64 // requests refused at each limit of one person
-	refusedOpenTotal, refusedRateTotal atomic.Int64 // requests refused at each limit over everybody
-	decisions                          sync.Mutex   // one request or request decision at a time; taken before changes
-	changes                            sync.Mutex   // an audit entry and its change, or one observation run
-	breaks                             atomic.Int64 // audit chain breaks found by the last check
+	refusedOpen, refusedRate           atomic.Int64  // requests refused at each limit of one person
+	refusedOpenTotal, refusedRateTotal atomic.Int64  // requests refused at each limit over everybody
+	ended                              endedSessions // cookies of persons who signed out
+	decisions                          sync.Mutex    // one request or request decision at a time; taken before changes
+	changes                            sync.Mutex    // an audit entry and its change, or one observation run
+	breaks                             atomic.Int64  // audit chain breaks found by the last check
 }
 
 type page struct {
@@ -216,7 +217,6 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, p page) 
 // message pages show no session: they also answer sign-in failures and the sign-out.
 // message answers with a heading and a text. r is nil when the answer ends the session.
 func (s *Server) message(w http.ResponseWriter, r *http.Request, status int, heading, text string) {
-	var sess session
-	in := r != nil && s.auth.seal.readCookie(r, sessionCookie, &sess) == nil && sess.Role != ""
+	_, in := s.session(r)
 	s.render(w, status, "message", page{Title: heading, Body: message{Heading: heading, Text: text, SignedIn: in}})
 }
