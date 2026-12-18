@@ -20,6 +20,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	runtimemanager "sigs.k8s.io/controller-runtime/pkg/manager"
 	runtimemetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -61,6 +62,13 @@ type Options struct {
 	// BrokerBindAddress is where a hub answers its spokes' token requests and Headscale calls;
 	// empty disables the broker.
 	BrokerBindAddress string
+	// CacheSyncTimeout bounds the wait of a controller for its caches; 0 keeps the default of
+	// controller-runtime. A test uses it to see the start fail on a missing CRD within its run.
+	CacheSyncTimeout time.Duration
+	// SkipNameValidation admits a second manager in the same process. controller-runtime keeps
+	// the controller names of a process in one register, so that two controllers never report
+	// the same metric; only a test that builds more than one manager may give this up.
+	SkipNameValidation bool
 }
 
 // New requires an explicit REST config; it never discovers the user's current kube-context.
@@ -227,5 +235,6 @@ func runtimeOptions(opts Options, scheme *runtime.Scheme) ctrl.Options {
 		// Keep the Lease until expiry: a drain timeout does not prove all workers stopped.
 		// main must exit immediately when Start returns, especially after leadership loss.
 		LeaderElectionReleaseOnCancel: false,
+		Controller:                    config.Controller{CacheSyncTimeout: opts.CacheSyncTimeout, SkipNameValidation: &opts.SkipNameValidation},
 	}
 }

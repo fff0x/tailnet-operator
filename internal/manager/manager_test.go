@@ -20,6 +20,7 @@ func TestRuntimeOptions(t *testing.T) {
 		{name: "zero"},
 		{name: "explicit false", opts: Options{LeaderElection: false}},
 		{name: "enabled", opts: Options{LeaderElection: true}, want: true},
+		{name: "cache sync timeout", opts: Options{CacheSyncTimeout: 5 * time.Second, SkipNameValidation: true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.opts.Namespace = "operator-test"
@@ -45,6 +46,12 @@ func TestRuntimeOptions(t *testing.T) {
 				if timing.got == nil || *timing.got != timing.want {
 					t.Errorf("unexpected %s timing: %v", name, timing.got)
 				}
+			}
+			if got.Controller.CacheSyncTimeout != tt.opts.CacheSyncTimeout {
+				t.Errorf("cache sync timeout %v, want %v", got.Controller.CacheSyncTimeout, tt.opts.CacheSyncTimeout)
+			}
+			if got.Controller.SkipNameValidation == nil || *got.Controller.SkipNameValidation != tt.opts.SkipNameValidation {
+				t.Error("name validation does not follow the option")
 			}
 			if got.Scheme != scheme || got.Metrics.BindAddress != "0" || got.HealthProbeBindAddress != "0" {
 				t.Fatal("scheme or test listeners changed")
