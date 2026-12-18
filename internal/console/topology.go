@@ -131,7 +131,7 @@ func tagLabel(tag, spoke string) string {
 //  8. User references, node names, sources and spec.owner never appear.
 func buildMap(tn *tnv1.Tailnet, ins []tnv1.TailnetIngress, sites []tnv1.TailnetSite, data tailnetData, dataErr error) tailnetMap {
 	m := tailnetMap{Name: tn.Name, Problem: dataErr != nil}
-	_, rules, err := parseLive(data.Policy)
+	_, _, rules, err := parseLive(data.Policy)
 	if err != nil {
 		m.Problem, rules = true, nil
 	}
@@ -168,7 +168,8 @@ func buildMap(tn *tnv1.Tailnet, ins []tnv1.TailnetIngress, sites []tnv1.TailnetS
 	ver := or(tn.Status.Version, "—")
 	m.Hub = mapBox{X: hubX, Y: mapMargin, W: hubW, Title: "Hub · " + tn.Name, Target: "tailnet/" + tn.Name, Sub: tn.Spec.Server}
 	y := m.Hub.header([]mapRow{{Label: "Headscale", Value: state{Text: ver}}, {Label: "Policy mode", Value: state{Text: policyMode(tn)}},
-		{Label: "Policy", Value: policyState(tn.Status.Conditions)}})
+		{Label: "Policy", Value: policyState(tn.Status.Conditions)},
+		{Label: "Conditions", Value: conditionSummary(tn.Status.Conditions)}})
 	y = m.Hub.list(y, "Ingresses", ingressEntries, "No TailnetIngress.")
 	y = m.Hub.list(y, "Sites", siteEntries, "No TailnetSite.")
 	m.Hub.H = y + boxPad - m.Hub.Y
@@ -334,8 +335,14 @@ func (b *mapBox) list(y int, heading string, entries []entry, empty string) int 
 	}
 	n := len(shown)
 	if more != nil {
-		place(n, *more)
-		n++
+		// "+N more, M not ready" is longer than a name: it gets a row of its own, full width.
+		if n%2 == 1 {
+			n++
+		}
+		c := *more
+		c.X, c.Y, c.W = b.X+boxPad, y+n/2*(cellH+cellGap), b.W-2*boxPad
+		l.Cells = append(l.Cells, c)
+		n += 2
 	}
 	b.Lists = append(b.Lists, l)
 	return y + (n+1)/2*(cellH+cellGap) - cellGap

@@ -47,7 +47,7 @@ console:
 Rendering fails while `url`, `issuer`, `clientID`, `clientSecretRef.name` or `adminGroup` is empty,
 when `url` or `issuer` is not `https://`, or when `url` has a path. The chart adds a Deployment, a Service on port 8080, a
 ServiceAccount and a ClusterRole with `get`, `list` and `watch` on `tailnets`, `tailnetingresses`,
-`tailnetsites` and `tailnetgrants`, all named `<name>-console`. The console has no access to
+`tailnetegresses`, `tailnetsites` and `tailnetgrants`, all named `<name>-console`. The console has no access to
 Secrets or ConfigMaps; the client secret reaches it as an environment variable from the Secret.
 
 The chart also turns on the operator's console API: port 8082 on every operator replica, the

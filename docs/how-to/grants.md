@@ -15,7 +15,7 @@ A `TailnetGrant` declares the access once, in the cluster whose operator owns th
 apiVersion: tsunaro.io/v1alpha1
 kind: TailnetGrant
 metadata:
-  name: alice-shop-db
+  name: shop-db-maintenance
 spec:
   tailnetRef: {name: corp}
   description: Maintenance of the production database
@@ -27,6 +27,10 @@ spec:
   ports: [5432]
   expiresAt: "2026-12-01T18:00:00Z"   # omit for a permanent grant
 ```
+
+Name the grant after its target and purpose, never after a person: the object name stands in the
+`name` label of the metric `tailnet_resource_ready` and in the operator's log lines, where both
+are read by people who have no business knowing who needs the database this week.
 
 The rendered entry is `{src: sources, dst: [tag], ip: ["tcp:5432"]}`. A grant gives network access
 to the port. It does not give a login: the database credentials stay with the application.
@@ -209,10 +213,10 @@ WebSocket), a client with kernel `tailscaled` and a deleted client node.
 
 ```sh
 kubectl get tailnetgrant        # short name: tngr
-# NAME            TAILNET   EXPIRES                READY                AGE
-# alice-shop-db   corp      2026-12-01T18:00:00Z   Granted              2m
-# bob-old-db      corp      2026-11-20T18:00:00Z   Expired              9d
-# carol-printer   corp                             TargetOutsideSites   1m
+# NAME                  TAILNET   EXPIRES                READY                AGE
+# shop-db-maintenance   corp      2026-12-01T18:00:00Z   Granted              2m
+# legacy-db-migration   corp      2026-11-20T18:00:00Z   Expired              9d
+# site-printer-access   corp                             TargetOutsideSites   1m
 kubectl get tailnet corp -o jsonpath='{.status.policy.generated}'   # grants are counted here
 ```
 

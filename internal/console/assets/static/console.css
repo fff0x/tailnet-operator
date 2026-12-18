@@ -142,6 +142,13 @@ td.wrap { min-width: 16rem; }
 .access .target__name.wrap { overflow-wrap: anywhere; min-width: 16rem; }
 /* A list with one entry per line; a line too long for its cell breaks. */
 .lines { white-space: pre-line; }
+/* The live policy stands as the operator wrote it: fixed width, no wrapping that would move a
+   line, and its own scrollbar instead of a page as long as the document. */
+.document {
+  max-height: 40rem; overflow: auto; margin: 0; padding: .625rem;
+  border: 1px solid var(--site-border); background: var(--site-background);
+  font-family: var(--mono); font-size: .875rem;
+}
 /* The two tables of a tailnet's access share their column widths, so their columns stand under
    each other. ponytail: holds while every cell fits its share; guaranteed alignment needs one
    table with a row group per section. */

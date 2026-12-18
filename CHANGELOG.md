@@ -4,6 +4,42 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Added
+
+- Console: **My access** finds a destination by an address it contains. A search word that is an
+  IPv4 or IPv6 address matches a host alias of the live policy, a destination written as an
+  address or a CIDR, and `*`; a host alias also shows the value it stands for
+  ([My access](docs/console/use.md#my-access)).
+- Console: an admin reads the access of another person. **View another person's access** leads to
+  a list of every tailnet user with an identity-provider sign-in; the page then evaluates the
+  same rules in the words of a third person, without a way to request access in their name. A
+  user gets HTTP 403, and nothing of it reaches the audit log
+  ([Another person's access](docs/console/use.md#another-persons-access)).
+- Console: new page **Policy** with the live policy of each Tailnet as the operator reports it,
+  for admins only. Valid JSON is indented and keeps the order of its keys, HuJSON stands word for
+  word, and there is no download and no way to change it ([Policy](docs/console/use.md#policy)).
+- Console: **Overview** has the table **Egresses** with every `TailnetEgress` of this cluster, its
+  `Ready` condition, the node state of its tag and its targets. A target names the reason its
+  route is missing, or `unreachable` when it has the route but does not answer
+  ([Tables](docs/console/use.md#tables)).
+- Console: the **Tailnets** table shows every condition of a Tailnet as `Type: Reason` and when
+  the Headscale API key expires; the hub box of the map counts them as `all ok`, `N to check` or
+  `N unknown`. A reason that only names the chosen way of working stays neutral
+  ([Tables](docs/console/use.md#tables)).
+
+### Changed
+
+- The console's ClusterRole reads `tailnetegresses` as well, five kinds in all. `helm upgrade`
+  renews it ([Set up the console](docs/console/setup.md)).
+- The example names of a `TailnetGrant` name target and purpose, not a person: the object name
+  stands in the `name` label of `tailnet_resource_ready` and in log lines
+  ([Grant time-bound access](docs/how-to/grants.md)).
+
+### Fixed
+
+- Console: on the map, `+N more` stands in a row of its own over the width of its box. Before it
+  shared a row with an entry, so a count of four digits with `, k not ready` ran out of its cell.
+
 ## [0.32.2] - 2026-12-15
 
 ### Changed

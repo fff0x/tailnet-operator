@@ -54,10 +54,10 @@
   <div data-live>
   {{with .Body.Tailnets}}
   <div class="scroll"><table>
-    <thead><tr><th>Tailnet / Policy</th><th>Server</th><th>Headscale</th><th>Policy mode</th><th>Generated</th></tr></thead>
+    <thead><tr><th>Tailnet / Conditions</th><th>Server</th><th>Headscale</th><th>Policy mode</th><th>API key expires</th><th>Generated</th></tr></thead>
     <tbody>{{range .}}<tr>
-      <td id="tailnet/{{.Name}}" class="identity"><code>{{.Name}}</code>{{template "state" .Policy}}</td><td>{{.Server}}</td><td>{{or .Version "—"}}</td><td>{{.Mode}}</td>
-      <td>{{or .Generated "—"}}</td>
+      <td id="tailnet/{{.Name}}" class="identity"><code>{{.Name}}</code>{{range .Conditions}}<span class="state state--{{.Class}}">{{.Type}}: {{.Reason}}</span>{{end}}</td><td>{{.Server}}</td><td>{{or .Version "—"}}</td><td>{{.Mode}}</td>
+      <td>{{template "expiry" .APIKey}}</td><td>{{or .Generated "—"}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No Tailnet.</p>{{end}}
@@ -107,6 +107,21 @@
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">No TailnetIngress.</p>{{end}}
+  </div>
+</details>
+
+<details class="panel overview-section">
+  <summary><h2>Egresses {{template "overview-count" .Body.Counts.Egresses}}</h2></summary>
+  <div data-live>
+  {{with .Body.Egresses}}
+  <div class="scroll"><table>
+    <thead><tr><th>Egress / Ready</th><th>Namespace</th><th>Tailnet</th><th>Tag</th><th>Targets</th></tr></thead>
+    <tbody>{{range .}}<tr>
+      <td id="egress/{{.Namespace}}/{{.Name}}" class="identity"><code>{{.Name}}</code>{{template "state" .Ready}}<span class="state state--{{.Nodes.Class}}">Nodes {{.Nodes.Text}}</span></td><td><code>{{.Namespace}}</code></td><td><code>{{.Tailnet}}</code></td><td><code>{{or .Tag "—"}}</code></td>
+      <td>{{range .Targets}}<div>{{.Name}} <code>{{.Address}}</code>{{with .Note}} <span class="state state--bad">{{.}}</span>{{end}}</div>{{else}}<span class="muted">—</span>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}<p class="muted">No TailnetEgress.</p>{{end}}
   </div>
 </details>
 

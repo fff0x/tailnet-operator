@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -21,10 +22,14 @@ import (
 // target is one destination as written in the rule, with the name of a known ingress or site.
 // A masked target stands for a user destination and is prose, not a policy value. Title and
 // Address are the primary destination and any additional hostnames in the simple view.
+// Net is the network the destination stands for, so an address search finds it; Any marks the
+// destination "*", which covers every address. Tags, ingresses and autogroups have neither.
 type target struct {
 	Value, Name             string
 	Masked                  bool
 	Title, Address, Context string
+	Net                     netip.Prefix
+	Any                     bool
 }
 
 // source names what added a rule: Kind selects the badge, Detail is the simple view's addition
@@ -126,19 +131,21 @@ func providerID(issuer, subject string) string {
 	return u.String()
 }
 
-// parseLive reads the grants and the accepting ACLs of a live policy. Grants without "ip" (app
-// capabilities only) grant no network access and are skipped; "via" and SSH rules are not shown.
-// An ACL gives one rule per distinct port set, with exactly the destinations that carry it.
-func parseLive(doc string) (map[string][]string, []liveRule, error) {
+// parseLive reads the host aliases, the grants and the accepting ACLs of a live policy. Grants
+// without "ip" (app capabilities only) grant no network access and are skipped; "via" and SSH
+// rules are not shown. An ACL gives one rule per distinct port set, with exactly the destinations
+// that carry it.
+func parseLive(doc string) (map[string][]string, map[string]string, []liveRule, error) {
 	if strings.TrimSpace(doc) == "" {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	canonical, err := policy.Normalize([]byte(doc))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var p struct {
 		Groups map[string][]string `json:"groups"`
+		Hosts  map[string]string   `json:"hosts"`
 		Grants []struct {
 			Src []string `json:"src"`
 			Dst []string `json:"dst"`
@@ -152,7 +159,7 @@ func parseLive(doc string) (map[string][]string, []liveRule, error) {
 		} `json:"acls"`
 	}
 	if err := json.Unmarshal([]byte(canonical), &p); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var rules []liveRule
 	for _, g := range p.Grants {
@@ -195,12 +202,25 @@ func parseLive(doc string) (map[string][]string, []liveRule, error) {
 			rules[first+i].dst = append(rules[first+i].dst, h)
 		}
 	}
-	return p.Groups, rules, nil
+	return p.Groups, p.Hosts, rules, nil
 }
 
-// evaluate sorts the live rules of one Tailnet into the two lists of "My access":
-//  1. The person is the Headscale user whose providerId is the one Headscale builds from the
-//     issuer and the subject (providerID). Without one, both lists stay empty.
+// networkOf reads a policy value as a network: a prefix, or a single address as a /32 or /128.
+// Anything else has no network and stays searchable as text.
+func networkOf(v string) netip.Prefix {
+	if p, err := netip.ParsePrefix(v); err == nil {
+		return p.Masked()
+	}
+	if a, err := netip.ParseAddr(v); err == nil {
+		return netip.PrefixFrom(a, a.BitLen())
+	}
+	return netip.Prefix{}
+}
+
+// evaluate sorts the live rules of one Tailnet into the two lists of "My access". person is the
+// provider identifier to look at, other says it is somebody else's, which only changes the words:
+//  1. The person is the Headscale user with that providerId, the one Headscale builds from the
+//     issuer and the subject of a sign-in (providerID). Without one, both lists stay empty.
 //  2. A reference means the person when, without one trailing "@", it equals the user's
 //     providerId, e-mail or name. A providerId match counts at once. A reference that matches
 //     more than one user by e-mail or name means nobody. Empty fields never match (resolveUser).
@@ -213,16 +233,15 @@ func parseLive(doc string) (map[string][]string, []liveRule, error) {
 // The source follows the operator's record (data.Origins): a recorded grant has its recorded
 // source, every other rule, grant or ACL, comes from the base policy. Without a record the source
 // is unknown.
-func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs tailnetObjects, now time.Time) error {
-	groups, rules, err := parseLive(data.Policy)
+func evaluate(sec *accessSection, data tailnetData, person string, other bool, objs tailnetObjects, now time.Time) error {
+	groups, hosts, rules, err := parseLive(data.Policy)
 	if err != nil {
 		// A parser error may quote the policy, and the policy names people.
 		return errors.New("live policy unreadable")
 	}
 	var me *headscale.User
-	want := providerID(issuer, subject)
 	for i := range data.Users {
-		if want != "" && data.Users[i].ProviderID == want {
+		if person != "" && data.Users[i].ProviderID == person {
 			me = &data.Users[i]
 			break
 		}
@@ -238,13 +257,17 @@ func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs
 			mine[name] = true
 		}
 	}
+	self := "you"
+	if other {
+		self = "this person"
+	}
 	for _, r := range rules {
 		var personal, everyone []string
 		for _, s := range r.src {
 			switch {
 			case strings.Contains(s, "@") && isMe(s):
-				if !slices.Contains(personal, "you") {
-					personal = append(personal, "you")
+				if !slices.Contains(personal, self) {
+					personal = append(personal, self)
 				}
 			case mine[s]:
 				personal = append(personal, s)
@@ -257,7 +280,7 @@ func evaluate(sec *accessSection, data tailnetData, issuer, subject string, objs
 		}
 		row := accessRow{Ports: r.ports}
 		for _, d := range r.dst {
-			row.Targets = append(row.Targets, describe(d, isMe, objs))
+			row.Targets = append(row.Targets, describe(d, isMe, objs, hosts, other))
 		}
 		row.Source, row.Expires = sourceOf(r, data.Origins, objs, now)
 		if len(personal) > 0 {
@@ -345,14 +368,28 @@ func simpleRows(personal, everyone []accessRow, searching bool) (mine, shared []
 }
 
 // describe never shows another person's reference: a user destination is masked.
-func describe(d string, isMe func(string) bool, objs tailnetObjects) target {
+// A host alias shows the value it stands for; it, an address, a prefix and "*" also carry the
+// network an address search compares against.
+func describe(d string, isMe func(string) bool, objs tailnetObjects, hosts map[string]string, other bool) target {
 	if strings.Contains(d, "@") {
 		if isMe(d) {
-			return target{Value: "your devices", Masked: true, Title: "your devices"}
+			mine := "your devices"
+			if other {
+				mine = "this person's devices"
+			}
+			return target{Value: mine, Masked: true, Title: mine}
 		}
 		return target{Value: "a user's devices", Masked: true, Title: "a user's devices"}
 	}
 	t := target{Value: d, Title: d}
+	switch v, alias := hosts[d]; {
+	case d == "*":
+		t.Any = true
+	case alias:
+		t.Name, t.Address, t.Net = v, v, networkOf(v)
+	default:
+		t.Net = networkOf(d)
+	}
 	for _, in := range objs.ingresses {
 		if in.Status.Tag == d {
 			t.Name = "ingress " + in.Namespace + "/" + in.Name
@@ -424,29 +461,34 @@ func remaining(d time.Duration) string {
 	return fmt.Sprintf("%dm", int((d+time.Minute-1)/time.Minute))
 }
 
-func (s *Server) loadAccess(ctx context.Context, sess *session) ([]accessSection, error) {
+// loadAccess evaluates every tailnet for one person, named by provider identifier; other tells
+// evaluate it is somebody else. The second result is how the first tailnet that knows the person
+// names them, empty when none does.
+func (s *Server) loadAccess(ctx context.Context, person string, other bool) ([]accessSection, string, error) {
 	var tns tnv1.TailnetList
 	var ins tnv1.TailnetIngressList
 	var sites tnv1.TailnetSiteList
 	var grants tnv1.TailnetGrantList
 	if err := s.reader.List(ctx, &tns); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := s.reader.List(ctx, &ins); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := s.reader.List(ctx, &sites); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := s.reader.List(ctx, &grants); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// The cache lists in no fixed order; a tie between two CRs must not change between requests.
+	slices.SortFunc(tns.Items, func(a, b tnv1.Tailnet) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(grants.Items, func(a, b tnv1.TailnetGrant) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(ins.Items, func(a, b tnv1.TailnetIngress) int {
 		return strings.Compare(a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name)
 	})
 	var out []accessSection
+	label := ""
 	for _, tn := range tns.Items {
 		var objs tailnetObjects
 		for _, in := range ins.Items {
@@ -467,7 +509,15 @@ func (s *Server) loadAccess(ctx context.Context, sess *session) ([]accessSection
 		sec := accessSection{Tailnet: tn.Name}
 		data, err := s.dir.get(ctx, tn.Name)
 		if err == nil {
-			err = evaluate(&sec, data, sess.Issuer, sess.Subject, objs, time.Now())
+			if label == "" {
+				for _, u := range data.Users {
+					if u.ProviderID != "" && u.ProviderID == person {
+						label = personLabel(u)
+						break
+					}
+				}
+			}
+			err = evaluate(&sec, data, person, other, objs, time.Now())
 		}
 		if err != nil {
 			s.log.Info("access read failed", "tailnet", tn.Name, "error", err.Error())
@@ -475,8 +525,23 @@ func (s *Server) loadAccess(ctx context.Context, sess *session) ([]accessSection
 		}
 		out = append(out, sec)
 	}
-	slices.SortFunc(out, func(a, b accessSection) int { return strings.Compare(a.Tailnet, b.Tailnet) })
-	return out, nil
+	return out, label, nil
+}
+
+// personLabel names a Headscale user for a list a human reads.
+func personLabel(u headscale.User) string {
+	label := or(u.DisplayName, u.Name)
+	if u.Email != "" {
+		label += " · " + u.Email
+	}
+	return label
+}
+
+// viewedPerson is the person an admin looks at: Label names them, ID is the provider identifier
+// the links carry, and Unknown says no tailnet has a user for it. All empty in the own view.
+type viewedPerson struct {
+	Label, ID string
+	Unknown   bool
 }
 
 type accessView struct {
@@ -484,10 +549,35 @@ type accessView struct {
 	Query    string
 	Sections []accessSection
 	Matched  bool
+	Person   viewedPerson
+	Admin    bool
+	// The three links of the page, built once so every parameter keeps its place.
+	SimpleLink, AdvancedLink, ClearLink string
+}
+
+// accessLink writes a link to the access page with the parameters in a fixed order. A space
+// becomes "%20", as html/template would write it, not the "+" of url.Values.
+func accessLink(advanced bool, query, person string) string {
+	link, sep := "/access", "?"
+	add := func(key, value string) {
+		if value == "" {
+			return
+		}
+		link += sep + key + "=" + strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
+		sep = "&"
+	}
+	if advanced {
+		add("view", "advanced")
+	}
+	add("q", query)
+	add("person", person)
+	return link
 }
 
 // Search the evaluated, masked destinations, never the source policy or user directory.
 // All words must match the same destination, even when a rule grants several targets.
+// A word that is an IP address also matches a destination whose network contains it, so an
+// address behind a host alias or inside a prefix is found.
 func searchDestinations(tailnet, audience string, rows []accessRow, words []string) []accessRow {
 	if len(words) == 0 {
 		return rows
@@ -498,7 +588,14 @@ func searchDestinations(tailnet, audience string, rows []accessRow, words []stri
 		var targets []target
 		for _, t := range row.Targets {
 			text := strings.ToLower(strings.Join([]string{common, t.Title, t.Address, t.Name, t.Value}, " "))
-			if !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(text, word) }) {
+			matches := func(word string) bool {
+				if strings.Contains(text, word) {
+					return true
+				}
+				addr, err := netip.ParseAddr(word)
+				return err == nil && (t.Any || (t.Net.IsValid() && t.Net.Contains(addr)))
+			}
+			if !slices.ContainsFunc(words, func(word string) bool { return !matches(word) }) {
 				targets = append(targets, t)
 			}
 		}
@@ -530,13 +627,69 @@ func accessResults(sections []accessSection, query string, advanced bool) access
 }
 
 func (s *Server) accessPage(w http.ResponseWriter, r *http.Request, sess *session) {
-	secs, err := s.loadAccess(r.Context(), sess)
+	params := r.URL.Query()
+	person := strings.TrimSpace(params.Get("person"))
+	admin := sess.Role == roleAdmin
+	if person != "" && !admin {
+		s.message(w, r, http.StatusForbidden, "Admins only", adminsOnly)
+		return
+	}
+	secs, label, err := s.loadAccess(r.Context(), or(person, identityOf(sess)), person != "")
 	if err != nil {
 		s.log.Info("access read failed")
 		s.message(w, r, http.StatusServiceUnavailable, "Access unavailable", "The console cannot read the cluster state right now.")
 		return
 	}
-	params := r.URL.Query()
 	body := accessResults(secs, params.Get("q"), params.Get("view") == "advanced")
-	s.render(w, http.StatusOK, "access", page{Title: "My access", Session: sess, Body: body})
+	body.Admin = admin
+	title := "My access"
+	if person != "" {
+		// Without a user anywhere the identifier is all there is to name; the admin chose it.
+		body.Person = viewedPerson{Label: or(label, person), ID: person, Unknown: label == ""}
+		title = "Access of " + body.Person.Label
+	}
+	body.SimpleLink = accessLink(false, body.Query, person)
+	body.AdvancedLink = accessLink(true, body.Query, person)
+	body.ClearLink = accessLink(body.Advanced, "", person)
+	s.render(w, http.StatusOK, "access", page{Title: title, Session: sess, Body: body})
+}
+
+type peopleView struct {
+	Filter  string
+	People  []personLink
+	Problem []string
+}
+
+// personLink is one entry of the people list, with the finished link to that person's access.
+type personLink struct{ Label, Link string }
+
+// peoplePage lists everybody an admin can look at: every Headscale user with a provider
+// identifier, over all tailnets, each identifier once.
+func (s *Server) peoplePage(w http.ResponseWriter, r *http.Request, sess *session) {
+	var tns tnv1.TailnetList
+	if err := s.reader.List(r.Context(), &tns); err != nil {
+		s.log.Info("people read failed")
+		s.message(w, r, http.StatusServiceUnavailable, "People unavailable", "The console cannot read the cluster state right now.")
+		return
+	}
+	slices.SortFunc(tns.Items, func(a, b tnv1.Tailnet) int { return strings.Compare(a.Name, b.Name) })
+	body := peopleView{Filter: r.URL.Query().Get("people")}
+	seen := map[string]bool{}
+	for _, tn := range tns.Items {
+		data, err := s.dir.get(r.Context(), tn.Name)
+		if err != nil {
+			s.log.Info("people read failed", "tailnet", tn.Name, "error", err.Error())
+			body.Problem = append(body.Problem, tn.Name)
+			continue
+		}
+		for _, u := range data.Users {
+			if u.ProviderID == "" || seen[u.ProviderID] {
+				continue
+			}
+			seen[u.ProviderID] = true
+			body.People = append(body.People, personLink{Label: personLabel(u), Link: accessLink(false, "", u.ProviderID)})
+		}
+	}
+	slices.SortFunc(body.People, func(a, b personLink) int { return strings.Compare(a.Label, b.Label) })
+	s.render(w, http.StatusOK, "access_people", page{Title: "People", Session: sess, Body: body})
 }

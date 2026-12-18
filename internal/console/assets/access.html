@@ -22,7 +22,7 @@
       </summary>
       {{range .Rules}}<dl class="record__facts access-reason">
         <div><dt>Ports</dt><dd>{{template "list" .Ports}}</dd></div>
-        <div><dt>Granted through</dt><dd>{{range .Via}}<div>{{if or (eq . "*") (eq . "autogroup:member")}}For everyone{{else if eq . "you"}}You directly{{else}}<code>{{.}}</code>{{end}}</div>{{end}}</dd></div>
+        <div><dt>Granted through</dt><dd>{{range .Via}}<div>{{if or (eq . "*") (eq . "autogroup:member")}}For everyone{{else if eq . "you"}}You directly{{else if eq . "this person"}}This person directly{{else}}<code>{{.}}</code>{{end}}</div>{{end}}</dd></div>
         <div><dt>Source</dt><dd>{{template "source" .Source}}{{with or .Source.Detail .Source.Ref}}<span class="target__name">{{.}}</span>{{end}}</dd></div>
         <div><dt>Expires</dt><dd>{{if .Expires.Text}}{{template "detail" .Expires}}{{else}}<span class="muted">No expiry reported</span>{{end}}</dd></div>
       </dl>{{end}}
@@ -31,35 +31,43 @@
 {{end}}
 {{define "content"}}
 <div class="heading">
-  <h1>My access</h1>
+  <h1>{{if .Body.Person.ID}}Access of {{.Body.Person.Label}}{{else}}My access{{end}}</h1>
   <nav class="views" aria-label="View">
-    <a data-access-view href="/access{{with .Body.Query}}?q={{.}}{{end}}"{{if not .Body.Advanced}} aria-current="page"{{end}}>Simple</a>
-    <a data-access-view href="/access?view=advanced{{with .Body.Query}}&amp;q={{.}}{{end}}"{{if .Body.Advanced}} aria-current="page"{{end}}>Advanced</a>
+    <a data-access-view href="{{.Body.SimpleLink}}"{{if not .Body.Advanced}} aria-current="page"{{end}}>Simple</a>
+    <a data-access-view href="{{.Body.AdvancedLink}}"{{if .Body.Advanced}} aria-current="page"{{end}}>Advanced</a>
   </nav>
 </div>
+{{if .Body.Person.ID}}
+<p class="notice">You are reading another person's access. <a href="/access">Back to my access</a> · <a href="/access/people">Choose another person</a></p>
+{{if .Body.Person.Unknown}}<p class="notice notice--bad">No tailnet has a user with this identifier.</p>{{end}}
+{{else if .Body.Admin}}
+<p><a href="/access/people">View another person's access</a></p>
+{{end}}
 {{if .Body.Advanced}}
-<p class="lede">Every rule of the live policy of each tailnet that names you, one of your groups or every member, with what matched and what added the rule. The console reads the policy from the operator, at most 15 seconds old.</p>
+<p class="lede">Every rule of the live policy of each tailnet that names {{if .Body.Person.ID}}this person, one of their groups{{else}}you, one of your groups{{end}} or every member, with what matched and what added the rule. The console reads the policy from the operator, at most 15 seconds old.</p>
 {{else}}
-<p class="lede">Your personal and group access. Search to include destinations available to every member, or open the <a data-access-view href="/access?view=advanced{{with .Body.Query}}&amp;q={{.}}{{end}}">advanced view</a> for all matching rules. The policy is at most 15 seconds old.</p>
+<p class="lede">{{if .Body.Person.ID}}This person's{{else}}Your{{end}} personal and group access. Search to include destinations available to every member, or open the <a data-access-view href="{{.Body.AdvancedLink}}">advanced view</a> for all matching rules. The policy is at most 15 seconds old.</p>
 {{end}}
 <form method="get" action="/access" role="search" class="filter target-search">
   {{if .Body.Advanced}}<input type="hidden" name="view" value="advanced">{{end}}
+  {{with .Body.Person.ID}}<input type="hidden" name="person" value="{{.}}">{{end}}
   <label for="access-search">Find accessible destinations</label>
   <div class="record__actions access-search"><input type="search" id="access-search" name="q" placeholder="Name, host, port or tailnet" value="{{.Body.Query}}" aria-controls="access-results">
-    <a data-access-clear{{if not .Body.Query}} hidden{{end}} href="/access{{if .Body.Advanced}}?view=advanced{{end}}">Clear</a>
+    <a data-access-clear{{if not .Body.Query}} hidden{{end}} href="{{.Body.ClearLink}}">Clear</a>
   </div>
 </form>
 <div id="access-results" aria-live="polite">
+{{$ask := and .Requests (not .Body.Person.ID)}}
 {{if and .Body.Query (not .Body.Matched)}}
-<p class="muted">No matching destination in the available rules.{{if .Requests}} <a href="/requests/new?q={{.Body.Query}}">Request access</a>{{end}}</p>
-{{else if .Requests}}<p><a href="/requests/new">Request access</a></p>{{end}}
+<p class="muted">No matching destination in the available rules.{{if $ask}} <a href="/requests/new?q={{.Body.Query}}">Request access</a>{{end}}</p>
+{{else if $ask}}<p><a href="/requests/new">Request access</a></p>{{end}}
 {{range .Body.Sections}}
 <section class="panel">
   <h2><code>{{.Tailnet}}</code></h2>
   {{if .Problem}}<p class="notice notice--bad">The operator cannot provide this tailnet's users or policy right now.</p>
-  {{else if .Unknown}}<p class="notice">This tailnet has no user for your sign-in yet. Sign in to the tailnet once with the same identity provider.</p>
+  {{else if .Unknown}}<p class="notice">{{if $.Body.Person.ID}}This tailnet has no user for this person.{{else}}This tailnet has no user for your sign-in yet. Sign in to the tailnet once with the same identity provider.{{end}}</p>
   {{else if $.Body.Advanced}}
-  {{if or .Personal (not $.Body.Query)}}<h3>Personal</h3>{{with .Personal}}{{template "rows" .}}{{else}}<p class="muted">No rule names you or one of your groups.</p>{{end}}{{end}}
+  {{if or .Personal (not $.Body.Query)}}<h3>Personal</h3>{{with .Personal}}{{template "rows" .}}{{else}}<p class="muted">No rule names {{if $.Body.Person.ID}}this person or one of their groups{{else}}you or one of your groups{{end}}.</p>{{end}}{{end}}
   {{if or .Everyone (not $.Body.Query)}}<h3>For everyone</h3>{{with .Everyone}}{{template "rows" .}}{{else}}<p class="muted">No rule applies to every member.</p>{{end}}{{end}}
   {{else}}
   {{with .Simple}}{{if $.Body.Query}}<h3>Personal</h3>{{end}}{{template "simple" .}}{{end}}

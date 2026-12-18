@@ -1388,7 +1388,7 @@ func TestConsoleObjects(t *testing.T) {
 
 	role := decode[rbacv1.ClusterRole](t, m.named(t, "ClusterRole", "tailnet-operator-console"))
 	equal(t, "console rules", role.Rules, []rbacv1.PolicyRule{{APIGroups: []string{"tsunaro.io"},
-		Resources: []string{"tailnets", "tailnetingresses", "tailnetsites", "tailnetgrants"}, Verbs: []string{"get", "list", "watch"}}})
+		Resources: []string{"tailnets", "tailnetingresses", "tailnetegresses", "tailnetsites", "tailnetgrants"}, Verbs: []string{"get", "list", "watch"}}})
 	binding := decode[rbacv1.ClusterRoleBinding](t, m.named(t, "ClusterRoleBinding", "tailnet-operator-console"))
 	equal(t, "console binding subjects", binding.Subjects, []rbacv1.Subject{{Kind: "ServiceAccount", Name: "tailnet-operator-console", Namespace: releaseNamespace}})
 	equal(t, "console binding role", binding.RoleRef.Name, "tailnet-operator-console")
@@ -1492,7 +1492,7 @@ func TestConsoleAccessManagement(t *testing.T) {
 		"RoleBinding/" + audit, "Service/tailnet-operator-console", "Deployment/tailnet-operator-console"})
 	role := decode[rbacv1.ClusterRole](t, m.named(t, "ClusterRole", "tailnet-operator-console"))
 	equal(t, "console rules", role.Rules, []rbacv1.PolicyRule{
-		{APIGroups: []string{"tsunaro.io"}, Resources: []string{"tailnets", "tailnetingresses", "tailnetsites", "tailnetgrants"}, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{"tsunaro.io"}, Resources: []string{"tailnets", "tailnetingresses", "tailnetegresses", "tailnetsites", "tailnetgrants"}, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{"tsunaro.io"}, Resources: []string{"tailnetgrants"}, Verbs: []string{"create", "update", "patch"}},
 		{APIGroups: []string{"tsunaro.io"}, Resources: []string{"tailnetaccessrequests"}, Verbs: []string{"get", "list", "watch", "create"}},
 		{APIGroups: []string{"tsunaro.io"}, Resources: []string{"tailnetaccessrequests/status"}, Verbs: []string{"update", "patch"}},

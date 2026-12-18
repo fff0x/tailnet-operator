@@ -1,0 +1,14 @@
+{{define "content"}}
+<h1>Policy</h1>
+<p class="lede">The live policy of each tailnet as the operator reports it, at most 15 seconds old. The console only reads it.</p>
+{{range .Body}}
+<section class="panel">
+  <h2><code>{{.Tailnet}}</code></h2>
+  <p>Mode <code>{{.Mode}}</code> {{template "state" .Policy}}</p>
+  {{if .Problem}}<p class="notice notice--bad">The operator cannot provide this tailnet's policy right now.</p>
+  {{else if .Empty}}<p class="notice">This tailnet has no live policy yet.</p>
+  {{else}}<pre class="document">{{.Document}}</pre>{{end}}
+</section>
+{{else}}<p class="muted">No Tailnet.</p>
+{{end}}
+{{end}}

@@ -1,0 +1,17 @@
+{{define "content"}}
+<h1>People</h1>
+<p class="lede">Choose a person to read their access. The list holds every tailnet user with an identity-provider sign-in, each identifier once.</p>
+{{range .Body.Problem}}<p class="notice notice--bad">The operator cannot provide this tailnet's users or policy right now: <code>{{.}}</code></p>{{end}}
+<section class="panel">
+  {{if .Body.People}}
+  <div class="filter" data-filter="people" hidden>
+    <label for="people-filter">Filter people</label>
+    <input id="people-filter" name="people" type="search" autocomplete="off" value="{{.Body.Filter}}">
+    <p class="form__hint" data-filter-count aria-live="polite"></p>
+  </div>
+  <div class="choices" id="people">{{range .Body.People}}<div><a href="{{.Link}}">{{.Label}}</a></div>{{end}}</div>
+  {{else}}<p class="muted">No user with an identity-provider sign-in.</p>{{end}}
+  <p><a href="/access">Back to my access</a></p>
+</section>
+{{end}}
+{{define "scripts"}}<script type="module" src="/static/console.js"></script>{{end}}

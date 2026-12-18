@@ -21,6 +21,8 @@ import (
 const (
 	roleAdmin = "admin"
 	roleUser  = "user"
+	// adminsOnly is the refusal every admin page gives, with or without access management.
+	adminsOnly = "Only console admins read the live policy or another person's access, manage grants, decide requests and read the audit log."
 )
 
 // Config is the console's runtime configuration. URL is the public base URL; the IdP redirects to
@@ -391,7 +393,7 @@ func (s *Server) signedIn(page func(http.ResponseWriter, *http.Request, *session
 func (s *Server) adminOnly(page func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
 	return s.signedIn(func(w http.ResponseWriter, r *http.Request, sess *session) {
 		if sess.Role != roleAdmin {
-			s.message(w, r, http.StatusForbidden, "Admins only", "Only console admins manage grants, decide requests and read the audit log.")
+			s.message(w, r, http.StatusForbidden, "Admins only", adminsOnly)
 			return
 		}
 		page(w, r, sess)

@@ -75,7 +75,7 @@ func run(ctx context.Context, l logr.Logger) error {
 	if err != nil {
 		return err
 	}
-	for _, obj := range []client.Object{&tnv1.Tailnet{}, &tnv1.TailnetIngress{}, &tnv1.TailnetSite{}, &tnv1.TailnetGrant{}} {
+	for _, obj := range []client.Object{&tnv1.Tailnet{}, &tnv1.TailnetIngress{}, &tnv1.TailnetEgress{}, &tnv1.TailnetSite{}, &tnv1.TailnetGrant{}} {
 		if _, err := c.GetInformer(ctx, obj); err != nil {
 			return err
 		}

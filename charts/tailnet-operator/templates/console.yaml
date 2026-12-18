@@ -15,7 +15,7 @@ metadata:
   labels:
     {{- include "tailnet-operator.consoleLabels" . | nindent 4 }}
 ---
-# Read access to four kinds and nothing else: no Secrets, no ConfigMaps. With accessManagement
+# Read access to five kinds and nothing else: no Secrets, no ConfigMaps. With accessManagement
 # the console also writes TailnetGrants and TailnetAccessRequests; it deletes them only with a
 # retention, after the operator confirmed the expiry or the request was decided.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -26,7 +26,7 @@ metadata:
     {{- include "tailnet-operator.consoleLabels" . | nindent 4 }}
 rules:
   - apiGroups: [tsunaro.io]
-    resources: [tailnets, tailnetingresses, tailnetsites, tailnetgrants]
+    resources: [tailnets, tailnetingresses, tailnetegresses, tailnetsites, tailnetgrants]
     verbs: [get, list, watch]
   {{- if $am.enabled }}
   - apiGroups: [tsunaro.io]

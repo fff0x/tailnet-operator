@@ -113,7 +113,7 @@ func (s *Server) grantOptions(ctx context.Context) ([]grantTailnet, error) {
 			continue
 		}
 		data, err := s.dir.get(ctx, tn.Name)
-		groups, rules, perr := parseLive(data.Policy)
+		groups, _, rules, perr := parseLive(data.Policy)
 		gt := grantTailnet{Name: tn.Name, Problem: err != nil || perr != nil}
 		if gt.Problem {
 			data, groups, rules = tailnetData{}, nil, nil
@@ -174,11 +174,7 @@ func (s *Server) grantOptions(ctx context.Context) ([]grantTailnet, error) {
 			if u.ProviderID == "" || strings.ContainsAny(u.ProviderID, "@ \t\r\n") || len(u.ProviderID) >= 512 {
 				continue
 			}
-			label := or(u.DisplayName, u.Name)
-			if u.Email != "" {
-				label += " · " + u.Email
-			}
-			gt.Recipients = append(gt.Recipients, grantRecipient{Value: u.ProviderID + "@", Label: label, Kind: "person"})
+			gt.Recipients = append(gt.Recipients, grantRecipient{Value: u.ProviderID + "@", Label: personLabel(u), Kind: "person"})
 		}
 		slices.SortFunc(gt.Recipients, func(a, b grantRecipient) int { return strings.Compare(a.Label, b.Label) })
 		var names []string

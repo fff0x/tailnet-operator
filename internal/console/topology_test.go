@@ -218,3 +218,69 @@ func TestMapWithoutAPIData(t *testing.T) {
 		t.Error("unreadable policy not flagged")
 	}
 }
+
+// The hub box counts the Tailnet's conditions in one line, the way the inventory counts the
+// tailnet itself; the policy line stays next to it.
+func TestMapHubConditions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		conds []metav1.Condition
+		want  state
+	}{
+		"all ok":    {[]metav1.Condition{cond("ApiReachable", "True", "Fetched"), cond("PolicyApplied", "True", "Applied")}, state{"all ok", "ok"}},
+		"to check":  {[]metav1.Condition{cond("ApiReachable", "False", "Refused"), cond("SpokesReady", "False", "Behind"), cond("NodeExpiry", "Unknown", "Pending")}, state{"2 to check", "bad"}},
+		"unknown":   {[]metav1.Condition{cond("NodeExpiry", "Unknown", "Pending"), cond("PolicyApplied", "True", "Applied")}, state{"1 unknown", "unknown"}},
+		"neutral":   {[]metav1.Condition{cond("PolicyApplied", "False", "DryRun"), cond("SpokesReady", "Unknown", "ViaHub")}, state{"all ok", "ok"}},
+		"no signal": {nil, state{"unknown", "unknown"}},
+	} {
+		tn := mapTailnet()
+		tn.Status.Conditions = tc.conds
+		rows := buildMap(tn, nil, nil, tailnetData{}, nil).Hub.Rows
+		row := rows[len(rows)-1]
+		if row.Label != "Conditions" || row.Value != tc.want {
+			t.Errorf("%s: %+v, want %+v", name, row, tc.want)
+		}
+		if rows[len(rows)-2].Label != "Policy" {
+			t.Errorf("%s: the policy row is gone: %+v", name, rows)
+		}
+	}
+}
+
+// "+N more" says more than a name, so it stands alone in a row of its own, over the whole
+// width of its box. Its text must fit, even with four-digit counts.
+func TestMapMoreCellFits(t *testing.T) {
+	var sites []tnv1.TailnetSite
+	for i := range 10_011 {
+		sites = append(sites, tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("s%05d", i)},
+			Status: tnv1.TailnetSiteStatus{Conditions: []metav1.Condition{cond("Ready", "False", "R")}}})
+	}
+	var nodes []taggedNode
+	for i := range 10_011 {
+		nodes = append(nodes, taggedNode{Tags: []string{fmt.Sprintf("tag:t%05d-zeta-1", i)}})
+	}
+	m := buildMap(mapTailnet(), nil, sites, tailnetData{Nodes: nodes}, nil)
+	for _, tc := range []struct {
+		where string
+		box   mapBox
+		list  mapList
+	}{
+		{"hub", m.Hub, m.Hub.Lists[1]},
+		{"spoke", m.Spokes[1], m.Spokes[1].Lists[0]},
+	} {
+		last := tc.list.Cells[len(tc.list.Cells)-1]
+		if !last.More || !strings.HasPrefix(last.Label, "+9999 more, 9999 not ready") {
+			t.Fatalf("%s: last cell %+v", tc.where, last)
+		}
+		// Roughly 8 pixels per character at the cell's font size, plus the padding of a cell.
+		if width := len([]rune(last.Label)) * 8; width > last.W-24 {
+			t.Errorf("%s: %q needs %d of %d pixels", tc.where, last.Label, width+24, last.W)
+		}
+		if last.X != tc.box.X+boxPad || last.W != tc.box.W-2*boxPad {
+			t.Errorf("%s: the cell is not a full row: %+v in box %+v", tc.where, last, tc.box)
+		}
+		for _, c := range tc.list.Cells[:len(tc.list.Cells)-1] {
+			if c.W != (tc.box.W-2*boxPad-cellGap)/2 || c.Y >= last.Y {
+				t.Errorf("%s: cell %q changed: %+v", tc.where, c.Label, c)
+			}
+		}
+	}
+}

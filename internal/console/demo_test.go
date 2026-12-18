@@ -77,7 +77,9 @@ func demoGateways(op *httptest.Server) {
 // every minute and a retention of 30 days; its audit
 // log lives in a temporary directory that the test removes when it stops. The Tailnet "lab"
 // permits grants for everyone, the Tailnet "edge" does not; both know 5,000 people. "?as=admin2" and
-// "?as=user" switch to the second admin Bob and the user Carol, "?as=admin" back. Stop with Ctrl-C.
+// "?as=user" switch to the second admin Bob and the user Carol, "?as=admin" back. As an admin, "Policy"
+// shows the live document of both tailnets and "/access/people" leads to anybody else's access;
+// a search for 10.41.7.9 in My access finds the printer behind its host alias. Stop with Ctrl-C.
 func TestDemo(t *testing.T) {
 	addr := os.Getenv("CONSOLE_DEMO")
 	if addr == "" {
@@ -129,6 +131,27 @@ func TestDemo(t *testing.T) {
 		Status: tnv1.TailnetIngressStatus{Tag: "tag:shop", Conditions: []metav1.Condition{cond("Ready", "True", "Ready"), cond("BroadSource", "True", "Broad")},
 			Hosts: []string{"shop.tail.example", "checkout.shop.tail.example", "api.shop.tail.example", "admin.shop.tail.example",
 				"storefront-preview-feature-long-branch-name-0123456789.shop.staging.tail.example", "status.shop.tail.example"}}})
+	// Three egresses of this cluster: working, without its route, and with its nodes offline.
+	egress := func(ns, name, tag string, targets []tnv1.Target, status []tnv1.TargetStatus, ready metav1.Condition) *tnv1.TailnetEgress {
+		return &tnv1.TailnetEgress{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
+			Spec:   tnv1.TailnetEgressSpec{TailnetRef: tnv1.TailnetRef{Name: "lab"}, Targets: targets},
+			Status: tnv1.TailnetEgressStatus{Tag: tag, Targets: status, Conditions: []metav1.Condition{ready}}}
+	}
+	objs = append(objs,
+		egress("billing", "oracle", "tag:db-zeta-1", []tnv1.Target{{Name: "oracle", Address: "10.80.0.5", Port: 1521}},
+			[]tnv1.TargetStatus{{Name: "oracle", Present: true, Reachable: true}}, cond("Ready", "True", "Ready")),
+		egress("shop", "payments", "tag:db-zeta-1", []tnv1.Target{{Name: "psp", Address: "psp.partner.example", Port: 443},
+			{Name: "ledger", Address: "10.80.0.9", Port: 5432}},
+			[]tnv1.TargetStatus{{Name: "psp", Present: true}, {Name: "ledger", Reason: "NotApproved"}},
+			cond("Ready", "False", "RoutesMissing")),
+		egress("ops", "archive", "tag:cache-zeta-1", []tnv1.Target{{Name: "tape", Address: "10.80.1.2", Port: 22}},
+			nil, cond("Ready", "True", "Ready")))
+	// Every condition the Tailnet row knows, with one fault, one chosen mode and one unknown.
+	lab.Status.APIKeyExpiresAt = &metav1.Time{Time: time.Now().Add(21 * 24 * time.Hour)}
+	lab.Status.Conditions = []metav1.Condition{cond("ApiReachable", "True", "Reachable"), cond("ApiKeyValid", "True", "Valid"),
+		cond("HeadscaleCompatible", "True", "Supported"), cond("PolicyMode", "False", "File"), cond("SplitDNS", "True", "Configured"),
+		cond("UsersUnique", "True", "Unique"), cond("NodeExpiry", "Unknown", "Pending"), cond("PolicyRendered", "True", "Rendered"),
+		cond("PolicyApplied", "True", "Applied"), cond("UnexpectedAdvertiser", "True", "NodeAdvertises"), cond("SpokesReady", "False", "Behind")}
 	objs = append(objs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testAnchorCM}})
 	dir := t.TempDir()
 	c := newTestConsole(t, func(cfg *Config) { cfg.AuditDir, cfg.AuditAnchor, cfg.Namespace = dir, testAnchorCM, testNS }, objs...)
@@ -148,7 +171,9 @@ func TestDemo(t *testing.T) {
 	}
 	users, _ := json.Marshal(people)
 	alice := c.idp.srv.URL + "/" + testSubject + "@"
-	policy, _ := json.Marshal(`{"groups":{"group:staff":["Alice.Example@example.com@"]},"grants":[` +
+	policy, _ := json.Marshal(`{"groups":{"group:staff":["Alice.Example@example.com@"]},` +
+		`"hosts":{"branch-printer":"10.41.7.9"},"grants":[` +
+		`{"src":["Alice.Example@example.com@"],"dst":["branch-printer"],"ip":["tcp:9100"]},` +
 		`{"src":["Alice.Example@example.com@"],"dst":["tag:wiki"],"ip":["tcp:443","tcp:22"]},` +
 		`{"src":["Alice.Example@example.com@"],"dst":["tag:db-zeta-1"],"ip":["tcp:5432"]},` +
 		`{"src":["Alice.Example@example.com@"],"dst":["tag:shop"],"ip":["tcp:443"]},` +

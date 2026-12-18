@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -87,7 +89,7 @@ func byPort(rows []accessRow) map[string]accessRow {
 func TestAccessRule(t *testing.T) {
 	var sec accessSection
 	data := tailnetData{Users: accessUsers, Policy: accessPolicy, Origins: accessOrigins()}
-	if err := evaluate(&sec, data, accessIssuer+"/", "sub-1", accessObjects(), accessNow); err != nil {
+	if err := evaluate(&sec, data, providerID(accessIssuer+"/", "sub-1"), false, accessObjects(), accessNow); err != nil {
 		t.Fatal(err)
 	}
 	personal, everyone := byPort(sec.Personal), byPort(sec.Everyone)
@@ -198,7 +200,7 @@ func TestAccessRuleIdentity(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var sec accessSection
-			if err := evaluate(&sec, tailnetData{Users: tc.users, Policy: policy}, tc.issuer, tc.subject, tailnetObjects{}, accessNow); err != nil {
+			if err := evaluate(&sec, tailnetData{Users: tc.users, Policy: policy}, providerID(tc.issuer, tc.subject), false, tailnetObjects{}, accessNow); err != nil {
 				t.Fatal(err)
 			}
 			if sec.Unknown != tc.unknown || len(sec.Personal) != tc.personal {
@@ -209,12 +211,12 @@ func TestAccessRuleIdentity(t *testing.T) {
 			}
 		})
 	}
-	if err := evaluate(&accessSection{}, tailnetData{Users: accessUsers, Policy: `{"grants": [alice@`}, accessIssuer, "sub-1", tailnetObjects{}, accessNow); err == nil ||
+	if err := evaluate(&accessSection{}, tailnetData{Users: accessUsers, Policy: `{"grants": [alice@`}, providerID(accessIssuer, "sub-1"), false, tailnetObjects{}, accessNow); err == nil ||
 		strings.Contains(err.Error(), "alice") {
 		t.Fatalf("broken policy: %v", err)
 	}
 	var empty accessSection
-	if err := evaluate(&empty, tailnetData{Users: accessUsers}, accessIssuer, "sub-1", tailnetObjects{}, accessNow); err != nil || empty.Unknown {
+	if err := evaluate(&empty, tailnetData{Users: accessUsers}, providerID(accessIssuer, "sub-1"), false, tailnetObjects{}, accessNow); err != nil || empty.Unknown {
 		t.Fatalf("empty policy: %+v, %v", empty, err)
 	}
 }
@@ -269,7 +271,7 @@ func TestAccessRuleAtInName(t *testing.T) {
 	    {"src": ["twin@"], "dst": ["tag:x"], "ip": ["tcp:4"]}]}`
 	for sub, want := range map[string]string{"sub-ada": "tcp:1 group:devs; tcp:2 you", "sub-t1": ""} {
 		var sec accessSection
-		if err := evaluate(&sec, tailnetData{Users: users, Policy: policy}, accessIssuer, sub, tailnetObjects{}, accessNow); err != nil {
+		if err := evaluate(&sec, tailnetData{Users: users, Policy: policy}, providerID(accessIssuer, sub), false, tailnetObjects{}, accessNow); err != nil {
 			t.Fatal(err)
 		}
 		var got []string
@@ -307,7 +309,7 @@ func TestProviderID(t *testing.T) {
 
 // An ACL gives one row per distinct port set, with exactly the destinations that carry it.
 func TestACLRows(t *testing.T) {
-	_, rules, err := parseLive(`{"acls": [{"action": "accept", "proto": "tcp", "src": ["alice@"],
+	_, _, rules, err := parseLive(`{"acls": [{"action": "accept", "proto": "tcp", "src": ["alice@"],
 		"dst": ["tag:a:80", "tag:b:443", "tag:c:80", "tag:b:8443,443"]}]}`)
 	if err != nil {
 		t.Fatal(err)
@@ -469,6 +471,177 @@ func TestAccessPage(t *testing.T) {
 		writePreview(t, view.preview, html)
 	}
 	for _, leak := range []string{"alice", "bob", testSubject, "tok"} {
+		if strings.Contains(c.logs.String(), leak) {
+			t.Errorf("log contains %q:\n%s", leak, c.logs)
+		}
+	}
+}
+
+// A destination carries a network when it is a host alias, an address, a prefix or "*". An
+// address as search word then finds it, in either address family; every other word stays a text
+// comparison.
+func TestAccessAddressSearch(t *testing.T) {
+	const policy = `{
+	  "hosts": {"shop-db": "10.20.30.0/24", "printer": "10.40.0.5", "lab-v6": "2001:db8:1::/48"},
+	  "grants": [
+	    {"src": ["alice@"], "dst": ["shop-db"], "ip": ["tcp:5432"]},
+	    {"src": ["alice@"], "dst": ["printer"], "ip": ["tcp:9100"]},
+	    {"src": ["alice@"], "dst": ["lab-v6"], "ip": ["tcp:9000"]},
+	    {"src": ["alice@"], "dst": ["10.50.0.0/16"], "ip": ["tcp:22"]},
+	    {"src": ["alice@"], "dst": ["10.60.0.7"], "ip": ["tcp:80"]},
+	    {"src": ["alice@"], "dst": ["tag:wiki"], "ip": ["tcp:8080"]},
+	    {"src": ["alice@"], "dst": ["*"], "ip": ["tcp:443"]}]}`
+	var sec accessSection
+	if err := evaluate(&sec, tailnetData{Users: accessUsers, Policy: policy}, providerID(accessIssuer, "sub-1"), false, tailnetObjects{}, accessNow); err != nil {
+		t.Fatal(err)
+	}
+	found := func(query string) string {
+		rows := searchDestinations("lab", "personal", sec.Personal, strings.Fields(strings.ToLower(query)))
+		var ports []string
+		for _, r := range rows {
+			ports = append(ports, strings.TrimPrefix(r.Ports[0], "tcp:"))
+		}
+		slices.Sort(ports)
+		return strings.Join(ports, ",")
+	}
+	for query, want := range map[string]string{
+		"10.20.30.9":    "443,5432", // inside the alias prefix, and "*"
+		"10.40.0.5":     "443,9100", // the alias is a single address
+		"2001:db8:1::5": "443,9000", // IPv6 inside the alias prefix
+		"10.50.1.2":     "22,443",   // inside a prefix written as the destination
+		"10.60.0.7":     "443,80",   // the destination is that address
+		"10.99.0.1":     "443",      // outside every network: only "*" is left
+		"2001:db8:9::1": "443",      // outside, other family
+		"shop-db":       "5432",     // a word that is no address stays a text comparison
+		"10.20.30.0/24": "5432",     // the alias shows its value, so the text matches
+		"wiki":          "8080",     // a tag has no network and is found as text
+	} {
+		if got := found(query); got != want {
+			t.Errorf("search %q = %q, want %q", query, got, want)
+		}
+	}
+	byPorts := map[string]target{}
+	for _, r := range sec.Personal {
+		byPorts[strings.TrimPrefix(r.Ports[0], "tcp:")] = r.Targets[0]
+	}
+	if alias := byPorts["5432"]; alias.Name != "10.20.30.0/24" || alias.Address != "10.20.30.0/24" || alias.Net.String() != "10.20.30.0/24" {
+		t.Errorf("alias target = %+v", alias)
+	}
+	if tag := byPorts["8080"]; tag.Net.IsValid() || tag.Any {
+		t.Errorf("a tag has no network: %+v", tag)
+	}
+	if any := byPorts["443"]; !any.Any || any.Net.IsValid() {
+		t.Errorf("\"*\" covers every address without a network of its own: %+v", any)
+	}
+}
+
+// An admin reads another person's access: the same evaluation, other words, and no way to act
+// for them. Everybody else is refused and never learns who was asked about.
+func TestAccessOtherPerson(t *testing.T) {
+	c := newTestConsole(t, nil,
+		&tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "lab"}},
+		&tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "edge"}},
+		&tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "down"}})
+	bob := c.idp.srv.URL + "/sub-bob"
+	const label = "Bob Builder · bob@example.com"
+	users, _ := json.Marshal([]headscale.User{
+		{ID: "1", Name: "alice", Email: "alice@example.com", ProviderID: c.idp.srv.URL + "/" + testSubject},
+		{ID: "2", Name: "bob", DisplayName: "Bob Builder", Email: "bob@example.com", ProviderID: bob},
+		{ID: "3", Name: "ghost-never-signed-in"},
+	})
+	live, _ := json.Marshal(`{"groups":{"group:ops":["bob@"]},"grants":[` +
+		`{"src":["bob@"],"dst":["tag:db"],"ip":["tcp:5432"]},` +
+		`{"src":["group:ops"],"dst":["tag:ops"],"ip":["tcp:9"]},` +
+		`{"src":["autogroup:member"],"dst":["bob@"],"ip":["tcp:22"]}]}`)
+	// Two tailnets answer with the same users, so a provider identifier appears twice; the third
+	// answers not at all.
+	op := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/tailnets/down/") {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/users"):
+			_, _ = w.Write([]byte(`{"users":` + string(users) + `}`))
+		case strings.HasSuffix(r.URL.Path, "/policy"):
+			_, _ = w.Write([]byte(`{"policy":` + string(live) + `}`))
+		default:
+			_, _ = w.Write([]byte(`{"nodes":[]}`))
+		}
+	}))
+	t.Cleanup(op.Close)
+	c.dir = newDirectory(op.URL, tokenFile(t, "tok"))
+	admin := cookie(c.signIn(t, flow{returnTo: "/access"}, map[string]any{"groups": []string{"admins"}}), sessionCookie)
+	body := func(t *testing.T, target string, sc *http.Cookie, status int) string {
+		t.Helper()
+		resp := c.do(t, http.MethodGet, target, []*http.Cookie{sc})
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != status {
+			t.Fatalf("%s: status %d, want %d", target, resp.StatusCode, status)
+		}
+		return string(raw)
+	}
+	person := "/access?person=" + url.QueryEscape(bob)
+	for _, view := range []struct {
+		path, preview string
+		want, not     []string
+	}{
+		{person, "access-person.html",
+			[]string{"<h1>Access of " + label + "</h1>", "This person directly", "tag:db", "tag:ops",
+				"You are reading another person's access.", `href="/access">Back to my access`, `href="/access/people">Choose another person`,
+				`href="/access?view=advanced&amp;person=`, `<input type="hidden" name="person" value="` + bob + `">`},
+			[]string{"Request access", "No tailnet has a user"}},
+		{person + "&view=advanced", "access-person-advanced.html",
+			[]string{"this person&#39;s devices", "<code>this person</code>", "group:ops", `href="/access?person=`},
+			[]string{"Request access", "your devices", "<code>you</code>"}},
+	} {
+		html := body(t, view.path, admin, http.StatusOK)
+		for _, want := range append(view.want, "cannot provide this tailnet") {
+			if !strings.Contains(html, want) {
+				t.Errorf("%s lacks %q", view.path, want)
+			}
+		}
+		for _, leak := range view.not {
+			if strings.Contains(html, leak) {
+				t.Errorf("%s contains %q", view.path, leak)
+			}
+		}
+		writePreview(t, view.preview, html)
+	}
+	// The admin's own view keeps its words and the way to the list.
+	if own := body(t, "/access", admin, http.StatusOK); !strings.Contains(own, "<h1>My access</h1>") ||
+		!strings.Contains(own, `href="/access/people">View another person's access`) || strings.Contains(own, label) {
+		t.Error("own view changed")
+	}
+	// An identifier nobody has: the page says so instead of showing an empty result.
+	if unknown := body(t, "/access?person="+url.QueryEscape(c.idp.srv.URL+"/sub-nobody"), admin, http.StatusOK); !strings.Contains(unknown, "No tailnet has a user with this identifier.") {
+		t.Error("unknown person unannounced")
+	}
+	people := body(t, "/access/people", admin, http.StatusOK)
+	if n := strings.Count(people, label); n != 1 {
+		t.Errorf("%q listed %d times, want once", label, n)
+	}
+	for _, want := range []string{`href="/access?person=` + url.QueryEscape(bob) + `"`, "alice · alice@example.com",
+		"The operator cannot provide this tailnet's users or policy right now: <code>down</code>"} {
+		if !strings.Contains(people, want) {
+			t.Errorf("people page lacks %q", want)
+		}
+	}
+	if strings.Contains(people, "ghost-never-signed-in") {
+		t.Error("a user without a provider identifier cannot be looked at")
+	}
+	writePreview(t, "access-people.html", people)
+	// A user may read neither, and the refusal names nobody.
+	user := cookie(c.signIn(t, flow{returnTo: "/access"}, map[string]any{"groups": []string{"users"}}), sessionCookie)
+	for _, target := range []string{person, person + "&view=advanced", "/access/people"} {
+		html := body(t, target, user, http.StatusForbidden)
+		for _, leak := range []string{label, bob, "sub-bob", "tag:db"} {
+			if strings.Contains(html, leak) {
+				t.Errorf("%s as user contains %q", target, leak)
+			}
+		}
+	}
+	for _, leak := range []string{"alice", "bob", "Bob", testSubject, "tok"} {
 		if strings.Contains(c.logs.String(), leak) {
 			t.Errorf("log contains %q:\n%s", leak, c.logs)
 		}

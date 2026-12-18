@@ -146,7 +146,7 @@ ConfigMap, which the single Apply writer merges after review — see
 flowchart LR
   peer[Tailnet peer, browser] -->|HTTPS| ing[TailnetIngress console<br/>agent terminates TLS]
   ing -->|HTTP :8080| con[tailnet-console<br/>Deployment, chart value]
-  con -->|get / list / watch| api[Kubernetes API<br/>Tailnets, TailnetIngresses,<br/>TailnetSites, TailnetGrants]
+  con -->|get / list / watch| api[Kubernetes API<br/>Tailnets, TailnetIngresses,<br/>TailnetEgresses, TailnetSites,<br/>TailnetGrants]
   con -.->|accessManagement: create / patch TailnetGrants<br/>and TailnetAccessRequests,<br/>write the audit head ConfigMap| api
   prom[Prometheus] -.->|accessManagement: HTTP :8081 /metrics| con
   con -.->|accessManagement: append + fsync| vol[(PVC audit.jsonl)]

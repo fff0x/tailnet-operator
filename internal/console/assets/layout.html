@@ -15,6 +15,7 @@
   <nav class="nav">
     <a href="/"{{if eq .Title "Overview"}} aria-current="page"{{end}}>Overview</a>
     <a href="/access"{{if eq .Title "My access"}} aria-current="page"{{end}}>My access</a>
+    {{if .Admin}}<a href="/policy"{{if eq .Title "Policy"}} aria-current="page"{{end}}>Policy</a>{{end}}
     {{if .Requests}}
     <a href="/requests"{{if or (eq .Title "Requests") (eq .Title "New request")}} aria-current="page"{{end}}>{{if .Manage}}Requests{{else}}My requests{{end}}{{if .Pending}} <span class="count" title="{{.Pending}} undecided">{{.Pending}}</span>{{end}}</a>
     {{end}}

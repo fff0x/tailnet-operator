@@ -57,6 +57,7 @@ type Server struct {
 type page struct {
 	Title   string
 	Session *session
+	Admin   bool // the session is a console admin, with or without access management
 	Manage  bool // the grant and audit links: access management is on and the session is an admin
 	// Requests links the request page with access management; Pending counts the undecided
 	// requests for an admin.
@@ -92,7 +93,7 @@ func New(cfg Config, reader client.Reader, writer client.Client, log logr.Logger
 		return nil, err
 	}
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"overview", "access", "message", "grants", "grant_new", "grant_confirm", "audit", "requests", "spoke", "gateway"} {
+	for _, name := range []string{"overview", "access", "access_people", "policy", "message", "grants", "grant_new", "grant_confirm", "audit", "requests", "spoke", "gateway"} {
 		files := []string{"assets/layout.html", "assets/" + name + ".html"}
 		if name == "requests" || name == "grants" {
 			files = append(files, "assets/grant_records.html")
@@ -130,6 +131,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /auth/logout", s.logout)
 	mux.HandleFunc("GET /{$}", s.signedIn(s.overviewPage))
 	mux.HandleFunc("GET /access", s.signedIn(s.accessPage))
+	mux.HandleFunc("GET /access/people", s.adminOnly(s.peoplePage))
+	mux.HandleFunc("GET /policy", s.adminOnly(s.policyPage))
 	if s.audit != nil {
 		mux.HandleFunc("GET /grants", s.adminOnly(s.grantsPage))
 		mux.HandleFunc("GET /grants/new", s.adminOnly(s.grantNewPage))
@@ -177,7 +180,8 @@ func headers(next http.Handler) http.Handler {
 // render buffers the page so a template error never sends half a page.
 func (s *Server) render(w http.ResponseWriter, status int, name string, p page) {
 	p.Requests = s.audit != nil && p.Session != nil
-	p.Manage = p.Requests && p.Session.Role == roleAdmin
+	p.Admin = p.Session != nil && p.Session.Role == roleAdmin
+	p.Manage = p.Requests && p.Admin
 	p.PollMS = s.poll.Milliseconds()
 	if p.Manage {
 		// ponytail: one request list per admin page view; read the count from an informer if

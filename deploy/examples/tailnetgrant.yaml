@@ -12,7 +12,9 @@
 apiVersion: tsunaro.io/v1alpha1
 kind: TailnetGrant
 metadata:
-  name: alice-shop-db
+  # Name the grant after target and purpose, never after a person: it
+  # stands in the name label of tailnet_resource_ready and in log lines.
+  name: shop-db-maintenance
 spec:
   tailnetRef:
     name: corp
