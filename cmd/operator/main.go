@@ -49,7 +49,7 @@ func main() {
 		l.Error(err, "invalid CONSOLE_API_SUBJECT")
 		os.Exit(1)
 	}
-	consoleService, err := parseConsoleAPIService(os.Getenv("CONSOLE_API_SERVICE"))
+	consoleService, err := parseServiceName(os.Getenv("CONSOLE_API_SERVICE"))
 	if err != nil {
 		l.Error(err, "invalid CONSOLE_API_SERVICE")
 		os.Exit(1)
@@ -58,9 +58,17 @@ func main() {
 	if off {
 		l.Info("console API off: CONSOLE_API_SERVICE is not set, so its certificate has no name; upgrade the chart")
 	}
+	brokerService, err := parseServiceName(os.Getenv("BROKER_SERVICE"))
+	if err != nil {
+		l.Error(err, "invalid BROKER_SERVICE")
+		os.Exit(1)
+	}
 	brokerAddress := ""
 	if os.Getenv("BROKER_ENABLED") == "true" {
 		brokerAddress = ":8083"
+		if brokerService == "" {
+			l.Info("broker without TLS: BROKER_SERVICE is not set, so its certificate has no name; upgrade the chart")
+		}
 	}
 	mgr, err := manager.New(ctrl.GetConfigOrDie(), manager.Options{
 		Namespace: ns, Image: image, AgentImagePullSecrets: imagePullSecrets, AgentResources: agentResources,
@@ -70,7 +78,7 @@ func main() {
 		ConsoleAPISubject: consoleSubject, ConsoleAPIBindAddress: ":8082", ConsoleAPIService: consoleService,
 		ConsoleAPIActions:  os.Getenv("CONSOLE_API_ACTIONS") == "true",
 		ConsoleAPIFourEyes: os.Getenv("CONSOLE_API_FOUR_EYES") == "true",
-		BrokerBindAddress:  brokerAddress,
+		BrokerBindAddress:  brokerAddress, BrokerService: brokerService,
 	})
 	if err != nil {
 		l.Error(err, "create manager")
@@ -112,9 +120,9 @@ func consoleAPISubjectFor(subject, service string) (string, bool) {
 	return subject, false
 }
 
-// parseConsoleAPIService accepts only a Service name of the operator's own namespace: it becomes
-// the one DNS name of the console API's certificate. Empty switches the console API off.
-func parseConsoleAPIService(raw string) (string, error) {
+// parseServiceName accepts only a Service name of the operator's own namespace: it becomes the
+// one DNS name of that Service's certificate. Empty means no certificate of our own.
+func parseServiceName(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}

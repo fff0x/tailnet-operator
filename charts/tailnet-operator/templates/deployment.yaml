@@ -93,6 +93,12 @@ spec:
             # A hub answers its spokes' token requests and Headscale calls on :8083.
             - name: BROKER_ENABLED
               value: "true"
+            {{- if .Values.broker.tls }}
+            # The name of the Service is the one name of the certificate the operator issues for
+            # this port; without it the broker speaks plain HTTP.
+            - name: BROKER_SERVICE
+              value: {{ printf "%s-broker" (include "tailnet-operator.name" .) | quote }}
+            {{- end }}
             {{- end }}
             {{- with .Values.env.extra }}
             {{- toYaml . | nindent 12 }}

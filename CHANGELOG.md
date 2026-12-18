@@ -41,6 +41,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   and a request that is not newer is refused with the same 401 as any other. A copy of a request
   caught on the way is therefore worth nothing, at every replica of the hub
   ([Spokes and gateways](docs/console/spokes-gateways.md)).
+- The broker speaks TLS inside the cluster with a certificate the operator issues for its Service,
+  as the console API does (`broker.tls`, on by default). With `broker.httpRoute.parentRefs` the
+  chart renders the matching `BackendTLSPolicy`
+  ([Second cluster](docs/how-to/second-cluster.md)).
 - The operator's console API checks at most 20 tokens per second, 40 at once and for every caller
   together; above that it answers 429 and asks the API server nothing
   ([Limitations](docs/reference/limitations.md)).
@@ -82,6 +86,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   of the console API or of the identity provider. A 3xx is the answer and counts as a failure, so
   enter the final address where one of them redirects today, for example from `http` to `https`
   ([Limitations](docs/reference/limitations.md)).
+- With `broker.tls` the broker no longer answers plain HTTP. A Gateway that is not the chart's
+  own `HTTPRoute` needs a `BackendTLSPolicy` for the broker's Service that trusts the ConfigMap
+  `<name>-broker-ca`, or `broker.tls: false` keeps the old plain hop
+  ([Second cluster](docs/how-to/second-cluster.md)).
 
 ### Fixed
 

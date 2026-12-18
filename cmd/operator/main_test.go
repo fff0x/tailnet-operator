@@ -92,13 +92,13 @@ func TestParseConsoleAPISubject(t *testing.T) {
 	}
 }
 
-func TestParseConsoleAPIService(t *testing.T) {
+func TestParseServiceName(t *testing.T) {
 	for raw, ok := range map[string]bool{
 		"": true, "tsunaro-console-api": true, "a": true,
 		"Console-API": false, "console.api": false, "console_api": false,
 		"-console": false, strings.Repeat("a", 64): false,
 	} {
-		got, err := parseConsoleAPIService(raw)
+		got, err := parseServiceName(raw)
 		if (err == nil) != ok || (ok && got != raw) {
 			t.Errorf("%q: got %q, %v", raw, got, err)
 		}

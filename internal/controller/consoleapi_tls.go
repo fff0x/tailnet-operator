@@ -31,9 +31,9 @@ const (
 	promoteAnnotation = "tsunaro.io/promote-after"
 )
 
-// consoleAPINames derives everything from the Service name: the Secret with the pair in use, the
+// servingNames derives everything from the Service name: the Secret with the pair in use, the
 // ConfigMap with the certificates of the issuing CAs, and the only name the certificate is for.
-func consoleAPINames(service, namespace string) (secret, bundle, dnsName string) {
+func servingNames(service, namespace string) (secret, bundle, dnsName string) {
 	return service + "-tls", service + "-ca", service + "." + namespace + ".svc"
 }
 
@@ -58,10 +58,11 @@ func (s certState) equal(other certState) bool {
 	return maps.EqualFunc(s.Data, other.Data, bytes.Equal) && s.Promote == other.Promote && bytes.Equal(s.Bundle, other.Bundle)
 }
 
-// ConsoleAPICert keeps the certificate of the console API. The operator is its own certificate
-// authority: one CA per certificate, used once and then forgotten, so a leaked key signs nothing
-// else. Only the leader issues; every replica serves what the Secret holds.
-type ConsoleAPICert struct {
+// ServingCert keeps the certificate of one Service of the operator: the console API, and the
+// broker where the chart asks for TLS. The operator is its own certificate authority: one CA per
+// certificate, used once and then forgotten, so a leaked key signs nothing else. Only the leader
+// issues; every replica serves what the Secret holds.
+type ServingCert struct {
 	Client    client.Client
 	Namespace string
 	Service   string
@@ -74,14 +75,14 @@ type ConsoleAPICert struct {
 	cached  *tls.Certificate
 }
 
-func (c *ConsoleAPICert) now() time.Time {
+func (c *ServingCert) now() time.Time {
 	if c.Now != nil {
 		return c.Now()
 	}
 	return time.Now()
 }
 
-func (c *ConsoleAPICert) issue() certIssuer {
+func (c *ServingCert) issue() certIssuer {
 	if c.Issue != nil {
 		return c.Issue
 	}
@@ -90,8 +91,8 @@ func (c *ConsoleAPICert) issue() certIssuer {
 
 // Start issues and rotates while this replica is the leader. A failure never ends the loop: the
 // next tick tries again, and meanwhile every replica keeps serving the pair it has.
-// ConsoleAPICert is only a Runnable, so the manager runs it after leader election.
-func (c *ConsoleAPICert) Start(ctx context.Context) error {
+// ServingCert is only a Runnable, so the manager runs it after leader election.
+func (c *ServingCert) Start(ctx context.Context) error {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
@@ -106,12 +107,12 @@ func (c *ConsoleAPICert) Start(ctx context.Context) error {
 
 // step reads the three objects, computes what they should hold and writes what changed. The
 // ConfigMap goes first: a console must know the CA before a replica serves its certificate.
-func (c *ConsoleAPICert) step(ctx context.Context) {
-	log := logf.FromContext(ctx).WithName("console-api-cert")
-	secretName, bundleName, dnsName := consoleAPINames(c.Service, c.Namespace)
+func (c *ServingCert) step(ctx context.Context) {
+	log := logf.FromContext(ctx).WithName("serving-cert")
+	secretName, bundleName, dnsName := servingNames(c.Service, c.Namespace)
 	var svc corev1.Service
 	if err := c.Client.Get(ctx, types.NamespacedName{Namespace: c.Namespace, Name: c.Service}, &svc); err != nil {
-		log.Info("console API Service unavailable", "service", c.Service, "error", err.Error())
+		log.Info("Service unavailable", "service", c.Service, "error", err.Error())
 		return
 	}
 	var secret corev1.Secret
@@ -127,7 +128,7 @@ func (c *ConsoleAPICert) step(ctx context.Context) {
 	have := certState{Data: secret.Data, Promote: secret.Annotations[promoteAnnotation], Bundle: []byte(bundle.Data["ca.crt"])}
 	want, event, err := planCert(c.now(), dnsName, have, c.issue())
 	if err != nil {
-		log.Info("issuing the console API certificate failed")
+		log.Info("issuing the certificate failed", "service", c.Service)
 		return
 	}
 	if have.equal(want) {
@@ -159,13 +160,13 @@ func (c *ConsoleAPICert) step(ctx context.Context) {
 		if pair := validPair(c.now(), dnsName, want.Data["tls.crt"], want.Data["tls.key"]); pair != nil {
 			expiry = pair.Leaf.NotAfter.UTC().Format(time.RFC3339)
 		}
-		log.Info("console API certificate "+event, "expires", expiry)
+		log.Info("certificate "+event, "service", c.Service, "expires", expiry)
 	}
 }
 
 // write creates the object or updates it with the resourceVersion it was read at; a conflict
 // waits for the next tick. Both objects belong to the Service and go with it.
-func (c *ConsoleAPICert) write(ctx context.Context, svc *corev1.Service, obj client.Object) error {
+func (c *ServingCert) write(ctx context.Context, svc *corev1.Service, obj client.Object) error {
 	if err := controllerutil.SetOwnerReference(svc, obj, c.Client.Scheme()); err != nil {
 		return err
 	}
@@ -184,8 +185,8 @@ func (c *ConsoleAPICert) write(ctx context.Context, svc *corev1.Service, obj cli
 // GetCertificate serves the pair of the Secret. It parses once per resourceVersion but checks the
 // validity interval at every handshake; without a valid pair the handshake fails. There is no
 // plaintext fallback, and no error carries key material.
-func (c *ConsoleAPICert) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	secretName, _, dnsName := consoleAPINames(c.Service, c.Namespace)
+func (c *ServingCert) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	secretName, _, dnsName := servingNames(c.Service, c.Namespace)
 	var secret corev1.Secret
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

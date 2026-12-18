@@ -1276,6 +1276,8 @@ func TestBroker(t *testing.T) {
 	m = render(t, "broker: {enabled: true}\n")
 	dep, c := operator(t, m)
 	equal(t, "broker env", envVar(t, c, "BROKER_ENABLED").Value, "true")
+	// TLS is the default: the operator gets the name of the Service its certificate is for.
+	equal(t, "broker service", envVar(t, c, "BROKER_SERVICE").Value, "tailnet-operator-broker")
 	if !slices.Contains(c.Ports, corev1.ContainerPort{Name: "broker", ContainerPort: 8083}) {
 		t.Errorf("operator ports %v lack the broker", c.Ports)
 	}
@@ -1321,6 +1323,40 @@ func TestBroker(t *testing.T) {
 		route.Spec.Rules[0].Matches[0].Path.Type != "PathPrefix" || len(route.Spec.Rules[0].BackendRefs) != 1 ||
 		route.Spec.Rules[0].BackendRefs[0].Name != "tailnet-operator-broker" || route.Spec.Rules[0].BackendRefs[0].Port != 8083 {
 		t.Errorf("route %+v", route.Spec)
+	}
+
+	policy := decode[struct {
+		Spec struct {
+			TargetRefs []struct{ Group, Kind, Name, SectionName string } `json:"targetRefs"`
+			Validation struct {
+				Hostname          string                               `json:"hostname"`
+				CACertificateRefs []struct{ Group, Kind, Name string } `json:"caCertificateRefs"`
+			} `json:"validation"`
+		} `json:"spec"`
+	}](t, m.named(t, "BackendTLSPolicy", "tailnet-operator-broker"))
+	if len(policy.Spec.TargetRefs) != 1 || policy.Spec.TargetRefs[0].Name != "tailnet-operator-broker" ||
+		policy.Spec.TargetRefs[0].Kind != "Service" || policy.Spec.TargetRefs[0].SectionName != "broker" ||
+		policy.Spec.Validation.Hostname != "tailnet-operator-broker."+releaseNamespace+".svc" ||
+		len(policy.Spec.Validation.CACertificateRefs) != 1 || policy.Spec.Validation.CACertificateRefs[0].Name != "tailnet-operator-broker-ca" ||
+		policy.Spec.Validation.CACertificateRefs[0].Kind != "ConfigMap" {
+		t.Errorf("backend TLS policy %+v", policy.Spec)
+	}
+
+	// Without TLS the broker speaks plain HTTP: no variable, and the Gateway needs no policy.
+	plain := render(t, `broker:
+  enabled: true
+  tls: false
+  httpRoute:
+    parentRefs: [{name: public, namespace: gateway-system}]
+`)
+	_, c = operator(t, plain)
+	if slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == "BROKER_SERVICE" }) {
+		t.Error("the operator gets a Service name without broker.tls")
+	}
+	for _, obj := range plain {
+		if obj.Kind == "BackendTLSPolicy" {
+			t.Error("a backend TLS policy without broker.tls")
+		}
 	}
 
 	// Isolation: nobody reaches the broker until brokerPeers names the Gateway.

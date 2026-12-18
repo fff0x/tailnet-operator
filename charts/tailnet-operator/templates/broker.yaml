@@ -2,8 +2,9 @@
 {{- $name := printf "%s-broker" (include "tailnet-operator.name" .) }}
 {{- $ns := include "tailnet-operator.namespace" . }}
 # The hub's broker: spokes with spec.hub ask it for a token and send it their Headscale calls.
-# Every operator replica serves it. It speaks plain HTTP inside the cluster; the Gateway in
-# front of it ends TLS, and a spoke accepts an https address only.
+# Every operator replica serves it. With broker.tls the operator issues the certificate of this
+# Service itself and the Gateway speaks TLS to it; without it the hop inside the cluster is
+# plain HTTP. A spoke accepts an https address only.
 apiVersion: v1
 kind: Service
 metadata:
@@ -41,5 +42,24 @@ spec:
         - path: {type: PathPrefix, value: /v1/tailnets/}
       backendRefs:
         - {name: {{ $name | quote }}, port: 8083}
+{{- if $.Values.broker.tls }}
+---
+# The Gateway speaks TLS to the broker and trusts the CA the operator wrote, under the one name
+# the certificate carries.
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "tailnet-operator.labels" $ | nindent 4 }}
+spec:
+  targetRefs:
+    - {group: "", kind: Service, name: {{ $name | quote }}, sectionName: broker}
+  validation:
+    hostname: {{ printf "%s.%s.svc" $name $ns | quote }}
+    caCertificateRefs:
+      - {group: "", kind: ConfigMap, name: {{ printf "%s-ca" $name | quote }}}
+{{- end }}
 {{- end }}
 {{- end }}

@@ -55,8 +55,9 @@
     "gateway": {"type": "object", "additionalProperties": false, "required": ["ciliumEgressPolicy"], "properties": {
       "ciliumEgressPolicy": {"type": "boolean"}
     }},
-    "broker": {"type": "object", "additionalProperties": false, "required": ["enabled", "httpRoute"], "properties": {
+    "broker": {"type": "object", "additionalProperties": false, "required": ["enabled", "tls", "httpRoute"], "properties": {
       "enabled": {"type": "boolean"},
+      "tls": {"type": "boolean"},
       "httpRoute": {"type": "object", "additionalProperties": false, "required": ["parentRefs", "hostnames"], "properties": {
         "parentRefs": {"type": "array", "maxItems": 8, "items": {"type": "object", "required": ["name"]}},
         "hostnames": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 253}}

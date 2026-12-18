@@ -62,6 +62,10 @@ type Options struct {
 	// BrokerBindAddress is where a hub answers its spokes' token requests and Headscale calls;
 	// empty disables the broker.
 	BrokerBindAddress string
+	// BrokerService is the Service the broker is reached by. With it the broker speaks TLS with
+	// a certificate the operator issues for that Service, as the console API does; without it
+	// the broker speaks plain HTTP and the Gateway in front of it is the only TLS.
+	BrokerService string
 	// CacheSyncTimeout bounds the wait of a controller for its caches; 0 keeps the default of
 	// controller-runtime. A test uses it to see the start fail on a missing CRD within its run.
 	CacheSyncTimeout time.Duration
@@ -156,7 +160,7 @@ func New(cfg *rest.Config, opts Options) (_ ctrl.Manager, err error) {
 		api := &controller.ConsoleAPI{Client: mgr.GetClient(), OperatorNamespace: opts.Namespace, Subject: opts.ConsoleAPISubject,
 			Metrics: metrics, Actions: opts.ConsoleAPIActions, FourEyes: opts.ConsoleAPIFourEyes}
 		// Only the leader issues and rotates; every replica serves the pair of the Secret.
-		certs := &controller.ConsoleAPICert{Client: mgr.GetClient(), Namespace: opts.Namespace, Service: opts.ConsoleAPIService}
+		certs := &controller.ServingCert{Client: mgr.GetClient(), Namespace: opts.Namespace, Service: opts.ConsoleAPIService}
 		listener, listenErr := net.Listen("tcp", opts.ConsoleAPIBindAddress)
 		if listenErr != nil {
 			return nil, fmt.Errorf("listen console API: %w", listenErr)
@@ -185,11 +189,33 @@ func New(cfg *rest.Config, opts Options) (_ ctrl.Manager, err error) {
 		// approval a call depends on is read with each call.
 		b := &controller.Broker{Client: mgr.GetClient(), OperatorNamespace: opts.Namespace, Metrics: metrics}
 		timeout := 20 * time.Second
-		if err := mgr.Add(&runtimemanager.Server{Name: "broker", ShutdownTimeout: &timeout, Server: &http.Server{
+		server := &runtimemanager.Server{Name: "broker", ShutdownTimeout: &timeout, Server: &http.Server{
 			Addr: opts.BrokerBindAddress, Handler: b.Handler(), MaxHeaderBytes: 16 << 10,
 			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute,
-		}}); err != nil {
+		}}
+		var certs *controller.ServingCert
+		if opts.BrokerService != "" {
+			certs = &controller.ServingCert{Client: mgr.GetClient(), Namespace: opts.Namespace, Service: opts.BrokerService}
+			listener, listenErr := net.Listen("tcp", opts.BrokerBindAddress)
+			if listenErr != nil {
+				return nil, fmt.Errorf("listen broker: %w", listenErr)
+			}
+			// New fails as a whole: whatever goes wrong after this line closes the port again.
+			defer func() {
+				if err != nil {
+					_ = listener.Close()
+				}
+			}()
+			// The client is a Gateway of the cluster, not ours, so TLS 1.2 is admitted.
+			server.Listener = tls.NewListener(listener, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate})
+		}
+		if err := mgr.Add(server); err != nil {
 			return nil, fmt.Errorf("add broker: %w", err)
+		}
+		if certs != nil {
+			if err := mgr.Add(certs); err != nil {
+				return nil, fmt.Errorf("add broker certificate: %w", err)
+			}
 		}
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

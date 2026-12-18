@@ -38,8 +38,8 @@ func issuedAt(t *testing.T, dnsName string, maxAge time.Duration) (certPEM, keyP
 	return certPEM, keyPEM
 }
 
-func TestConsoleAPINames(t *testing.T) {
-	secret, bundle, dnsName := consoleAPINames("ops-console-api", "operator")
+func TestServingNames(t *testing.T) {
+	secret, bundle, dnsName := servingNames("ops-console-api", "operator")
 	if secret != "ops-console-api-tls" || bundle != "ops-console-api-ca" || dnsName != certDNSName {
 		t.Errorf("names: %q, %q, %q", secret, bundle, dnsName)
 	}
@@ -180,7 +180,7 @@ func bytesEqual(a, b []byte) bool { return string(a) == string(b) }
 
 // The bundle holds what the Secret serves and will serve, nothing else: a Secret that cannot
 // be written leaves no CA behind, however long that lasts.
-func TestConsoleAPICertBundleBounded(t *testing.T) {
+func TestServingCertBundleBounded(t *testing.T) {
 	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "operator", Name: "ops-console-api", UID: "svc-uid"}}
 	refuse := true
 	refused := func(obj client.Object) error {
@@ -206,7 +206,7 @@ func TestConsoleAPICertBundleBounded(t *testing.T) {
 	ctx := context.Background()
 	start := time.Now()
 	now := start
-	certs := &ConsoleAPICert{Client: c, Namespace: "operator", Service: "ops-console-api", Now: func() time.Time { return now }}
+	certs := &ServingCert{Client: c, Namespace: "operator", Service: "ops-console-api", Now: func() time.Time { return now }}
 	// step runs one tick and returns the bundle and what the Secret holds, nil without a Secret.
 	step := func(t *testing.T) (string, map[string][]byte) {
 		t.Helper()
@@ -280,13 +280,13 @@ func TestConsoleAPICertBundleBounded(t *testing.T) {
 
 // The run against a fake cluster: one tick creates both objects, a client that trusts the bundle
 // is served over TLS in every phase of a rotation, and nothing else is.
-func TestConsoleAPICertServes(t *testing.T) {
+func TestServingCertServes(t *testing.T) {
 	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "operator", Name: "ops-console-api", UID: "svc-uid"}}
 	c := fake.NewClientBuilder().WithScheme(exportScheme(t)).WithObjects(svc).Build()
 	logs := &strings.Builder{}
 	ctx := logf.IntoContext(context.Background(), funcr.New(func(prefix, args string) { logs.WriteString(prefix + args + "\n") }, funcr.Options{}))
 	now := time.Now()
-	certs := &ConsoleAPICert{Client: c, Namespace: "operator", Service: "ops-console-api", Now: func() time.Time { return now }}
+	certs := &ServingCert{Client: c, Namespace: "operator", Service: "ops-console-api", Now: func() time.Time { return now }}
 	certs.step(ctx)
 
 	var secret corev1.Secret

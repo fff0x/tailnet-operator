@@ -288,6 +288,13 @@ console:
   accessManagement: {enabled: true}       # an admin approves each spoke's key in the console
 ```
 
+The broker speaks TLS inside the cluster (`broker.tls`, on by default): the operator issues its
+certificate for `<name>-broker.<namespace>.svc` and writes the CA into the ConfigMap
+`<name>-broker-ca` of its own namespace. With `httpRoute.parentRefs` the chart renders the
+matching `BackendTLSPolicy`. Publishing the Service yourself means writing that policy for your
+route, or exposing the broker with a TailnetIngress in `mode: http` with `backend.tls`; a Gateway
+that speaks plain HTTP to the port gets no answer. `broker.tls: false` keeps the old plain hop.
+
 The spoke's operator must reach that address without the tailnet: the first agent of the spoke
 needs a key from the hub before it can join. Publish the broker the way you publish Headscale. A
 spoke accepts an `https://` address only. It verifies the certificate against the public roots
