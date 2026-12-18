@@ -30,6 +30,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - Console: the lifetimes of a grant and a request now also offer **30 minutes**, **4 hours** and
   **1 year** (365 days). The preselected one stays 8 hours
   ([Manage access](docs/console/access-management.md)).
+- Console: two limits over everybody who asks as a user, next to the two per person:
+  `console.accessManagement.requestLimits.openTotal` (150 requests waiting for a decision) and
+  `per15MinutesTotal` (30 requests within 15 minutes); 0 switches a limit off. A refusal answers
+  429 and writes neither a request nor an audit entry, and
+  `tailnet_console_access_requests_refused_total` counts it under `limit="open_total"` or
+  `limit="rate_total"` ([Manage access](docs/console/access-management.md)).
 
 ### Changed
 

@@ -75,9 +75,11 @@
         "enabled": {"type": "boolean"},
         "fourEyes": {"type": "boolean"},
         "retentionDays": {"type": "integer", "minimum": 0, "maximum": 3650},
-        "requestLimits": {"type": "object", "additionalProperties": false, "required": ["open", "per15Minutes"], "properties": {
+        "requestLimits": {"type": "object", "additionalProperties": false, "required": ["open", "per15Minutes", "openTotal", "per15MinutesTotal"], "properties": {
           "open": {"type": "integer", "minimum": 0, "maximum": 1000},
-          "per15Minutes": {"type": "integer", "minimum": 0, "maximum": 1000}
+          "per15Minutes": {"type": "integer", "minimum": 0, "maximum": 1000},
+          "openTotal": {"type": "integer", "minimum": 0, "maximum": 100000},
+          "per15MinutesTotal": {"type": "integer", "minimum": 0, "maximum": 100000}
         }},
         "audit": {"type": "object", "additionalProperties": false, "required": ["size", "storageClassName", "existingClaim"], "properties": {
           "size": {"type": "string", "pattern": "^[1-9][0-9]*(Mi|Gi|Ti)$"},

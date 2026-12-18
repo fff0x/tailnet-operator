@@ -60,6 +60,8 @@ func configFromEnv(getenv func(string) string) console.Config {
 		AuditDir:       getenv("CONSOLE_AUDIT_DIR"), AuditAnchor: getenv("CONSOLE_AUDIT_ANCHOR"), Namespace: getenv("POD_NAMESPACE"),
 		FourEyes: getenv("CONSOLE_FOUR_EYES") == "true", RetentionDays: number("CONSOLE_RETENTION_DAYS", 0),
 		RequestLimitOpen: number("CONSOLE_REQUEST_LIMIT_OPEN", 15), RequestLimitRate: number("CONSOLE_REQUEST_LIMIT_PER_15M", 3),
+		RequestLimitOpenTotal: number("CONSOLE_REQUEST_LIMIT_OPEN_TOTAL", 150),
+		RequestLimitRateTotal: number("CONSOLE_REQUEST_LIMIT_PER_15M_TOTAL", 30),
 	}
 }
 

@@ -109,7 +109,7 @@ With access management the console serves `GET /metrics` on port 8081:
 | Metric | Labels | Meaning |
 | --- | --- | --- |
 | `tailnet_console_access_requests_pending` | `tailnet` | Requests waiting for a decision; no series for a tailnet without one |
-| `tailnet_console_access_requests_refused_total` | `limit` | Requests of users that the console refused at a limit of `requestLimits`: `open` or `rate`; starts at 0 with every console start |
+| `tailnet_console_access_requests_refused_total` | `limit` | Requests of users that the console refused at a limit of `requestLimits`: `open` or `rate` per person, `open_total` or `rate_total` over everybody; starts at 0 with every console start |
 | `tailnet_console_audit_chain_breaks` | — | Breaks the last check found; a recorded break stays |
 
 No label names a person. The bundled alerts `TailnetConsoleAccessRequestPending` and

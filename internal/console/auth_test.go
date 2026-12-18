@@ -419,6 +419,12 @@ func TestConfigValidate(t *testing.T) {
 		"operator creds": func(c *Config) { c.OperatorURL = "https://u:p@op:8082" },
 		"no token file":  func(c *Config) { c.TokenFile = "" },
 		"no CA file":     func(c *Config) { c.OperatorCAFile = " " },
+		// An unreadable or absurd limit stops the console instead of silently letting everybody
+		// through; -1 is what an environment variable that is no number becomes.
+		"open limit unreadable":  func(c *Config) { c.RequestLimitOpen = -1 },
+		"rate limit too large":   func(c *Config) { c.RequestLimitRate = 1001 },
+		"total limit unreadable": func(c *Config) { c.RequestLimitOpenTotal = -1 },
+		"total rate too large":   func(c *Config) { c.RequestLimitRateTotal = 100001 },
 	} {
 		c := good
 		mutate(&c)

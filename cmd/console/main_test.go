@@ -2,7 +2,10 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"tsunaro.io/tailnet-operator/internal/console"
 )
 
 func TestConfigFromEnv(t *testing.T) {
@@ -44,18 +47,30 @@ func TestConfigFromEnv(t *testing.T) {
 		}
 	}
 	env["CONSOLE_RETENTION_DAYS"] = "30"
-	// Without the variables the limits of a person's requests are the chart's defaults.
-	if cfg := configFromEnv(func(k string) string { return env[k] }); cfg.RequestLimitOpen != 15 || cfg.RequestLimitRate != 3 {
-		t.Errorf("request limits without a setting: %d open, %d in 15 minutes", cfg.RequestLimitOpen, cfg.RequestLimitRate)
+	// Without the variables the limits are the chart's defaults, for a person and for everybody.
+	if cfg := configFromEnv(func(k string) string { return env[k] }); cfg.RequestLimitOpen != 15 || cfg.RequestLimitRate != 3 ||
+		cfg.RequestLimitOpenTotal != 150 || cfg.RequestLimitRateTotal != 30 {
+		t.Errorf("request limits without a setting: %d open, %d in 15 minutes, %d and %d over everybody",
+			cfg.RequestLimitOpen, cfg.RequestLimitRate, cfg.RequestLimitOpenTotal, cfg.RequestLimitRateTotal)
 	}
-	for _, name := range []string{"CONSOLE_REQUEST_LIMIT_OPEN", "CONSOLE_REQUEST_LIMIT_PER_15M"} {
-		for v, ok := range map[string]bool{"0": true, "7": true, "1000": true, "-1": false, "1001": false, "many": false, "1.5": false} {
+	limits := map[string]func(console.Config) int{
+		"CONSOLE_REQUEST_LIMIT_OPEN":          func(c console.Config) int { return c.RequestLimitOpen },
+		"CONSOLE_REQUEST_LIMIT_PER_15M":       func(c console.Config) int { return c.RequestLimitRate },
+		"CONSOLE_REQUEST_LIMIT_OPEN_TOTAL":    func(c console.Config) int { return c.RequestLimitOpenTotal },
+		"CONSOLE_REQUEST_LIMIT_PER_15M_TOTAL": func(c console.Config) int { return c.RequestLimitRateTotal },
+	}
+	for name, read := range limits {
+		top := "1000"
+		if strings.HasSuffix(name, "_TOTAL") {
+			top = "100000"
+		}
+		for v, ok := range map[string]bool{"0": true, "7": true, top: true, "-1": false, top + "1": false, "many": false, "1.5": false} {
 			env[name] = v
 			cfg := configFromEnv(func(k string) string { return env[k] })
 			if err := cfg.Validate(); (err == nil) != ok {
 				t.Errorf("%s=%q: %v", name, v, err)
 			}
-			if got := map[string]int{"CONSOLE_REQUEST_LIMIT_OPEN": cfg.RequestLimitOpen, "CONSOLE_REQUEST_LIMIT_PER_15M": cfg.RequestLimitRate}[name]; v == "7" && got != 7 {
+			if got := read(cfg); v == "7" && got != 7 {
 				t.Errorf("%s=7 read as %d", name, got)
 			}
 		}

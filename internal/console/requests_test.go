@@ -847,6 +847,72 @@ func TestRequestLimitsLeaveAdminsAlone(t *testing.T) {
 	}
 }
 
+// The limits over everybody hold where a limit of one person cannot: several accounts with one
+// request each. They leave an admin alone, a decision makes room again, and whoever stands at
+// their own limit reads their own message.
+func TestRequestLimitsTotal(t *testing.T) {
+	refusal := func(c *testConsole, cookies []*http.Cookie) string {
+		t.Helper()
+		resp := c.post(t, "/requests", cookies, wikiForm)
+		c.expect(t, "refusal", resp, http.StatusTooManyRequests)
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+
+	c, _ := limitedConsole(t, false, 0, 0)
+	c.limitOpenTotal = 2
+	ada := c.as(t, "ada", true)
+	for _, who := range []string{"uma", "cy"} {
+		c.expect(t, "request of "+who, c.post(t, "/requests", c.as(t, who, false), wikiForm), http.StatusSeeOther)
+	}
+	bea := c.as(t, "bea", false)
+	c.refusedAtLimit(t, "request of a third person", "/requests", bea, wikiForm)
+	// The requests of an admin are neither counted nor refused.
+	for range 3 {
+		c.expect(t, "admin", c.post(t, "/requests", ada, wikiForm), http.StatusSeeOther)
+	}
+	c.refusedAtLimit(t, "request of a third person after the admin's", "/requests", bea, wikiForm)
+	rec := httptest.NewRecorder()
+	c.MetricsHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if out := rec.Body.String(); !strings.Contains(out, `tailnet_console_access_requests_refused_total{limit="open_total"} 2`) ||
+		!strings.Contains(out, `tailnet_console_access_requests_refused_total{limit="open"} 0`) || strings.Contains(out, "bea") {
+		t.Errorf("metrics:\n%s", out)
+	}
+	var pending string
+	for _, r := range c.requests(t) {
+		if r.Spec.RequestedAs == requestedAsUser && phaseOf(&r) == phasePending && pending == "" {
+			pending = r.Name
+		}
+	}
+	c.expect(t, "rejection", c.post(t, "/requests/"+pending+"/reject", ada, nil), http.StatusSeeOther)
+	c.expect(t, "request after a decision", c.post(t, "/requests", bea, wikiForm), http.StatusSeeOther)
+
+	// The second limit counts every request of the last 15 minutes, whoever made it.
+	r, forward := limitedConsole(t, false, 0, 0)
+	r.limitRateTotal = 2
+	r.expect(t, "first request", r.post(t, "/requests", r.as(t, "uma", false), wikiForm), http.StatusSeeOther)
+	r.expect(t, "second request", r.post(t, "/requests", r.as(t, "cy", false), wikiForm), http.StatusSeeOther)
+	free := grantNow.Add(requestWindow).Truncate(time.Minute).Add(time.Minute).UTC().Format("15:04 UTC")
+	if body := refusal(r, r.as(t, "bea", false)); !strings.Contains(body,
+		"All persons together made 2 requests in the last 15 minutes, and 2 is the limit. Try again after "+free) {
+		t.Errorf("refusal names neither the count nor the time:\n%s", body)
+	}
+	forward(requestWindow)
+	r.expect(t, "request after 15 minutes", r.post(t, "/requests", r.as(t, "bea", false), wikiForm), http.StatusSeeOther)
+
+	// At both limits at once, a person reads about their own requests, anybody else about all.
+	both, _ := limitedConsole(t, false, 1, 0)
+	both.limitOpenTotal = 1
+	uma := both.as(t, "uma", false)
+	both.expect(t, "first request", both.post(t, "/requests", uma, wikiForm), http.StatusSeeOther)
+	if body := refusal(both, uma); !strings.Contains(body, "1 of your requests wait for a decision") {
+		t.Errorf("the person's own limit must come first:\n%s", body)
+	}
+	if body := refusal(both, both.as(t, "cy", false)); !strings.Contains(body, "1 requests of all persons wait for a decision") {
+		t.Errorf("another person must read about everybody's requests:\n%s", body)
+	}
+}
+
 // approvedGrant makes uma's request for the wiki and approves it; it returns the grant's name.
 func (c *testConsole) approvedGrant(t *testing.T, uma []*http.Cookie, admins ...[]*http.Cookie) string {
 	t.Helper()

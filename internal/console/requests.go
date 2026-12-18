@@ -284,16 +284,17 @@ func (s *Server) submitRequest(w http.ResponseWriter, r *http.Request, sess *ses
 	}
 }
 
-// requestWindow is how far back the limit of requests per person looks.
+// requestWindow is how far back a limit of requests looks.
 const requestWindow = 15 * time.Minute
 
 // withinLimits reports whether the person may make another request as a user, and answers the
 // request itself when not. Every request is an object, an audit entry and a row in the admins'
-// queue, so without a limit one account fills all three. A refusal writes none of them. The
-// requests an admin makes are not counted: with four-eyes approval they are how admins work.
-// Call with s.decisions held.
+// queue, so without a limit one account fills all three, and a handful of accounts fills them
+// past any limit of a single person: the console counts each person and everybody together. A
+// refusal writes none of them. The requests an admin makes are not counted: with four-eyes
+// approval they are how admins work. Call with s.decisions held.
 func (s *Server) withinLimits(w http.ResponseWriter, r *http.Request, requester string) bool {
-	if s.limitOpen == 0 && s.limitRate == 0 {
+	if s.limitOpen == 0 && s.limitRate == 0 && s.limitOpenTotal == 0 && s.limitRateTotal == 0 {
 		return true
 	}
 	var list tnv1.TailnetAccessRequestList
@@ -302,19 +303,32 @@ func (s *Server) withinLimits(w http.ResponseWriter, r *http.Request, requester 
 		s.message(w, r, http.StatusServiceUnavailable, "Requests unavailable", "The console cannot read the requests right now.")
 		return false
 	}
-	now, open := s.now(), 0
-	var recent []time.Time
+	now := s.now()
+	open, openAll := 0, 0
+	var recent, recentAll []time.Time
 	for i := range list.Items {
 		req := &list.Items[i]
-		if req.Spec.Requester != requester || req.Spec.RequestedAs != requestedAsUser {
+		if req.Spec.RequestedAs != requestedAsUser {
 			continue
 		}
+		mine := req.Spec.Requester == requester
 		if phaseOf(req) == phasePending {
-			open++
+			openAll++
+			if mine {
+				open++
+			}
 		}
 		if at := req.CreationTimestamp.Time; now.Sub(at) < requestWindow {
-			recent = append(recent, at)
+			recentAll = append(recentAll, at)
+			if mine {
+				recent = append(recent, at)
+			}
 		}
+	}
+	// after is when the oldest of the last limit requests leaves the window, so the next one fits.
+	after := func(times []time.Time, limit int) string {
+		slices.SortFunc(times, time.Time.Compare)
+		return times[len(times)-limit].Add(requestWindow).Truncate(time.Minute).Add(time.Minute).UTC().Format("15:04 UTC")
 	}
 	switch {
 	case s.limitOpen > 0 && open >= s.limitOpen:
@@ -325,11 +339,19 @@ func (s *Server) withinLimits(w http.ResponseWriter, r *http.Request, requester 
 	case s.limitRate > 0 && len(recent) >= s.limitRate:
 		s.refusedRate.Add(1)
 		s.log.Info("request refused", "limit", "rate")
-		// The next request fits when the oldest of the last limitRate requests leaves the window.
-		slices.SortFunc(recent, time.Time.Compare)
-		next := recent[len(recent)-s.limitRate].Add(requestWindow).Truncate(time.Minute).Add(time.Minute)
 		s.message(w, r, http.StatusTooManyRequests, "Too many requests",
-			fmt.Sprintf("You made %d requests in the last 15 minutes, and %d is the limit. Try again after %s.", len(recent), s.limitRate, next.UTC().Format("15:04 UTC")))
+			fmt.Sprintf("You made %d requests in the last 15 minutes, and %d is the limit. Try again after %s.", len(recent), s.limitRate, after(recent, s.limitRate)))
+	case s.limitOpenTotal > 0 && openAll >= s.limitOpenTotal:
+		s.refusedOpenTotal.Add(1)
+		s.log.Info("request refused", "limit", "open_total")
+		s.message(w, r, http.StatusTooManyRequests, "Too many open requests",
+			fmt.Sprintf("%d requests of all persons wait for a decision, and %d is the limit. An admin must decide some of them first.", openAll, s.limitOpenTotal))
+	case s.limitRateTotal > 0 && len(recentAll) >= s.limitRateTotal:
+		s.refusedRateTotal.Add(1)
+		s.log.Info("request refused", "limit", "rate_total")
+		s.message(w, r, http.StatusTooManyRequests, "Too many requests",
+			fmt.Sprintf("All persons together made %d requests in the last 15 minutes, and %d is the limit. Try again after %s.",
+				len(recentAll), s.limitRateTotal, after(recentAll, s.limitRateTotal)))
 	default:
 		return true
 	}

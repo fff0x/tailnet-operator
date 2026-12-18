@@ -228,6 +228,12 @@ spec:
               value: {{ int $am.requestLimits.open | toString | quote }}
             - name: CONSOLE_REQUEST_LIMIT_PER_15M
               value: {{ int $am.requestLimits.per15Minutes | toString | quote }}
+            # The same two counts over everybody who asks as a user: a handful of accounts
+            # reaches neither limit of one person and still fills the admins' queue.
+            - name: CONSOLE_REQUEST_LIMIT_OPEN_TOTAL
+              value: {{ int $am.requestLimits.openTotal | toString | quote }}
+            - name: CONSOLE_REQUEST_LIMIT_PER_15M_TOTAL
+              value: {{ int $am.requestLimits.per15MinutesTotal | toString | quote }}
             {{- end }}
           ports:
             - {name: http, containerPort: 8080}

@@ -174,19 +174,24 @@ who may see the approvers or take an action.
    back, revoke the grant. When a later extension has replaced `tsunaro.io/extended-by`, the older
    request is an ordinary pending request again.
 
-**Limits.** The console limits what one person asks for as a user. The chart sets both limits
-in `console.accessManagement.requestLimits`; 0 switches a limit off.
+**Limits.** The console limits what one person asks for as a user, and what everybody asks for
+together. The chart sets the four limits in `console.accessManagement.requestLimits`; 0 switches
+a limit off.
 
 | Value | Default | The console refuses a request when |
 | --- | --- | --- |
 | `open` | 15 | this many requests of the person wait for a decision |
 | `per15Minutes` | 3 | the person made this many requests in the last 15 minutes |
+| `openTotal` | 150 | this many requests of all persons wait for a decision |
+| `per15MinutesTotal` | 30 | all persons together made this many requests in the last 15 minutes |
 
 A request to extend counts like a request for a new grant. A withdrawn, rejected or approved
 request no longer waits, but it counts for its 15 minutes. The console answers "Too many open
 requests" or "Too many requests" (429) and writes neither a request nor an audit entry. The
-requests of an admin are not limited: with `fourEyes` every grant and extension of an admin is a
-request. The counts are per person; no limit covers all persons together.
+requests of an admin are not limited and count for no limit: with `fourEyes` every grant and
+extension of an admin is a request. A person's own limits are read first, so the message names
+the person's own requests where both hold. While a limit over everybody holds, no user may ask:
+an admin decides some of the waiting requests, or the window of 15 minutes passes.
 
 The request's status names nobody: `phase` (`Pending`, `Approved`, `Rejected`, `Withdrawn`,
 `Expired`; empty means pending), `decidedAt` and `grantName`. Who approved, rejected or withdrew is only in the

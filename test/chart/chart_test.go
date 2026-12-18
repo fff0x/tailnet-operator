@@ -1514,17 +1514,21 @@ func TestConsoleAccessManagement(t *testing.T) {
 			t.Errorf("retentionDays %s accepted", bad)
 		}
 	}
-	// The limits of a person's requests reach the console as set; 0 switches a limit off.
-	for values, want := range map[string][2]string{
-		"": {"15", "3"},
-		", requestLimits: {open: 0, per15Minutes: 20}": {"0", "20"},
+	// The limits of a person's requests and those over everybody reach the console as set;
+	// 0 switches a limit off.
+	for values, want := range map[string][4]string{
+		"": {"15", "3", "150", "30"},
+		", requestLimits: {open: 0, per15Minutes: 20, openTotal: 500, per15MinutesTotal: 0}": {"0", "20", "500", "0"},
 	} {
 		dep := decode[appsv1.Deployment](t, render(t, consoleValues+"  accessManagement: {enabled: true"+values+"}\n").named(t, "Deployment", "tailnet-operator-console"))
 		c := dep.Spec.Template.Spec.Containers[0]
 		equal(t, "open requests with"+values, envVar(t, c, "CONSOLE_REQUEST_LIMIT_OPEN").Value, want[0])
 		equal(t, "requests in 15 minutes with"+values, envVar(t, c, "CONSOLE_REQUEST_LIMIT_PER_15M").Value, want[1])
+		equal(t, "open requests of everybody with"+values, envVar(t, c, "CONSOLE_REQUEST_LIMIT_OPEN_TOTAL").Value, want[2])
+		equal(t, "requests of everybody in 15 minutes with"+values, envVar(t, c, "CONSOLE_REQUEST_LIMIT_PER_15M_TOTAL").Value, want[3])
 	}
-	for _, bad := range []string{"{open: -1}", "{open: 1001}", "{per15Minutes: 1.5}", `{per15Minutes: "3"}`, "{perHour: 3}"} {
+	for _, bad := range []string{"{open: -1}", "{open: 1001}", "{per15Minutes: 1.5}", `{per15Minutes: "3"}`, "{perHour: 3}",
+		"{openTotal: -1}", "{openTotal: 100001}", `{per15MinutesTotal: "30"}`} {
 		if _, err := helmTemplate(t, consoleValues+"  accessManagement: {enabled: true, requestLimits: "+bad+"}\n"); err == nil {
 			t.Errorf("requestLimits %s accepted", bad)
 		}
