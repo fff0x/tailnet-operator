@@ -1,12 +1,16 @@
 package console
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -208,6 +212,176 @@ func TestAuditUnavailable(t *testing.T) {
 	restarted, _ := newTestAudit(t, dir, a)
 	if st := restarted.state(context.Background()); len(st.Breaks) != 1 || !strings.HasPrefix(st.Breaks[0], "anchor missing") {
 		t.Errorf("breaks after restart %q", st.Breaks)
+	}
+}
+
+// auditFixture writes n chained entries with the details of a request and returns the anchor
+// that matches the file.
+func auditFixture(t *testing.T, dir string, n int) *memAnchor {
+	t.Helper()
+	f, err := os.Create(filepath.Join(dir, auditFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := bufio.NewWriter(f)
+	var head chainHead
+	for i := 1; i <= n; i++ {
+		e := auditEntry{V: auditVersion, Seq: uint64(i), Time: time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC),
+			Action: "request.create", Actor: testActor, Grant: "console-wiki-alice", Tailnet: "lab", Prev: head.Hash,
+			Details: map[string]any{"request": fmt.Sprintf("req-%d", i), "target": "lab/ingress/apps/wiki",
+				"ports": "443", "duration": "8h", "description": "on call", "requestedAs": "user",
+				"recipient": "alice", "approvals": float64(1), "fourEyes": false}}
+		line, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(append(line, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		head = chainHead{Seq: e.Seq, Hash: lineHash(line)}
+	}
+	if err := errors.Join(w.Flush(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return &memAnchor{head: head, ok: true}
+}
+
+// rewriteLine changes line k in place, keeping its length; with keepTime the file also keeps its
+// change time, as a careful forger would leave it.
+func rewriteLine(t *testing.T, dir string, k int, keepTime bool) {
+	t.Helper()
+	path := filepath.Join(dir, auditFile)
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls := lines(t, dir)
+	var off int64
+	for _, prev := range ls[:k-1] {
+		off += int64(len(prev)) + 1
+	}
+	changed := bytes.Replace(ls[k-1], []byte(`"on call"`), []byte(`"on calm"`), 1)
+	if len(changed) != len(ls[k-1]) || bytes.Equal(changed, ls[k-1]) {
+		t.Fatalf("line %d not changed in place", k)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(changed, off); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if keepTime {
+		if err := os.Chtimes(path, time.Now(), fi.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A check reads only the lines appended since the last one: it holds a long log in little
+// memory, allocates almost nothing when nothing was appended, and sees what a check of the whole
+// file sees. A line changed in place shows to the full check of CheckAudit; a check in between
+// finds it only if nothing was appended since and the change time moved.
+func TestAuditTailOnly(t *testing.T) {
+	ctx := context.Background()
+	const n = 20000
+	dir := t.TempDir()
+	a := auditFixture(t, dir, n)
+	l, _ := newTestAudit(t, dir, a)
+
+	var before, after goruntime.MemStats
+	goruntime.GC()
+	goruntime.ReadMemStats(&before)
+	st := l.verify(ctx)
+	if st.Err != nil || len(st.Entries) != n || len(st.Breaks) != 0 {
+		t.Fatalf("verify: %d entries, breaks %q, err %v", len(st.Entries), st.Breaks, st.Err)
+	}
+	goruntime.GC()
+	goruntime.ReadMemStats(&after)
+	held := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	if held > 64<<20 {
+		t.Errorf("%d entries hold %d bytes, more than half of the console's 128 MiB", n, held)
+	}
+	t.Logf("audit budget: %d entries hold %d bytes of heap, %d bytes per entry", n, held, held/n)
+	if allocs := testing.AllocsPerRun(10, func() { _ = l.state(ctx) }); allocs > 100 {
+		t.Errorf("a check without a new line makes %.0f allocations", allocs)
+	}
+	goruntime.KeepAlive(st)
+
+	// An appended line and a line of another writer read like a file read whole.
+	if err := l.append(ctx, auditEntry{Action: "grant.create", Actor: testActor, Grant: "console-x", Tailnet: "lab"}); err != nil {
+		t.Fatal(err)
+	}
+	other := auditEntry{V: auditVersion, Seq: l.head.Seq + 1, Time: time.Date(2026, 11, 27, 14, 0, 0, 0, time.UTC),
+		Action: "grant.revoke", Actor: testActor, Grant: "console-y", Tailnet: "lab", Prev: l.head.Hash}
+	line, err := json.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLines(t, dir, append(lines(t, dir), line))
+	a.head, a.ok = chainHead{Seq: other.Seq, Hash: lineHash(line)}, true
+	tail := l.state(ctx)
+	whole, _ := newTestAudit(t, dir, a)
+	if want := whole.verify(ctx); !reflect.DeepEqual(tail.Entries, want.Entries) || !reflect.DeepEqual(tail.Breaks, want.Breaks) {
+		t.Errorf("tail: %d entries, breaks %q; whole file: %d entries, breaks %q",
+			len(tail.Entries), tail.Breaks, len(want.Entries), want.Breaks)
+	}
+
+	// A line changed in place, with size and change time kept, waits for the full check.
+	short := t.TempDir()
+	l, _ = newTestAudit(t, short, auditFixture(t, short, 5))
+	if st := l.state(ctx); len(st.Breaks) != 0 {
+		t.Fatalf("fixture breaks %q", st.Breaks)
+	}
+	rewriteLine(t, short, 3, true)
+	if st := l.state(ctx); len(st.Breaks) != 0 {
+		t.Errorf("the check of the appended lines reports %q", st.Breaks)
+	}
+	if st := l.verify(ctx); len(st.Breaks) != 1 || st.Breaks[0] != "line 4: does not continue line 3" {
+		t.Errorf("the full check reports %q", st.Breaks)
+	}
+
+	// Without the change time the next check reads the file from the start again.
+	dated := t.TempDir()
+	l, _ = newTestAudit(t, dated, auditFixture(t, dated, 5))
+	if st := l.state(ctx); len(st.Breaks) != 0 {
+		t.Fatalf("fixture breaks %q", st.Breaks)
+	}
+	rewriteLine(t, dated, 3, false)
+	if st := l.state(ctx); len(st.Breaks) != 1 || st.Breaks[0] != "line 4: does not continue line 3" {
+		t.Errorf("a line changed without care reports %q", st.Breaks)
+	}
+
+	// An entry appended after the change hides it from the check of the appended lines too.
+	grown := t.TempDir()
+	l, _ = newTestAudit(t, grown, auditFixture(t, grown, 5))
+	if st := l.state(ctx); len(st.Breaks) != 0 {
+		t.Fatalf("fixture breaks %q", st.Breaks)
+	}
+	rewriteLine(t, grown, 3, false)
+	if err := l.append(ctx, auditEntry{Action: "grant.create", Actor: testActor, Grant: "console-x", Tailnet: "lab"}); err != nil {
+		t.Fatal(err)
+	}
+	if st := l.state(ctx); len(st.Breaks) != 0 {
+		t.Errorf("the check of the appended lines reports %q", st.Breaks)
+	}
+	if st := l.verify(ctx); len(st.Breaks) != 1 || st.Breaks[0] != "line 4: does not continue line 3" {
+		t.Errorf("the full check reports %q", st.Breaks)
+	}
+
+	// A shortened file is read from the start, whatever its change time says.
+	cut := t.TempDir()
+	l, _ = newTestAudit(t, cut, auditFixture(t, cut, 5))
+	if st := l.state(ctx); len(st.Breaks) != 0 {
+		t.Fatalf("fixture breaks %q", st.Breaks)
+	}
+	ls := lines(t, cut)
+	writeLines(t, cut, ls[:len(ls)-1])
+	if st := l.state(ctx); len(st.Breaks) != 1 || !strings.HasPrefix(st.Breaks[0], "anchor names entry 5") {
+		t.Errorf("a shortened file reports %q", st.Breaks)
 	}
 }
 

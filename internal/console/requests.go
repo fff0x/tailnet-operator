@@ -693,9 +693,8 @@ func extendRequest(g *tnv1.TailnetGrant, duration, requester, as string) tnv1.Ta
 // readHistories reads the requests' approvals from the audit log; without it nothing is shown or
 // decided.
 func (s *Server) readHistories(w http.ResponseWriter, r *http.Request) (map[string]requestHistory, bool) {
-	// ponytail: every request page, each live check of an open one (every pollInterval) and every
-	// decision reads and hashes the whole log, linear in its size; an index of the request entries,
-	// or the histories cached per audit head, would bound it once logs grow past a few hundred MB.
+	// Every request page, each live check of an open one (every pollInterval) and every decision
+	// walks the entries in memory; only the lines appended since the last check are read.
 	st := s.audit.state(r.Context())
 	if st.Err != nil {
 		s.log.Error(st.Err, "audit check failed")

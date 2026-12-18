@@ -145,7 +145,6 @@ func (s *Server) Observe(ctx context.Context, every time.Duration) {
 	if s.audit == nil {
 		return
 	}
-	// ponytail: every run reads and hashes the whole log, linear in its size, like WatchAudit.
 	t := time.NewTicker(every)
 	defer t.Stop()
 	var cleaned time.Time

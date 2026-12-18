@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -80,6 +81,20 @@ type auditLog struct {
 	head       chainHead // last line of the file
 	newline    bool      // the file ends without "\n" (a write cut short)
 	unanchored chainHead // a line this process wrote whose anchor update failed
+	seen       verified  // the part of the file already read and checked
+	scanned    bool      // seen describes the file; false means: read it whole
+}
+
+// verified is what scan already read of the file, from its start to size. A check that is not
+// full continues behind it, so an appended line costs only its own bytes.
+type verified struct {
+	size    int64
+	modTime time.Time
+	entries []auditEntry
+	breaks  []string
+	lines   int       // lines read, for the line numbers in a break
+	head    chainHead // last line of this part
+	want    uint64    // the number the next line must carry
 }
 
 func newAuditLog(dir string, a anchor, log logr.Logger, now func() time.Time) *auditLog {
@@ -91,51 +106,86 @@ func lineHash(line []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// scan reads the whole file and checks the chain line by line.
-// ponytail: every check reads the whole log, so its cost grows with the log; a signed checkpoint
-// every N entries would bound it.
-func (l *auditLog) scan() (entries []auditEntry, breaks []string, head chainHead, cut bool, err error) {
-	raw, err := os.ReadFile(l.path)
+// scan checks the chain line by line. Without full it starts at the end of the part already
+// verified, as long as the file only grew or did not change at all; in every other case, and
+// whenever the file ends without "\n", it reads from the start again.
+// ponytail: the entries stay in memory, one copy, linear in their number, and every page walks
+// them; an index by grant and request would bound both.
+func (l *auditLog) scan(full bool) (entries []auditEntry, breaks []string, head chainHead, cut bool, err error) {
+	f, err := os.Open(l.path)
 	if errors.Is(err, os.ErrNotExist) {
+		l.seen, l.scanned = verified{}, false
 		return nil, nil, chainHead{}, false, nil
 	}
 	if err != nil {
 		return nil, nil, chainHead{}, false, err
 	}
-	cut = len(raw) > 0 && raw[len(raw)-1] != '\n'
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	want := uint64(1)
-	for n := 1; sc.Scan(); n++ {
-		line := sc.Bytes()
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, nil, chainHead{}, false, err
+	}
+	v := verified{want: 1}
+	switch {
+	case full || !l.scanned: // read the file whole
+	case fi.Size() == l.seen.size && fi.ModTime().Equal(l.seen.modTime):
+		return l.seen.entries, l.seen.breaks[:len(l.seen.breaks):len(l.seen.breaks)], l.seen.head, false, nil
+	case fi.Size() > l.seen.size: // only the appended bytes are new
+		v = l.seen
+		if _, err := f.Seek(v.size, io.SeekStart); err != nil {
+			return nil, nil, chainHead{}, false, err
+		}
+	}
+	read := v.size
+	br := bufio.NewReaderSize(f, 1<<20)
+	for !cut {
+		line, rerr := br.ReadSlice('\n')
+		read += int64(len(line))
+		if rerr != nil {
+			if !errors.Is(rerr, io.EOF) {
+				return nil, nil, chainHead{}, false, rerr // a line over 1 MiB is unreadable too
+			}
+			if len(line) == 0 {
+				break
+			}
+			cut = true // a write cut short: the line has no "\n" yet
+		}
+		v.lines++
+		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
 		var e auditEntry
 		switch {
 		case json.Unmarshal(line, &e) != nil || e.V == 0:
-			breaks = append(breaks, fmt.Sprintf("line %d: unreadable", n))
-			e.Seq = want
-		case e.Seq != want:
-			breaks = append(breaks, fmt.Sprintf("line %d: number %d, expected %d", n, e.Seq, want))
-		case e.Prev != head.Hash:
-			breaks = append(breaks, fmt.Sprintf("line %d: does not continue line %d", n, n-1))
+			v.breaks = append(v.breaks, fmt.Sprintf("line %d: unreadable", v.lines))
+			e.Seq = v.want
+		case e.Seq != v.want:
+			v.breaks = append(v.breaks, fmt.Sprintf("line %d: number %d, expected %d", v.lines, e.Seq, v.want))
+		case e.Prev != v.head.Hash:
+			v.breaks = append(v.breaks, fmt.Sprintf("line %d: does not continue line %d", v.lines, v.lines-1))
 		}
 		if e.Action != "" {
-			entries = append(entries, e)
+			v.entries = append(v.entries, e)
 		}
-		head = chainHead{Seq: e.Seq, Hash: lineHash(line)}
-		want = e.Seq + 1
+		v.head = chainHead{Seq: e.Seq, Hash: lineHash(line)}
+		v.want = e.Seq + 1
 	}
-	if err := sc.Err(); err != nil {
-		return nil, nil, chainHead{}, false, err
-	}
+	breaks = v.breaks[:len(v.breaks):len(v.breaks)]
 	if cut {
+		// The next write completes the line, so what was read ends mid-file: check it again.
+		l.scanned = false
 		breaks = append(breaks, "last line is incomplete")
+	} else {
+		if fi, err = f.Stat(); err != nil {
+			return nil, nil, chainHead{}, false, err
+		}
+		v.size, v.modTime = read, fi.ModTime()
+		l.seen, l.scanned = v, true
 	}
-	return entries, breaks, head, cut, nil
+	return v.entries, breaks, v.head, cut, nil
 }
 
 // check compares the file with the anchor and returns all breaks. Call with mu held.
-func (l *auditLog) check(ctx context.Context) (auditState, error) {
-	entries, breaks, head, cut, err := l.scan()
+func (l *auditLog) check(ctx context.Context, full bool) (auditState, error) {
+	entries, breaks, head, cut, err := l.scan(full)
 	if err != nil {
 		return auditState{}, fmt.Errorf("audit log unreadable: %w", err)
 	}
@@ -153,12 +203,13 @@ func (l *auditLog) check(ctx context.Context) (auditState, error) {
 		breaks = append(breaks, fmt.Sprintf("anchor names entry %d (%.12s), the log ends at entry %d (%.12s)", a.Seq, a.Hash, head.Seq, head.Hash))
 	}
 	l.head, l.newline = head, cut
-	return auditState{Entries: entries, Breaks: breaks}, nil
+	// A caller that appends to the entries must not write into the verified part.
+	return auditState{Entries: entries[:len(entries):len(entries)], Breaks: breaks}, nil
 }
 
 // ensure verifies the log once and records every break not yet recorded. Call with mu held.
-func (l *auditLog) ensure(ctx context.Context) (auditState, error) {
-	st, err := l.check(ctx)
+func (l *auditLog) ensure(ctx context.Context, full bool) (auditState, error) {
+	st, err := l.check(ctx, full)
 	if err != nil {
 		return st, err
 	}
@@ -212,8 +263,8 @@ func (l *auditLog) write(ctx context.Context, e auditEntry) (auditEntry, error) 
 		err = cerr
 	}
 	if err != nil {
-		// What reached the disk is unknown: the next write verifies the file again.
-		l.ready = false
+		// What reached the disk is unknown: the next write reads and verifies the file again.
+		l.ready, l.scanned = false, false
 		return e, fmt.Errorf("audit log not writable: %w", err)
 	}
 	l.head, l.newline = chainHead{Seq: e.Seq, Hash: lineHash(line)}, false
@@ -231,7 +282,7 @@ func (l *auditLog) append(ctx context.Context, e auditEntry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.ready {
-		if _, err := l.ensure(ctx); err != nil {
+		if _, err := l.ensure(ctx, true); err != nil {
 			return err
 		}
 	}
@@ -239,11 +290,20 @@ func (l *auditLog) append(ctx context.Context, e auditEntry) error {
 	return err
 }
 
-// state verifies the log for display and records new breaks.
+// state verifies what was appended since the last check, for display, and records new breaks.
 func (l *auditLog) state(ctx context.Context) auditState {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	st, err := l.ensure(ctx)
+	st, err := l.ensure(ctx, false)
+	st.Err = err
+	return st
+}
+
+// verify reads and checks the whole file, so a line changed in place also shows.
+func (l *auditLog) verify(ctx context.Context) auditState {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st, err := l.ensure(ctx, true)
 	st.Err = err
 	return st
 }

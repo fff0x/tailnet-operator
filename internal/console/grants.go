@@ -986,13 +986,13 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sess *session
 	s.render(w, http.StatusOK, "audit", page{Title: "Audit log", Session: sess, Body: body})
 }
 
-// CheckAudit verifies the audit log at start and records its breaks. Without access management
-// it does nothing.
+// CheckAudit reads the whole audit log and records its breaks. Without access management it does
+// nothing.
 func (s *Server) CheckAudit(ctx context.Context) {
 	if s.audit == nil {
 		return
 	}
-	st := s.audit.state(ctx)
+	st := s.audit.verify(ctx)
 	if st.Err != nil {
 		s.log.Error(st.Err, "audit check failed; changes are refused until it succeeds")
 		return
@@ -1003,8 +1003,8 @@ func (s *Server) CheckAudit(ctx context.Context) {
 // WatchAudit repeats CheckAudit every interval until ctx ends, so the break metric notices a
 // changed file without a page view.
 func (s *Server) WatchAudit(ctx context.Context, every time.Duration) {
-	// ponytail: every check reads and hashes the whole log, linear in its size; resume from the
-	// last verified offset if logs grow past a few hundred MB.
+	// This is the only check that reads the whole log; everything else reads what was appended
+	// since the last one, so a line changed in place shows here, after at most one interval.
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
