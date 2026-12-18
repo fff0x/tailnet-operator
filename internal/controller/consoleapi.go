@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/time/rate"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -124,9 +125,10 @@ func (a *ConsoleAPI) Handler() http.Handler {
 			return nil, a.restartGateway(ctx, tn, act, r.PathValue("gateway"))
 		}))
 	}
+	tokens := rate.NewLimiter(tokenReviewLimit, tokenReviewBurst)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if code := a.authenticate(r); code != http.StatusOK {
+		if code := a.authenticate(r, tokens); code != http.StatusOK {
 			w.WriteHeader(code)
 			return
 		}
@@ -139,12 +141,26 @@ func (a *ConsoleAPI) Handler() http.Handler {
 // variable for the tests.
 var tokenReviewTimeout = 5 * time.Second
 
-func (a *ConsoleAPI) authenticate(r *http.Request) int {
+// tokenReviewLimit and tokenReviewBurst bound how often the API server is asked about a token.
+// The console asks a few times in 15 seconds, so it stays far below.
+// ponytail: one allowance for every caller, so a flood from inside the cluster takes the
+// console's share; the NetworkPolicy keeps everybody else out, and no verdict is cached. An
+// allowance per caller would need a name before the review that names it.
+var (
+	tokenReviewLimit = rate.Limit(20)
+	tokenReviewBurst = 40
+)
+
+func (a *ConsoleAPI) authenticate(r *http.Request, tokens *rate.Limiter) int {
 	log := logf.FromContext(r.Context()).WithName("console-api")
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" {
 		log.Info("request rejected", "reason", "no bearer token")
 		return http.StatusUnauthorized
+	}
+	if !tokens.Allow() {
+		// No log line: whoever floods the API would write the operator's log.
+		return http.StatusTooManyRequests
 	}
 	tr := &authv1.TokenReview{Spec: authv1.TokenReviewSpec{Token: token, Audiences: []string{ConsoleAPIAudience}}}
 	ctx, cancel := context.WithTimeout(r.Context(), tokenReviewTimeout)

@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-logr/logr/funcr"
+	"golang.org/x/time/rate"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -195,6 +197,44 @@ func TestConsoleAPIOrigins(t *testing.T) {
 				t.Fatalf("origins = %s, want record=%v", got, tc.want)
 			}
 		})
+	}
+}
+
+// The API asks the API server about a token only within its allowance. A request without a
+// bearer token never reaches it and costs nothing.
+func TestConsoleAPITokenReviewLimit(t *testing.T) {
+	oldLimit, oldBurst := tokenReviewLimit, tokenReviewBurst
+	tokenReviewLimit, tokenReviewBurst = rate.Every(time.Hour), 3
+	t.Cleanup(func() { tokenReviewLimit, tokenReviewBurst = oldLimit, oldBurst })
+	var reviews atomic.Int64
+	c := fake.NewClientBuilder().WithScheme(exportScheme(t)).
+		WithObjects(&tnv1.Tailnet{ObjectMeta: metav1.ObjectMeta{Name: "corp"}}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+				tr, ok := obj.(*authv1.TokenReview)
+				if !ok {
+					return nil
+				}
+				reviews.Add(1)
+				tr.Status = authv1.TokenReviewStatus{Authenticated: true, Audiences: []string{ConsoleAPIAudience},
+					User: authv1.UserInfo{Username: consoleSubject}}
+				return nil
+			},
+		}).Build()
+	h := (&ConsoleAPI{Client: c, OperatorNamespace: "operator", Subject: consoleSubject}).Handler()
+	for range 10 {
+		if code := consoleCall(h, http.MethodGet, "/v1/tailnets/corp/users", "").Code; code != http.StatusUnauthorized {
+			t.Fatalf("request without a token: %d", code)
+		}
+	}
+	var refused int
+	for range 5 {
+		if code := consoleCall(h, http.MethodGet, "/v1/tailnets/corp/users", "console-token").Code; code == http.StatusTooManyRequests {
+			refused++
+		}
+	}
+	if refused != 2 || reviews.Load() != 3 {
+		t.Errorf("%d of five requests refused and %d token reviews, want 2 and 3", refused, reviews.Load())
 	}
 }
 
