@@ -78,6 +78,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   reads only the lines appended since the last one. A line changed in place therefore shows as a
   chain break with the next full read, after up to 10 minutes, instead of at the next page view
   ([Limitations](docs/reference/limitations.md)).
+- The operator and the console follow no redirect any more: not of Headscale, of a hub's broker,
+  of the console API or of the identity provider. A 3xx is the answer and counts as a failure, so
+  enter the final address where one of them redirects today, for example from `http` to `https`
+  ([Limitations](docs/reference/limitations.md)).
 
 ### Fixed
 

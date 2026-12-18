@@ -90,7 +90,8 @@ func newDirectory(base, tokenFile string) *directory {
 }
 
 // apiClient talks to one API and nothing else: it follows no redirect, so a moved answer stays an
-// answer of the operator, and with a bundle it trusts that CA alone, over TLS 1.3.
+// answer of the operator or of the identity provider that was asked, and with a bundle it trusts
+// that CA alone, over TLS 1.3. The directory uses it with the operator's CA, the sign-in without.
 func apiClient(pool *x509.CertPool) *http.Client {
 	c := &http.Client{Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

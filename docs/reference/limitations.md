@@ -84,6 +84,7 @@ code. Versions and the preflight matrix are in [Compatibility](compatibility.md)
 
 | Limit | Why | Workaround or status |
 | --- | --- | --- |
+| Operator and console follow **no redirect**: the Headscale API, the hub's broker, the console API and the identity provider must answer under the address that is set. A 3xx is the answer and counts as a failure. | A redirect would send a token, an API key or a signed request to an address nobody chose. | Enter the final address in `spec.apiURL`, `spec.hub.url`, the chart's console values and the issuer. |
 | The hub's broker must be reachable **without the tailnet**, over HTTPS. | The spoke's first agent needs a pre-auth key from the hub before it can join. | Publish the Service `<name>-broker` the way you publish Headscale (`broker.httpRoute`). |
 | A new spoke, a new key or a new tag of the spoke works **up to `policy.driftCheckInterval` plus one minute late**. | The hub reads the spoke's fragment, and with it the key and the tags, on its own schedule; the spoke asks again every minute. | Shorten `policy.driftCheckInterval` on the hub, or change the hub's `Tailnet` to make it read at once. |
 | Between the Gateway of the hub and the operator the token travels **without TLS**. | The broker speaks plain HTTP inside the cluster; TLS ends at the Gateway. | Limit the peers with `networkPolicy.brokerPeers`; encrypt Pod traffic in the CNI. |

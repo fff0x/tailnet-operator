@@ -42,7 +42,9 @@ func New(baseURL, token string, observers ...Observer) *Client {
 		observer: observer,
 		baseURL:  strings.TrimRight(baseURL, "/"),
 		token:    token,
-		http:     &http.Client{Timeout: 15 * time.Second},
+		// No redirect is followed: an answer must come from the control server that was asked.
+		http: &http.Client{Timeout: 15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
 

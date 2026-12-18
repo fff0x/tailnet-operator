@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -460,6 +461,29 @@ func TestBrokerBackend(t *testing.T) {
 	f.keys(t, func(s broker.State) bool { return s.Approve("edge-1", "key-a", true, false) })
 	if err := changeSpokeKeys(ctx, f.c, stale, func(s broker.State) bool { return s.Request("edge-1", "key-b", at) }); !apierrors.IsConflict(err) {
 		t.Fatalf("a stale write = %v, want a conflict", err)
+	}
+}
+
+// A hub that answers a token request with a redirect gets no second, signed request: the spoke
+// takes the redirect for an error, and the target of it sees nothing.
+func TestHubFollowsNoRedirect(t *testing.T) {
+	var target atomic.Int32
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { target.Add(1) }))
+	t.Cleanup(elsewhere.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	seed, err := broker.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, code, err := broker.RequestToken(context.Background(), hubHTTP, srv.URL, "corp", "edge-1", seed, time.Now())
+	if err != nil || code != http.StatusFound || got.Token != "" {
+		t.Fatalf("a redirect answered with %d, %q, %v; want it as the answer and no token", code, got.Token, err)
+	}
+	if target.Load() != 0 {
+		t.Errorf("the target of the redirect saw %d requests", target.Load())
 	}
 }
 

@@ -33,8 +33,10 @@ const (
 	hubKeyData  = "key"
 )
 
-// hubHTTP sends the token requests. The Headscale client has the same timeout.
-var hubHTTP = &http.Client{Timeout: 15 * time.Second}
+// hubHTTP sends the token requests. The Headscale client has the same timeout. It follows no
+// redirect: a signed request must reach the hub that was named, and nobody else.
+var hubHTTP = &http.Client{Timeout: 15 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // directEndpoint is the address of the control server's API.
 func directEndpoint(tn *tnv1.Tailnet) string {

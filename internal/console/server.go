@@ -114,7 +114,7 @@ func New(cfg Config, reader client.Reader, writer client.Client, log logr.Logger
 	dir := newDirectory(cfg.OperatorURL, cfg.TokenFile)
 	dir.caFile = cfg.OperatorCAFile
 	s := &Server{
-		auth:   &authenticator{cfg: cfg, seal: seal, now: time.Now, client: &http.Client{Timeout: 10 * time.Second}},
+		auth:   &authenticator{cfg: cfg, seal: seal, now: time.Now, client: apiClient(nil)},
 		reader: reader, dir: dir, log: log, pages: pages, poll: pollInterval, now: time.Now,
 	}
 	if cfg.AuditDir != "" {
