@@ -21,6 +21,49 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## TLS inside the cluster and stricter requests (v0.32.3)
+
+The `TailnetAccessRequest` CRD admits three more lifetimes. The chart has three new values with
+defaults, and the operator gets two new environment variables from the chart. The agents and
+the flow enforcer are unchanged, so no agent image must move.
+
+- **Order.** Apply the CRDs first, then raise chart and image in one upgrade. An older image
+  with the new chart leaves the console without the data from Headscale; a newer image with an
+  older chart stops the console at its start. Where the chart version and the image are two
+  objects, as with a Flux `OCIRepository` and a `HelmRelease`, make sure that one upgrade
+  applies both.
+- **Console API.** The operator's console API speaks TLS 1.3 only, with a certificate the
+  operator issues (Secret `<name>-console-api-tls`, ConfigMap `<name>-console-api-ca`). In the
+  first minutes after the upgrade the console's pages lack the data from Headscale, until the
+  kubelet has brought the CA into the console pod.
+- **Broker of a hub.** With `broker.enabled` the broker speaks TLS from this release on
+  (`broker.tls`, on by default) and answers no plain HTTP. The chart's own `httpRoute` brings
+  the `BackendTLSPolicy`. A route of your own needs that policy for the Service
+  `<name>-broker`, with the hostname `<name>-broker.<namespace>.svc` and the CA from the
+  ConfigMap `<name>-broker-ca`; or set `broker.tls: false`. The operator writes that ConfigMap
+  after its start. Until then the Gateway has no CA, and the spokes get no answer
+  ([Second cluster](../how-to/second-cluster.md)).
+- **Token requests.** The hub records the newest token request it answered for each spoke as
+  `last` in the annotation `tsunaro.io/spoke-keys`, and it refuses a request that is not newer.
+  Each token costs one write to the hub's `Tailnet`. A spoke whose clock was set back reports
+  `ApiKeyValid=False/HubRefused` until its clock has passed its last answered request. An older
+  operator ignores `last`.
+- **Redirects.** The operator and the console follow no redirect. Before the upgrade, check
+  that the Headscale API (`Tailnet.spec.apiUrl`, or `spec.server` without it), `spec.hub.url`
+  and the discovery, token and key endpoints of the identity provider answer under the address
+  that is set, without a 3xx ([Limitations](limitations.md)).
+- **Sessions.** An admin session of the console lasts 15 minutes, a user session one hour. The
+  upgrade signs everybody out, as every restart of the console does.
+- **Requests.** A request made as a user lasts one year at most; **Permanent** stays with the
+  admins. Two more limits count everybody who asks as a user: 150 requests that wait for a
+  decision and 30 requests within 15 minutes
+  (`console.accessManagement.requestLimits.openTotal`, `per15MinutesTotal`; 0 switches a limit
+  off). Requests that exist count from the first moment
+  ([Requests](../console/access-management.md#requests)).
+- **Audit log.** The console holds the entries of its audit log in memory, about 1.5 KiB each.
+  Before the upgrade, compare the size of the log with the memory limit of the console
+  (`console.resources`).
+
 ## Console limits and checks (v0.32.2)
 
 No CRD changes. The chart has two new values with defaults, and the operator gets one new

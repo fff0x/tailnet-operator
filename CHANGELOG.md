@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.32.3] - 2026-12-19
+
 ### Added
 
 - Console: **My access** finds a destination by an address it contains. A search word that is an
@@ -26,7 +28,6 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   the Headscale API key expires; the hub box of the map counts them as `all ok`, `N to check` or
   `N unknown`. A reason that only names the chosen way of working stays neutral
   ([Tables](docs/console/use.md#tables)).
-
 - Console: the lifetimes of a grant and a request now also offer **30 minutes**, **4 hours** and
   **1 year** (365 days). The preselected one stays 8 hours
   ([Manage access](docs/console/access-management.md)).
