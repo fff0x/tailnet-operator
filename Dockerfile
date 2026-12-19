@@ -65,7 +65,7 @@ COPY .radicle/native.yaml ./.radicle/native.yaml
 ## BUILD — both binaries, static (CGO off), cross-compiled for every target arch.
 ##
 # renovate: datasource=docker depName=golang versioning=docker
-FROM docker.io/library/golang:1.26-alpine AS build
+FROM docker.io/library/golang:1.26.12-alpine AS build
 
 # ca-certificates supplies the root CA bundle the (scratch) agent needs for its HTTPS control URL.
 RUN apk add --no-cache ca-certificates
