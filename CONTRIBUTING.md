@@ -35,15 +35,19 @@ Use `task e2e-kind` for the disposable pod-level installation/failover suite.
 It requires local rootless Podman, kind and suitable cgroup delegation.
 See [the runner's safety boundaries](https://app.radicle.xyz/nodes/seed.this-is-fine.io/rad:z46fGxuhyvDV57psA8s6Q6PdHJrsX/tree/test/e2e-kind/README.md).
 
-The complete local run is `task e2e-full`: the exact CI gate (`hack/ci-test.sh` — gofmt/vet,
-govulncheck, unit, the packet filter tests of the flow enforcer, chart, admission against envtest
-1.31, Tier 1 against real Headscale 0.28.0 and 0.29.8) followed by every Tier-2 kind suite
-(`hack/e2e-kind.sh`, the projection runner with its default, `--rest-only`,
-`--gateway-preflight-only` and `--gateway-fresh-only` selections). Budget about 55 minutes; a
-failing stage stops the run. Here the packet filter stage must run both of its tests
-(`enforce nft: both`). `task ci-local` runs only `TestApply`, and the CI broker runs neither
-(`enforce nft: not-run`), so only this run proves the rules before a release. Each kind stage
-needs the delegated scope, so start the whole task inside one:
+The complete local run is `task e2e-full`. It has three parts, and a failing part stops the run:
+
+1. `task ci-local`: the exact CI gate (`hack/ci-test.sh` — gofmt/vet, govulncheck, unit, chart,
+   admission against envtest 1.31, Tier 1 against real Headscale 0.28.0 and 0.29.8) in the CI test
+   container. The gate runs once; the host toolchain has no part in it.
+2. Both packet filter tests of the flow enforcer on the host (`enforce nft: both`). The container
+   of `task ci-local` runs only `TestApply`, and the CI broker runs neither
+   (`enforce nft: not-run`), so only this part proves the rules before a release.
+3. Every Tier-2 kind suite (`hack/e2e-kind.sh`, the projection runner with its default,
+   `--rest-only`, `--gateway-preflight-only` and `--gateway-fresh-only` selections).
+
+Budget about 60 minutes. Each kind stage needs the delegated scope, so start the whole task
+inside one:
 
 ```sh
 # shell.nix pins nixpkgs, kind v0.33.0 and Helm v4.3.2, the releases the runners require, and
@@ -51,7 +55,7 @@ needs the delegated scope, so start the whole task inside one:
 nix develop -f ./shell.nix -c systemd-run --user --scope -p Delegate=yes -- task e2e-full
 ```
 
-CI runs the first stage on every push to `main`; the kind suites run only here, so run
+CI runs the gate on every push to `main`; the other two parts run only here, so run
 `task e2e-full` before a release and after changes to the agent, gateway or ingress data path.
 Do not point tests at your current kube-context. The disposable test cluster may provide
 a prerequisite the way the target node does (for example the gateway gate permits the

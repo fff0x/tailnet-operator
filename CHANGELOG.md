@@ -6,6 +6,9 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ### Changed
 
+- **`task e2e-full` runs the CI gate once**, in the CI test container (`task ci-local`). It then
+  runs both packet filter tests of the flow enforcer on the host and every kind suite. Before, the
+  gate ran a second time with the host toolchain ([CONTRIBUTING.md](CONTRIBUTING.md)).
 - **`shell.nix` pins nixpkgs**, so helm-docs and the host tools of `task e2e-full` are the same
   for every contributor, and it supplies the `ip` command that the packet filter tests need. The
   documented entry is `nix develop -f ./shell.nix`.

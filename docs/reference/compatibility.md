@@ -447,7 +447,7 @@ or no online agent binds the Tailnet. See [preflight](../how-to/install-headscal
 | Headscale integration | `task e2e` | The production manager against envtest plus real Headscale 0.28.0 and 0.29.8 binaries: preflight, policy lifecycle, retry/backoff, key rotation, approval replay, DNS hosts rendering, credential redaction |
 | Cluster | `task e2e-kind` | Rootless kind: Helm installation, two-replica leader failover, agent-to-peer HTTPS, Headscale over HTTPS, HTTP ingress with cert-manager issuance and renewal |
 
-`task e2e-full` chains all of the above, in the order CI runs the first three, and then every kind
-selection. All suites run without a kube-context and never touch an existing cluster; `task e2e` downloads
+`task e2e-full` runs the CI gate in its container (`task ci-local`), then both packet filter tests
+on the host, and then every kind selection. All suites run without a kube-context and never touch an existing cluster; `task e2e` downloads
 checksum-pinned Headscale and envtest assets into `~/.cache/tailnet-operator-e2e`.
 See [CONTRIBUTING](https://app.radicle.xyz/nodes/seed.this-is-fine.io/rad:z46fGxuhyvDV57psA8s6Q6PdHJrsX/tree/CONTRIBUTING.md) for prerequisites.
