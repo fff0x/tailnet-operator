@@ -28,6 +28,8 @@ grep -qF "## [$version] - " CHANGELOG.md || fail "CHANGELOG.md has no section fo
 # The log must belong to this commit: another build's accepted audit proves nothing here.
 grep -qF "$head" "$log" || fail "the build log does not name $head"
 grep -q '^image audit: accepted' "$log" || fail 'the build log has no "image audit: accepted" line'
-! grep -qF 'image audit: warning (' "$log" || fail 'the build log has an "image audit: warning" line'
+# Anchor both patterns at the start of a line: the log also shows the diff of the commit, and a
+# diff line that quotes the audit output must not count.
+! grep -q '^image audit: warning (' "$log" || fail 'the build log has an "image audit: warning" line'
 
 echo "v$version may be tagged at $head"
