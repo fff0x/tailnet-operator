@@ -4,6 +4,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Changed
+
+- **`shell.nix` pins nixpkgs**, so helm-docs and the host tools of `task e2e-full` are the same
+  for every contributor, and it supplies the `ip` command that the packet filter tests need. The
+  documented entry is `nix develop -f ./shell.nix`.
+
 ## [0.32.3] - 2026-12-19
 
 ### Added

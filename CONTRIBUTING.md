@@ -7,7 +7,8 @@ For private vulnerability reports, use [the security policy](docs/explanation/se
 ## Local checks
 
 ```sh
-nix-shell
+# shell.nix pins its nixpkgs; the command needs the nix-command feature of Nix.
+nix develop -f ./shell.nix
 task lint test
 task chart
 # Regenerate when API markers or chart defaults change:
@@ -45,9 +46,9 @@ failing stage stops the run. Here the packet filter stage must run both of its t
 needs the delegated scope, so start the whole task inside one:
 
 ```sh
-# shell.nix pins kind v0.33.0 and Helm v4.3.2, the releases the runners require, and the Go
-# release line of go.mod.
-nix-shell --run 'systemd-run --user --scope -p Delegate=yes -- task e2e-full'
+# shell.nix pins nixpkgs, kind v0.33.0 and Helm v4.3.2, the releases the runners require, and
+# the Go release line of go.mod.
+nix develop -f ./shell.nix -c systemd-run --user --scope -p Delegate=yes -- task e2e-full
 ```
 
 CI runs the first stage on every push to `main`; the kind suites run only here, so run

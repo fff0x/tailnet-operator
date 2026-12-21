@@ -1,5 +1,11 @@
 {
-  pkgs ? import <nixpkgs> { },
+  # One reviewed nixpkgs snapshot, so that the generators (helm-docs) and the host tools of
+  # task e2e-full are the same for every contributor. Its go_1_26 must be at least the Go release
+  # of go.mod: move this pin when go.mod moves, then run task chart and task e2e-full.
+  pkgs ? import (builtins.fetchTarball {
+    url = "https://github.com/NixOS/nixpkgs/archive/a349d4b3ce421fa2a68b233bf13609665ebf0884.tar.gz";
+    sha256 = "1xmp76sdbga06xqd9vallq5d8jscg8hsrqnfiyk6qpl2jz47a8qa";
+  }) { },
 }:
 
 let
@@ -62,7 +68,8 @@ pkgs.mkShell {
     jq # Portable dashboard JSON validation (also available in the CI broker)
     curl
     sqlite # Offline route fixtures for the real Headscale integration tests
-    govulncheck # hack/ci-test.sh (task e2e-full) runs the same scanner the CI image pins
+    govulncheck # a run of hack/ci-test.sh on the host; task ci-local has the scanner the CI image pins
+    iproute2 # hack/enforce-nft-test.sh: TestForwardedConnections needs the ip command (task e2e-full)
   ];
 
   # tsnet phones home to log.tailscale.com by default; keep the dev shell quiet too.
