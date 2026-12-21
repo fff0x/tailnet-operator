@@ -9,6 +9,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - **`task e2e-full` runs the CI gate once**, in the CI test container (`task ci-local`). It then
   runs both packet filter tests of the flow enforcer on the host and every kind suite. Before, the
   gate ran a second time with the host toolchain ([CONTRIBUTING.md](CONTRIBUTING.md)).
+- **Releases have a runbook and two tasks.** `task release-prepare -- X.Y.Z` sets the version,
+  dates the changelog section and regenerates the files that name the version.
+  `task release-tag-check -- X.Y.Z BUILD_LOG` refuses a tag unless the `main` build of the commit
+  accepted the image without a warning ([RELEASING.md](RELEASING.md)).
 - **`shell.nix` pins nixpkgs**, so helm-docs and the host tools of `task e2e-full` are the same
   for every contributor, and it supplies the `ip` command that the packet filter tests need. The
   documented entry is `nix develop -f ./shell.nix`.

@@ -57,6 +57,7 @@ nix develop -f ./shell.nix -c systemd-run --user --scope -p Delegate=yes -- task
 
 CI runs the gate on every push to `main`; the other two parts run only here, so run
 `task e2e-full` before a release and after changes to the agent, gateway or ingress data path.
+[RELEASING.md](RELEASING.md) has the steps of a release.
 Do not point tests at your current kube-context. The disposable test cluster may provide
 a prerequisite the way the target node does (for example the gateway gate permits the
 namespaced `net.ipv4.ip_forward` unsafe sysctl so a fixture pod forwards like a Talos
