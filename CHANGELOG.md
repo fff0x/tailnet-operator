@@ -4,7 +4,22 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Added
+
+- `TailnetGateway`: `spec.egress.cilium.destinationsFromRoutes: true` takes the destinations of
+  the `CiliumEgressGatewayPolicy` from the routes the gateway advertises, so a new route needs no
+  second entry. A route inside `excludedCIDRs` or inside `service.tailnetLBCIDR` is no
+  destination, and the policy excludes `service.tailnetLBCIDR`. Set the field or
+  `destinationCIDRs`, not both; without the field nothing changes. When no route gives a
+  destination, the gateway reports `EgressPolicy=False/NoDestinations` and the operator writes
+  nothing. **Before a rollback, set `destinationCIDRs` again and remove the field:** the CRDs of
+  an older version refuse a gateway without the list
+  ([A dedicated egress address](docs/how-to/gateway.md#a-dedicated-egress-address)).
+
 ### Changed
+
+- `TailnetGateway`: `spec.egress.cilium.destinationCIDRs` takes 128 entries instead of 64, as
+  many as `routes.lan`. Apply the CRDs before you use more than 64.
 
 - **`task e2e-full` runs the CI gate once**, in the CI test container (`task ci-local`). It then
   runs both packet filter tests of the flow enforcer on the host and every kind suite. Before, the

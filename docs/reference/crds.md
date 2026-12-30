@@ -281,9 +281,10 @@ TailnetGatewaySpec is an experimental API contract, suspended by default. Explic
 | `dns.zone` | string | yes | GatewayName is a namespace-local Kubernetes object name. Max length 253. |
 | `egress` | object | no | A source address of its own for the gateway Pod. May be set, changed and removed at any time; the Pod does not restart. |
 | `egress.cilium` | object | yes | Render a CiliumEgressGatewayPolicy that selects exactly this gateway's Pod. Needs Cilium with the egress gateway enabled and the chart value gateway.ciliumEgressPolicy. |
-| `egress.cilium.destinationCIDRs[]` | []string | yes | Destinations the policy applies to. Name the networks behind the gateway, not a default route: the operator derives nothing, so that no pod or service network is caught by accident. Items 1–64. |
+| `egress.cilium.destinationCIDRs[]` | []string | no | Destinations the policy applies to. Name the networks behind the gateway, not a default route. Set this list or destinationsFromRoutes. Items 1–128. |
+| `egress.cilium.destinationsFromRoutes` | boolean | no | Take the destinations from the routes the gateway advertises: routes.lan and, with advertiseEgressTargets, the IP targets of the TailnetEgress CRs. A route inside an entry of excludedCIDRs or inside service.tailnetLBCIDR is no destination, and the policy excludes service.tailnetLBCIDR. The operator does not know the pod and service networks: when a route contains one of them, name it in excludedCIDRs. |
 | `egress.cilium.egressIP` | string | no | Source address of the forwarded traffic. It must be configured on the selected node. Max length 45. |
-| `egress.cilium.excludedCIDRs[]` | []string | no | Destinations inside destinationCIDRs that keep the node's own address. Items ≤ 64. |
+| `egress.cilium.excludedCIDRs[]` | []string | no | Destinations that keep the node's own address. Items ≤ 64. |
 | `egress.cilium.interface` | string | no | Interface of the selected node whose first address becomes the source address. Max length 15. |
 | `egress.cilium.nodeSelector` | object | yes | The node or nodes that carry the egress address. |
 | `egress.cilium.nodeSelector.matchLabels` | object | yes |  |

@@ -330,7 +330,7 @@ spec:
                       destinationCIDRs:
                         description: |-
                           Destinations the policy applies to. Name the networks behind the gateway, not a default
-                          route: the operator derives nothing, so that no pod or service network is caught by accident.
+                          route. Set this list or destinationsFromRoutes.
                         items:
                           description: |-
                             GatewayPrefix is a canonical, non-default subnet route. Network ownership and
@@ -347,10 +347,18 @@ spec:
                             rule: isCIDR(self) && !self.startsWith('::ffff:') && ['0.0.0.0/32',
                               '127.0.0.0/8', '224.0.0.0/4', '::/128', '::1/128', 'ff00::/8'].all(r,
                               !cidr(self).containsIP(cidr(r).ip()) && !cidr(r).containsCIDR(cidr(self)))
-                        maxItems: 64
+                        maxItems: 128
                         minItems: 1
                         type: array
                         x-kubernetes-list-type: set
+                      destinationsFromRoutes:
+                        description: |-
+                          Take the destinations from the routes the gateway advertises: routes.lan and, with
+                          advertiseEgressTargets, the IP targets of the TailnetEgress CRs. A route inside an entry
+                          of excludedCIDRs or inside service.tailnetLBCIDR is no destination, and the policy excludes
+                          service.tailnetLBCIDR. The operator does not know the pod and service networks: when a
+                          route contains one of them, name it in excludedCIDRs.
+                        type: boolean
                       egressIP:
                         description: Source address of the forwarded traffic. It must
                           be configured on the selected node.
@@ -361,8 +369,7 @@ spec:
                           rule: isIP(self) && ip(self).isGlobalUnicast() && !ip(self).isLinkLocalUnicast()
                             && string(ip(self)) == self
                       excludedCIDRs:
-                        description: Destinations inside destinationCIDRs that keep
-                          the node's own address.
+                        description: Destinations that keep the node's own address.
                         items:
                           description: |-
                             GatewayPrefix is a canonical, non-default subnet route. Network ownership and
@@ -405,12 +412,15 @@ spec:
                         - matchLabels
                         type: object
                     required:
-                    - destinationCIDRs
                     - nodeSelector
                     type: object
                     x-kubernetes-validations:
                     - message: set at most one of egressIP and interface
                       rule: '!(has(self.egressIP) && has(self.interface))'
+                    - message: 'set destinationCIDRs or destinationsFromRoutes: true,
+                        not both'
+                      rule: has(self.destinationCIDRs) != (has(self.destinationsFromRoutes)
+                        && self.destinationsFromRoutes)
                 required:
                 - cilium
                 type: object

@@ -219,14 +219,23 @@ type GatewayEgress struct {
 // GatewayCiliumEgress is the part of a CiliumEgressGatewayPolicy the admin decides: which
 // destinations leave through which node and with which source address.
 // +kubebuilder:validation:XValidation:rule="!(has(self.egressIP) && has(self.interface))",message="set at most one of egressIP and interface"
+// +kubebuilder:validation:XValidation:rule="has(self.destinationCIDRs) != (has(self.destinationsFromRoutes) && self.destinationsFromRoutes)",message="set destinationCIDRs or destinationsFromRoutes: true, not both"
 type GatewayCiliumEgress struct {
 	// Destinations the policy applies to. Name the networks behind the gateway, not a default
-	// route: the operator derives nothing, so that no pod or service network is caught by accident.
+	// route. Set this list or destinationsFromRoutes.
+	// +optional
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:MaxItems=128
 	// +listType=set
-	DestinationCIDRs []GatewayPrefix `json:"destinationCIDRs"`
-	// Destinations inside destinationCIDRs that keep the node's own address.
+	DestinationCIDRs []GatewayPrefix `json:"destinationCIDRs,omitempty"`
+	// Take the destinations from the routes the gateway advertises: routes.lan and, with
+	// advertiseEgressTargets, the IP targets of the TailnetEgress CRs. A route inside an entry
+	// of excludedCIDRs or inside service.tailnetLBCIDR is no destination, and the policy excludes
+	// service.tailnetLBCIDR. The operator does not know the pod and service networks: when a
+	// route contains one of them, name it in excludedCIDRs.
+	// +optional
+	DestinationsFromRoutes bool `json:"destinationsFromRoutes,omitempty"`
+	// Destinations that keep the node's own address.
 	// +optional
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=set

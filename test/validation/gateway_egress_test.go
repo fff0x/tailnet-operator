@@ -5,6 +5,7 @@ package validation
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -135,6 +136,51 @@ func gatewayEgressCases(t *testing.T, newFixture func(*testing.T, bool) *gateway
 			t.Fatal("removing spec.egress left the policy behind")
 		}
 		f.assertMints(1)
+	})
+
+	t.Run("egress destinations follow the routes", func(t *testing.T) {
+		f := newFixture(t, false)
+		lists := func() (destinations, excluded []string) {
+			u := policy(t, f)
+			if u == nil {
+				t.Fatal("no egress policy")
+			}
+			destinations, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "destinationCIDRs")
+			excluded, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "excludedCIDRs")
+			return destinations, excluded
+		}
+		fromRoutes := egress("203.0.113.7")
+		fromRoutes.Cilium.DestinationCIDRs, fromRoutes.Cilium.DestinationsFromRoutes = nil, true
+		set(t, f, fromRoutes)
+		want(t, f, metav1.ConditionTrue, "Applied")
+		lan, lb := string(f.g.Spec.Routes.LAN[0]), string(f.g.Spec.Service.TailnetLBCIDR)
+		if d, e := lists(); len(f.g.Spec.Routes.LAN) != 1 || !slices.Equal(d, []string{lan}) || !slices.Equal(e, []string{lb}) {
+			t.Fatalf("policy from routes %v: destinations %v, excluded %v", f.g.Spec.Routes.LAN, d, e)
+		}
+		// A new route becomes a destination without a change of spec.egress.
+		gatewayWriterMust(t, admin.Get(ctx, client.ObjectKeyFromObject(f.g), f.g), "read gateway")
+		f.g.Spec.Routes.LAN = append(f.g.Spec.Routes.LAN, "203.0.113.64/26")
+		gatewayWriterMust(t, admin.Update(ctx, f.g), "update routes.lan")
+		f.reconcile("Provisioning")
+		want(t, f, metav1.ConditionTrue, "Applied")
+		followed := []string{lan, "203.0.113.64/26"}
+		slices.Sort(followed)
+		if d, _ := lists(); !slices.Equal(d, followed) {
+			t.Fatalf("destinations did not follow routes.lan: %v", d)
+		}
+		// Every route excluded: nothing is written, and the policy keeps its last state.
+		rv := policy(t, f).GetResourceVersion()
+		fromRoutes.Cilium.ExcludedCIDRs = []tnv1.GatewayPrefix{tnv1.GatewayPrefix(lan), "203.0.113.0/24"}
+		set(t, f, fromRoutes)
+		want(t, f, metav1.ConditionFalse, "NoDestinations")
+		if got := policy(t, f).GetResourceVersion(); got != rv {
+			t.Fatal("a policy without destinations was written")
+		}
+		set(t, f, nil)
+		want(t, f, "", "")
+		if policy(t, f) != nil {
+			t.Fatal("removing spec.egress left the policy behind")
+		}
 	})
 
 	t.Run("a foreign egress policy of the same name stays untouched", func(t *testing.T) {

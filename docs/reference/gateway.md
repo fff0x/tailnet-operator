@@ -925,8 +925,9 @@ selector.
 
 | Field of `spec.egress.cilium` | Field of the policy |
 | --- | --- |
-| `destinationCIDRs` (1 to 64) | `spec.destinationCIDRs` |
-| `excludedCIDRs` | `spec.excludedCIDRs` |
+| `destinationCIDRs` (1 to 128) | `spec.destinationCIDRs` |
+| `destinationsFromRoutes: true`, instead of `destinationCIDRs` | `spec.destinationCIDRs`: each planned route of the gateway that is not inside an entry of `excludedCIDRs` or inside `service.tailnetLBCIDR` |
+| `excludedCIDRs` | `spec.excludedCIDRs`; with `destinationsFromRoutes` also `service.tailnetLBCIDR` |
 | `nodeSelector.matchLabels` | `spec.egressGateway.nodeSelector.matchLabels` |
 | `egressIP` or `interface` (at most one) | `spec.egressGateway.egressIP` or `.interface` |
 

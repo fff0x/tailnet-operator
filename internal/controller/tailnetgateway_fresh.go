@@ -129,13 +129,22 @@ func (r *TailnetGatewayReconciler) reconcileFresh(ctx context.Context, req ctrl.
 // writes the policy when the spec has one and deletes its own when the spec has none. A policy of
 // that name with another owner is never changed or deleted. It returns the EgressPolicy condition,
 // nil without spec.egress. The kind is not watched: this reconcile repeats every few seconds.
+// With destinationsFromRoutes the destinations follow the planned routes of the spec, not the
+// routes the running Pod advertises.
 //
 // ponytail: without spec.egress the EgressPolicy condition is the only record that a policy may
 // exist, so a gateway that never reported the condition costs no API call. A policy written just
 // before a crash and never reported stays until the gateway is deleted (owner reference). The
 // upgrade path is a lookup on every reconcile, at the price of a discovery call per gateway.
 func (r *TailnetGatewayReconciler) reconcileEgressPolicy(ctx context.Context, g *tnv1.TailnetGateway) (*metav1.Condition, error) {
-	want := gateway.RenderEgressPolicy(g, r.OperatorNamespace)
+	var routes []string
+	if g.Spec.Egress != nil && g.Spec.Egress.Cilium.DestinationsFromRoutes {
+		// Routes that do not plan give no destination; the case below reports it.
+		if plan, err := gateway.PlanSpecRoutes(ctx, r.RuntimeClient, r.OperatorNamespace, g); err == nil {
+			routes = plan.Routes
+		}
+	}
+	want := gateway.RenderEgressPolicy(g, r.OperatorNamespace, routes)
 	if want == nil && meta.FindStatusCondition(g.Status.Conditions, "EgressPolicy") == nil {
 		return nil, nil
 	}
@@ -145,6 +154,12 @@ func (r *TailnetGatewayReconciler) reconcileEgressPolicy(ctx context.Context, g 
 			return nil, nil // nothing wanted and nothing of ours left to remove
 		}
 		return &metav1.Condition{Type: "EgressPolicy", Status: status, Reason: reason, Message: message, ObservedGeneration: g.Generation}, nil
+	}
+	if want != nil {
+		// A policy without destinations is never written; one that exists keeps its last state.
+		if destinations, _, _ := unstructured.NestedSlice(want.Object, "spec", "destinationCIDRs"); len(destinations) == 0 {
+			return cond(metav1.ConditionFalse, "NoDestinations", "destinationsFromRoutes gives no destination: the routes of the spec do not plan, or each route lies in excludedCIDRs or in service.tailnetLBCIDR. Nothing is written.")
+		}
 	}
 	unavailable := func() (*metav1.Condition, error) {
 		return cond(metav1.ConditionFalse, "CiliumUnavailable", "The cluster serves no CiliumEgressGatewayPolicy (cilium.io/v2); spec.egress.cilium needs Cilium with the egress gateway enabled.")

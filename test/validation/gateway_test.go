@@ -121,17 +121,21 @@ func TestGatewayAdmission(t *testing.T) {
 			extra map[string]any
 			valid bool
 		}{
-			"node-address":        {nil, true},
-			"egress-ip":           {map[string]any{"egressIP": "203.0.113.7"}, true},
-			"interface":           {map[string]any{"interface": "eth1", "excludedCIDRs": []any{"192.0.2.128/25"}}, true},
-			"ip-and-interface":    {map[string]any{"egressIP": "203.0.113.7", "interface": "eth1"}, false},
-			"no-destinations":     {map[string]any{"destinationCIDRs": []any{}}, false},
-			"missing-destination": {map[string]any{"destinationCIDRs": nil}, false},
-			"default-route":       {map[string]any{"destinationCIDRs": []any{"0.0.0.0/0"}}, false},
-			"no-node-selector":    {map[string]any{"nodeSelector": nil}, false},
-			"empty-node-selector": {map[string]any{"nodeSelector": map[string]any{"matchLabels": map[string]any{}}}, false},
-			"egress-ip-prefix":    {map[string]any{"egressIP": "203.0.113.7/32"}, false},
-			"interface-name":      {map[string]any{"interface": "eth1; reboot"}, false},
+			"node-address":         {nil, true},
+			"egress-ip":            {map[string]any{"egressIP": "203.0.113.7"}, true},
+			"interface":            {map[string]any{"interface": "eth1", "excludedCIDRs": []any{"192.0.2.128/25"}}, true},
+			"ip-and-interface":     {map[string]any{"egressIP": "203.0.113.7", "interface": "eth1"}, false},
+			"no-destinations":      {map[string]any{"destinationCIDRs": []any{}}, false},
+			"missing-destination":  {map[string]any{"destinationCIDRs": nil}, false},
+			"default-route":        {map[string]any{"destinationCIDRs": []any{"0.0.0.0/0"}}, false},
+			"from-routes":          {map[string]any{"destinationCIDRs": nil, "destinationsFromRoutes": true}, true},
+			"from-routes-and-list": {map[string]any{"destinationsFromRoutes": true}, false},
+			"list-and-false":       {map[string]any{"destinationsFromRoutes": false}, true},
+			"false-without-list":   {map[string]any{"destinationCIDRs": nil, "destinationsFromRoutes": false}, false},
+			"no-node-selector":     {map[string]any{"nodeSelector": nil}, false},
+			"empty-node-selector":  {map[string]any{"nodeSelector": map[string]any{"matchLabels": map[string]any{}}}, false},
+			"egress-ip-prefix":     {map[string]any{"egressIP": "203.0.113.7/32"}, false},
+			"interface-name":       {map[string]any{"interface": "eth1; reboot"}, false},
 		} {
 			t.Run(name, func(t *testing.T) {
 				o := fresh()
@@ -302,6 +306,10 @@ func TestGatewayAdmission(t *testing.T) {
 		}{{128, true}, {129, false}} {
 			o := fresh()
 			set(o, "spec.routes.lan", gen(tc.n))
+			check(t, o, tc.valid)
+			// The explicit egress destinations take as many entries as routes.lan.
+			o = fresh()
+			set(o, "spec.egress", map[string]any{"cilium": map[string]any{"destinationCIDRs": gen(tc.n), "nodeSelector": map[string]any{"matchLabels": map[string]any{"example.com/egress": "true"}}}})
 			check(t, o, tc.valid)
 		}
 	})

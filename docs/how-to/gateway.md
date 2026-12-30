@@ -316,9 +316,36 @@ interface is the source address. With neither, Cilium takes the address of the i
 holds the node's default route: the traffic then leaves through the selected node, but still
 shares its address with the Pods of that node.
 
-The operator derives nothing. List in `destinationCIDRs` the networks that the LAN firewall
-guards, usually the prefixes of `routes.lan`. `excludedCIDRs` names parts of them that keep the
-node address.
+Name the destinations in one of two ways:
+
+- **`destinationCIDRs`** lists the networks that the LAN firewall guards, usually the prefixes
+  of `routes.lan`, at most 128. The operator derives nothing. Keep the list in step with the
+  routes: a route that no entry covers is advertised, but its traffic leaves with the node
+  address.
+- **`destinationsFromRoutes: true`** takes the destinations from the routes the gateway
+  advertises: `routes.lan` and, with `advertiseEgressTargets`, the IP targets of the
+  `TailnetEgress` CRs. A new route is a destination at once, before the Pod restarts.
+
+`excludedCIDRs` names destinations that keep the node address. With `destinationsFromRoutes`, a
+route inside an entry of `excludedCIDRs` or inside `service.tailnetLBCIDR` is no destination,
+and the policy always excludes `service.tailnetLBCIDR`. A route that contains an excluded range
+stays a destination; Cilium takes the excluded range out of it.
+
+```yaml
+  egress:
+    cilium:
+      destinationsFromRoutes: true
+      excludedCIDRs: [192.0.2.0/26]           # the LAN of the nodes keeps the node address
+      nodeSelector:
+        matchLabels: {example.com/egress: "true"}
+      egressIP: 192.0.2.40
+```
+
+The operator does not know the pod and service networks of the cluster. When a route contains
+one of them, name that network in `excludedCIDRs`; otherwise the gateway Pod reaches pods and
+services through the egress node. When no route gives a destination, the gateway reports
+`EgressPolicy=False/NoDestinations`, and the operator writes nothing: an existing policy keeps
+its last destinations.
 
 The operator writes one cluster-scoped `CiliumEgressGatewayPolicy` named
 `tailnet-gateway-<name>`. It selects the Pod of this gateway and no other Pod

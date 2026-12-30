@@ -222,7 +222,7 @@ func reason(s string) string {
 		"TLSProbePending", "TLSProbeFailed", "TLSProbeStale", "TLSConfigMismatch", "TLSCertificateMismatch",
 		"DNSNameConflict", "DNSConflictUnresolved", "DNSEgressTargetInvalid", "DNSEgressAliasInvalid",
 		"DNSEgressAliasAmbiguous", "DNSClaimIdentityInvalid", "DNSClaimInputInvalid",
-		"OverlapsReserved", "OverlapsSite", "Unmanaged", "None", "Broad", "Unbound", "TagBinding", "CiliumUnavailable", "Forbidden", "NotObserved", "Advertised", "Approved", "RouteConflict",
+		"OverlapsReserved", "OverlapsSite", "Unmanaged", "None", "Broad", "Unbound", "TagBinding", "CiliumUnavailable", "Forbidden", "NoDestinations", "NotObserved", "Advertised", "Approved", "RouteConflict",
 		"FreshBlocked", "IdentityChanged", "Provisioning", "FreshRuntimeReady", "RuntimeUnavailable", "ExternallyManaged",
 		"DNSInSync", "DNSUpdateConflict", "DNSUpdateBlocked", "RuleViolated", "Resolved", "NodeUnknown", "NodesUnavailable", "LBPending", "LoadBalancerAssigned",
 		"FragmentMissing", "FragmentInvalid", "Export", "AllMerged", "SpokeUnreachable", "SpokeFragmentInvalid", "ApprovalPending", "NothingApproved",
