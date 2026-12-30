@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.32.4] - 2026-12-30
+
 ### Added
 
 - `TailnetGateway`: `spec.egress.cilium.destinationsFromRoutes: true` takes the destinations of

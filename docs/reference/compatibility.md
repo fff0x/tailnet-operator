@@ -21,6 +21,22 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## Egress destinations from the routes (v0.32.4)
+
+The `TailnetGateway` CRD has one new field, `spec.egress.cilium.destinationsFromRoutes`, and
+`destinationCIDRs` takes 128 entries instead of 64. A gateway that names its destinations keeps
+its policy. The chart has no new value. The agents and the flow enforcer are unchanged, so no
+agent image must move.
+
+- **Order.** Apply the CRDs first, then raise chart and image. Set the field, or more than 64
+  destinations, only after that: the CRDs of an older version refuse both.
+- **Switch.** Remove `destinationCIDRs` and set `destinationsFromRoutes: true` in one change.
+  Name in `excludedCIDRs` every route that must keep the node's address; the operator adds
+  `service.tailnetLBCIDR` itself. The gateway Pod is not recreated
+  ([Gateway](../how-to/gateway.md#a-dedicated-egress-address)).
+- **Rollback.** Before a rollback to an older version, set `destinationCIDRs` again and remove
+  the field: the CRDs of an older version refuse a gateway without the list.
+
 ## TLS inside the cluster and stricter requests (v0.32.3)
 
 The `TailnetAccessRequest` CRD admits three more lifetimes. The chart has three new values with
