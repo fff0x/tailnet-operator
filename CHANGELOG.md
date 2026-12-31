@@ -33,9 +33,11 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   namespace inside one of them is a host route of the site: the operator renders its approval
   for the site's advertisers, and a hub with `routesConfigMap` names it to the site's routers. A
   new `TailnetEgress` on the hub for a host behind a spoke gateway then needs no prefix in a
-  site and no change on the spoke. Such a route is not a prefix of the site: the overlap check
-  and the conditions `Advertised` and `Approved` do not count it. Without the field nothing
-  changes ([Site network](docs/how-to/site-network.md#egress-targets-inside-a-site)).
+  site and no change on the spoke. A target inside `Tailnet.spec.reservedNetworks` gives no
+  route, and `PolicyRendered` names it as `site/<name>/<route>`; a target that a prefix of an
+  unblocked site covers gives none either. Neither blocks the site. Such a route is not a prefix
+  of the site: `Advertised` and `Approved` do not count it. Without the field nothing changes
+  ([Site network](docs/how-to/site-network.md#egress-targets-inside-a-site)).
 
 ## [0.32.4] - 2026-12-30
 

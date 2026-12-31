@@ -46,34 +46,48 @@ func registryInputs(tn *tnv1.Tailnet, sites []tnv1.TailnetSite) ([]routes.Site, 
 	return rs, reserved
 }
 
-// siteEgressRoutes returns the host routes a site takes from egressTargetsWithin: each IP target
-// of a non-deleting TailnetEgress of the site's Tailnet in namespace that lies inside one of
-// those networks and is not a prefix of the site already. The order follows egresses. A target
-// by name has no route. The gateways plan the same egresses (gateway.SpecRouteInputs).
-func siteEgressRoutes(s *tnv1.TailnetSite, namespace string, egresses []tnv1.TailnetEgress) []string {
-	var within []netip.Prefix
-	for _, p := range s.Spec.EgressTargetsWithin {
-		if prefix, err := netip.ParsePrefix(string(p)); err == nil {
-			within = append(within, prefix)
+// parsePrefixes parses a list the CRD schema has validated; an entry that does not parse is left out.
+func parsePrefixes[S ~string](list []S) []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range list {
+		if p, err := netip.ParsePrefix(string(s)); err == nil {
+			out = append(out, p)
 		}
 	}
-	var out []string
+	return out
+}
+
+// siteEgressRoutes returns the host routes a site takes from egressTargetsWithin: each IP target
+// of a non-deleting TailnetEgress of the site's Tailnet in namespace that lies inside one of
+// those networks. A target inside reserved gives no route and is returned as refused. A target
+// inside routed (what the unblocked sites route already) gives no route: the existing way holds.
+// The order follows egresses, without duplicates. A target by name has no route. The gateways
+// plan the same egresses (gateway.SpecRouteInputs).
+func siteEgressRoutes(s *tnv1.TailnetSite, namespace string, egresses []tnv1.TailnetEgress, reserved, routed []netip.Prefix) (hosts, refused []string) {
+	within := parsePrefixes(s.Spec.EgressTargetsWithin)
+	inside := func(list []netip.Prefix, addr netip.Addr) bool {
+		return slices.ContainsFunc(list, func(p netip.Prefix) bool { return p.Contains(addr) })
+	}
 	for _, eg := range egresses {
 		if len(within) == 0 || eg.Namespace != namespace || eg.Spec.TailnetRef.Name != s.Spec.TailnetRef.Name || !eg.DeletionTimestamp.IsZero() {
 			continue
 		}
 		for _, t := range eg.Spec.Targets {
 			addr, err := netip.ParseAddr(t.Address)
-			if err != nil || !slices.ContainsFunc(within, func(p netip.Prefix) bool { return p.Contains(addr) }) {
+			if err != nil || !inside(within, addr) {
 				continue
 			}
 			route := netip.PrefixFrom(addr, addr.BitLen()).String()
-			if !slices.Contains(out, route) && !slices.Contains(s.Spec.Prefixes, tnv1.GatewayPrefix(route)) {
-				out = append(out, route)
+			switch {
+			case slices.Contains(hosts, route) || slices.Contains(refused, route):
+			case inside(reserved, addr):
+				refused = append(refused, route)
+			case !inside(routed, addr):
+				hosts = append(hosts, route)
 			}
 		}
 	}
-	return out
+	return hosts, refused
 }
 
 // registryNodes projects the control server's node list onto what the registry needs.

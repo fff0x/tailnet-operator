@@ -761,20 +761,35 @@ func TestSiteEgressTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	tn.Spec.Policy.Spokes[0].RoutesConfigMap = "prod-2-hub-routes"
-	tn.Spec.ReservedNetworks = []tnv1.ReservedNetwork{{Name: "nodes", Prefixes: []tnv1.GatewayPrefix{"100.64.0.0/16"}}}
-	lan := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "lan"}, Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "corp"},
+	tn.Spec.ReservedNetworks = []tnv1.ReservedNetwork{{Name: "nodes", Prefixes: []tnv1.GatewayPrefix{"100.64.0.0/16"}},
+		{Name: "pods", Prefixes: []tnv1.GatewayPrefix{"10.60.8.0/24"}}} // inside the network the site names
+	created := metav1.NewTime(time.Unix(1000, 0)) // every site but alpha; the name decides between them
+	lan := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "lan", CreationTimestamp: created}, Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "corp"},
 		Prefixes: []tnv1.GatewayPrefix{"10.20.1.0/24"}, EgressTargetsWithin: []tnv1.GatewayPrefix{"10.60.0.0/16"},
 		AdvertisedBy: tnv1.SiteAdvertiser{Tags: []string{"tag:gw-site"}, Nodes: []string{"7"}}}}
 	blocked := lan.DeepCopy()
 	blocked.Name, blocked.Spec.Prefixes, blocked.Spec.EgressTargetsWithin = "reserved", []tnv1.GatewayPrefix{"100.64.9.0/24"}, []tnv1.GatewayPrefix{"10.70.0.0/16"}
+	branch := lan.DeepCopy() // routes a part of the network that lan names
+	branch.Name, branch.Spec.Prefixes, branch.Spec.EgressTargetsWithin = "branch", []tnv1.GatewayPrefix{"10.60.4.0/24"}, nil
+	branch.Spec.AdvertisedBy = tnv1.SiteAdvertiser{Tags: []string{"tag:gw-branch"}, Nodes: []string{"9"}}
+	zeta := lan.DeepCopy() // names the same network, comes after lan
+	zeta.Name, zeta.Spec.Prefixes = "zeta", []tnv1.GatewayPrefix{"10.30.1.0/24"}
+	zeta.Spec.AdvertisedBy = tnv1.SiteAdvertiser{Tags: []string{"tag:gw-zeta"}, Nodes: []string{"9"}}
+	alpha := zeta.DeepCopy() // names the same network and sorts first by name, but is younger than lan
+	alpha.Name, alpha.Spec.Prefixes, alpha.CreationTimestamp = "alpha", []tnv1.GatewayPrefix{"10.31.1.0/24"}, metav1.NewTime(created.Add(time.Hour))
+	alpha.Spec.AdvertisedBy.Tags = []string{"tag:gw-alpha"}
+	late := branch.DeepCopy() // blocked by branch: its prefix covers nothing
+	late.Name, late.Spec.Prefixes = "late", []tnv1.GatewayPrefix{"10.60.4.0/23"}
 	egress := &tnv1.TailnetEgress{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "operator"}, Spec: tnv1.TailnetEgressSpec{
 		TailnetRef: tnv1.TailnetRef{Name: "corp"}, Targets: []tnv1.Target{
 			{Name: "inside", Address: "10.60.0.5", Port: 5432}, {Name: "outside", Address: "10.61.0.5", Port: 5432},
-			{Name: "named", Address: "db.example.com", Port: 5432}, {Name: "blocked", Address: "10.70.0.5", Port: 5432}}}}
+			{Name: "named", Address: "db.example.com", Port: 5432}, {Name: "blocked", Address: "10.70.0.5", Port: 5432},
+			{Name: "reserved", Address: "10.60.8.5", Port: 5432}, {Name: "covered", Address: "10.60.4.5", Port: 5432},
+			{Name: "in-blocked", Address: "10.60.5.5", Port: 5432}}}}
 	if err := h.c.Update(ctx, &tn); err != nil {
 		t.Fatal(err)
 	}
-	for _, o := range []client.Object{lan, blocked, egress} {
+	for _, o := range []client.Object{lan, blocked, branch, zeta, alpha, late, egress} {
 		if err := h.c.Create(ctx, o); err != nil {
 			t.Fatal(err)
 		}
@@ -795,10 +810,21 @@ func TestSiteEgressTargets(t *testing.T) {
 	// The site's router offers the prefix, the target inside the site and the target outside it.
 	*h.nodes = `{"nodes":[{"id":"7","givenName":"gw-site","tags":["tag:gw-site"],"availableRoutes":["10.20.1.0/24","10.60.0.5/32","10.61.0.5/32"]}]}`
 
-	h.reconcile()
+	tn = h.reconcile()
 	got := approvers()
 	if !slices.Contains(got["10.60.0.5/32"], "tag:gw-site") || !slices.Contains(got["10.20.1.0/24"], "tag:gw-site") {
 		t.Fatalf("the site's advertiser does not approve the target inside the site: %v", got)
+	}
+	if slices.Contains(got["10.60.0.5/32"], "tag:gw-zeta") || slices.Contains(got["10.60.0.5/32"], "tag:gw-alpha") {
+		t.Fatalf("a later site takes the target too: %v", got["10.60.0.5/32"])
+	}
+	// The prefix of a blocked site covers nothing: the target in it is a route of lan.
+	if c := meta.FindStatusCondition(tn.Status.Conditions, "PolicyRendered"); c == nil || !strings.Contains(c.Message, "site/late") || !slices.Contains(got["10.60.5.5/32"], "tag:gw-site") {
+		t.Fatalf("PolicyRendered = %+v, approvers of 10.60.5.5/32 = %v", c, got["10.60.5.5/32"])
+	}
+	// The target in a reserved network is named on the Tailnet; the one another site routes is not.
+	if c := meta.FindStatusCondition(tn.Status.Conditions, "PolicyRendered"); c == nil || !strings.Contains(c.Message, "site/lan/10.60.8.5/32") || strings.Contains(c.Message, "10.60.4.5") {
+		t.Fatalf("PolicyRendered = %+v", c)
 	}
 	if want := []string{"7=10.20.1.0/24,10.60.0.5/32"}; !slices.Equal(*h.approved, want) {
 		t.Fatalf("approved = %v, want %v", *h.approved, want)
@@ -811,12 +837,16 @@ func TestSiteEgressTargets(t *testing.T) {
 	if c := meta.FindStatusCondition(site.Status.Conditions, "Advertised"); c == nil || c.Message != "all 1 prefixes" || !slices.Equal(site.Status.RoutesAdvertised, []string{"10.20.1.0/24"}) {
 		t.Fatalf("site status = %+v", site.Status)
 	}
-	for _, route := range []string{"10.61.0.5/32", "10.70.0.5/32"} {
-		if slices.Contains(got[route], "tag:gw-site") || !slices.Contains(got[route], "tag:fabric") {
+	// The refused target does not block the site.
+	if !meta.IsStatusConditionFalse(site.Status.Conditions, "RouteConflict") {
+		t.Fatalf("site conditions = %+v", site.Status.Conditions)
+	}
+	for _, route := range []string{"10.61.0.5/32", "10.70.0.5/32", "10.60.8.5/32", "10.60.4.5/32"} {
+		if !slices.Equal(got[route], []string{"tag:fabric"}) {
 			t.Fatalf("%s: approvers = %v, want the route approvers of the Tailnet only", route, got[route])
 		}
 	}
-	if doc := *api.routes.Load(); doc != `{"7":["10.20.1.0/24","10.60.0.5/32"]}` {
+	if doc := *api.routes.Load(); doc != `{"7":["10.20.1.0/24","10.60.0.5/32","10.60.5.5/32"]}` {
 		t.Fatalf("routes = %s", doc)
 	}
 
@@ -842,19 +872,24 @@ func TestSiteEgressRoutes(t *testing.T) {
 	}
 	deleting := egress("operator", "corp", "10.60.0.4")
 	deleting.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
-	got := siteEgressRoutes(site, "operator", []tnv1.TailnetEgress{
-		egress("operator", "corp", "10.60.0.5", "10.61.0.5", "db.example.com", "10.60.0.9", "fd00:60::5", "10.60.0.5"),
+	reserved := parsePrefixes([]string{"10.60.8.0/24"})
+	routed := parsePrefixes([]string{"10.20.1.0/24", "10.60.0.9/32", "10.60.4.0/24"}) // the last one of another site
+	got, refused := siteEgressRoutes(site, "operator", []tnv1.TailnetEgress{
+		egress("operator", "corp", "10.60.0.5", "10.61.0.5", "db.example.com", "10.60.0.9", "fd00:60::5", "10.60.0.5", "10.60.8.5", "10.60.4.5"),
 		egress("operator", "other", "10.60.0.6"), egress("tenant", "corp", "10.60.0.7"), deleting,
-		egress("operator", "corp", "10.60.0.8"),
-	})
-	// Not: outside the networks, a name, a prefix of the site, a duplicate, another Tailnet,
-	// another namespace, an egress that is going.
+		egress("operator", "corp", "10.60.0.8", "10.60.8.5"),
+	}, reserved, routed)
+	// Not: outside the networks, a name, inside a prefix of this or another site, a duplicate,
+	// another Tailnet, another namespace, an egress that is going.
 	if want := []string{"10.60.0.5/32", "fd00:60::5/128", "10.60.0.8/32"}; !slices.Equal(got, want) {
 		t.Fatalf("routes = %v, want %v", got, want)
 	}
+	if want := []string{"10.60.8.5/32"}; !slices.Equal(refused, want) {
+		t.Fatalf("refused = %v, want %v once", refused, want)
+	}
 	site.Spec.EgressTargetsWithin = nil
-	if got := siteEgressRoutes(site, "operator", []tnv1.TailnetEgress{egress("operator", "corp", "10.60.0.5")}); len(got) != 0 {
-		t.Fatalf("routes without the field = %v", got)
+	if got, refused := siteEgressRoutes(site, "operator", []tnv1.TailnetEgress{egress("operator", "corp", "10.60.0.5", "10.60.8.5")}, reserved, routed); len(got)+len(refused) != 0 {
+		t.Fatalf("without the field: routes = %v, refused = %v", got, refused)
 	}
 }
 

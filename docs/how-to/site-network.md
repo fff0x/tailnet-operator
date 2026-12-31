@@ -248,12 +248,22 @@ The operator renders the approval of the route for the site's advertisers, and a
 from the rendered policy and from the list; the gateway Pod keeps it until its next restart, and
 an approval that Headscale holds stays. A target by name has no route.
 
-Such a route is not a prefix of the site. It takes no part in the overlap check with reserved
-networks and older sites, and `Advertised`, `Approved`, `routesAdvertised` and `routesApproved`
-count the prefixes of `spec.prefixes` only. The `TailnetEgress` reports whether its route is
-advertised and approved (`status.targets[].reason`). A `TailnetGrant` can name such a host as a
-target, as it can name a host inside a prefix of the site.
+Three kinds of target inside these networks give the site no route:
 
-Name networks that the site does not route as a whole. A target inside a prefix of the site
-adds a host route that the prefix covers already, and each new egress then marks the gateway Pod
-`PodTemplateStale`.
+| Target | Result |
+| --- | --- |
+| Inside `Tailnet.spec.reservedNetworks` | No route. `PolicyRendered` of the `Tailnet` lists it as `site/<name>/<route>`. |
+| Inside a prefix of an unblocked site, this one or another | No route of its own: the prefix routes it already. |
+| Taken by an older site that names the same network | The route belongs to the older site. |
+
+None of them blocks the site: its prefixes and the grants to them stay. The networks themselves
+are not checked, so one of them may contain a reserved network or a prefix of another site.
+
+A target counts as covered when a site declares the prefix, not when a router advertises it. When
+the covering prefix goes, the hub adds the host route with its next policy reconcile, and the
+gateway advertises it after its Pod restarts.
+
+Such a route is not a prefix of the site: `Advertised`, `Approved`, `routesAdvertised` and
+`routesApproved` count the prefixes of `spec.prefixes` only. The `TailnetEgress` reports whether
+its route is advertised and approved (`status.targets[].reason`). A `TailnetGrant` can name such a
+host as a target, as it can name a host inside a prefix of the site.

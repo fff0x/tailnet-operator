@@ -303,7 +303,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 		msg += "; skipped undeclared sources: " + strings.Join(sum.UnknownSources, ", ")
 	}
 	if len(skipped) > 0 {
-		msg += "; skipped (name-addressed target without grant, gateway routes that do not plan, or blocked site): " + strings.Join(skipped, ", ")
+		msg += "; skipped (name-addressed target without grant, gateway routes that do not plan, blocked site, or egress target of a site in a reserved network): " + strings.Join(skipped, ", ")
 	}
 	renderedCond := func(t *tnv1.Tailnet) {
 		spokesCond(t)
@@ -875,14 +875,28 @@ func (r *TailnetPolicyReconciler) collect(ctx context.Context, tn *tnv1.Tailnet)
 	}
 	rs, reserved := registryInputs(tn, bound)
 	reg := routes.Build(rs, reserved, nil) // blocking does not depend on live nodes
+	var protected, routed []netip.Prefix   // reserved networks; what the unblocked sites route
+	for _, n := range reserved {
+		protected = append(protected, parsePrefixes(n.Prefixes)...)
+	}
+	for _, s := range reg.Shipped {
+		routed = append(routed, parsePrefixes(s.Prefixes)...)
+	}
 	for _, s := range reg.Shipped {
 		site := policy.Site{Prefixes: s.Prefixes, Approvers: s.Tags}
 		for i := range bound {
 			if bound[i].Name == s.Name {
-				// The egress targets inside the site are routes of the site, not prefixes of it:
-				// the registry above neither checks nor counts them.
-				site.Prefixes = append(slices.Clone(s.Prefixes), siteEgressRoutes(&bound[i], r.OperatorNamespace, egs.Items)...)
+				// The egress targets inside the site are routes of the site, not prefixes of it: the
+				// registry above does not count them, and one that is refused never blocks the site.
+				// Shipped is ordered by age, so of two sites that name a network the older one takes
+				// the target.
+				hosts, refused := siteEgressRoutes(&bound[i], r.OperatorNamespace, egs.Items, protected, routed)
+				site.Prefixes = append(slices.Clone(s.Prefixes), hosts...)
 				site.Routers = bound[i].Spec.AdvertisedBy.Nodes
+				routed = append(routed, parsePrefixes(hosts)...)
+				for _, route := range refused {
+					skipped = append(skipped, "site/"+s.Name+"/"+route)
+				}
 			}
 		}
 		in.Sites = append(in.Sites, site)

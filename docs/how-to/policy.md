@@ -172,8 +172,10 @@ kubectl -n tailnet-system get cm headscale-policy-rendered -o jsonpath='{.data.p
 ```
 
 `PolicyRendered`'s message lists denied ingress tags and skipped inputs: name-addressed targets
-(which get no grant), gateways whose routes do not plan (`gateway/<name>`) and blocked sites
-(`site/<name>`, see [Declare a site network](site-network.md)).
+(which get no grant), gateways whose routes do not plan (`gateway/<name>`), blocked sites
+(`site/<name>`, see [Declare a site network](site-network.md)) and egress targets that a site does
+not route because they lie in a reserved network (`site/<name>/<route>`, see
+[Egress targets inside a site](site-network.md#egress-targets-inside-a-site)).
 `renderedHash == appliedHash` means Headscale runs exactly this document.
 
 Key `origins` of the same ConfigMap records what added each grant the base does not hold: a

@@ -50,7 +50,8 @@ Not `READY`? Read the reason of the target, then the condition:
 spoke, the host route of the target must be a route of that gateway. A `TailnetSite` on the hub
 with `egressTargetsWithin` makes each such target a route of the site. The hub then approves the
 route for the site's router and names it to the gateway, so a new target needs no change on the
-spoke ([Site network](site-network.md#egress-targets-inside-a-site)).
+spoke. A target inside `Tailnet.spec.reservedNetworks` gets no such route
+([Site network](site-network.md#egress-targets-inside-a-site)).
 
 Isolation check — a pod in a *foreign* namespace must time out:
 
