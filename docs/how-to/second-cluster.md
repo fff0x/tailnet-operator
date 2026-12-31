@@ -249,6 +249,13 @@ The hub learns a new router of a spoke with its next fetch of the fragment, at t
 `policy.driftCheckInterval`. A spoke gateway that registers again has a new node ID: with
 `approval: Manual` its routes wait for the release of the changed fragment.
 
+The hub can also tell a spoke gateway which routes to advertise. With
+`policy.spokes[].routesConfigMap` it writes, for each router in the list, the prefixes of its own
+sites that name the router into a ConfigMap on the spoke, and a gateway there with
+`routes.fromHub` takes them within the limit that the spoke sets. This part does not depend on
+`routeBinding` and does not wait for a release
+([Site network](site-network.md#let-the-hub-name-the-routes-of-a-spoke-gateway)).
+
 **Alternative: commit the fragment into the hub repository.** Without a kubeconfig, copy the
 fragment by hand, ship it as a ConfigMap (key `policy`) in the hub's operator namespace and list it
 in `policy.fragmentConfigMaps`; the Git diff is the review. Refresh it whenever the spoke adds or

@@ -138,12 +138,48 @@ policy:
     routeConfigMaps: [prod-2-hub-routes]
 ```
 
+```yaml
+# Hub: Tailnet
+spec:
+  policy:
+    spokes:
+      - name: prod-2
+        kubeconfigSecretRef: {name: prod-2-kubeconfig}
+        routesConfigMap: prod-2-hub-routes   # the hub writes the routes of the spoke's routers
+```
+
+```yaml
+# Hub: TailnetSite. The gateway of the spoke is the router; name its node ID.
+spec:
+  prefixes: [10.0.103.0/24, 10.0.60.215/32]
+  advertisedBy:
+    tags: [tag:fabric]
+    nodes: ["17"]            # status.nodeId of the spoke's TailnetGateway
+```
+
 The spoke operator creates the ConfigMap empty and never deletes it. The key `routes` holds one
 JSON object. Each key is a Headscale node ID, each value is the list of routes for that node:
 
 ```json
 {"17": ["10.0.103.0/24", "10.0.60.215/32"]}
 ```
+
+The hub writes that object at each policy reconcile in which it reads the spoke's fragment
+ConfigMap, and only when the object differs. For each router that the spoke names
+([Routers of a spoke](second-cluster.md#routers-of-a-spoke)) the object holds the prefixes of
+every hub site that names the router in `advertisedBy.nodes` and that is not blocked. A router
+that no site names gets an empty list. The hub does not wait for the approval of the fragment:
+the routes are its own statement. The condition `SpokeRoutesPublished` in `status.spokes[]` of
+the hub `Tailnet` reports the result. It does not change `SpokesReady`, and a failed write never
+stops the policy.
+
+| `SpokeRoutesPublished` | Meaning | Fix |
+| --- | --- | --- |
+| `True/Published` | The ConfigMap on the spoke holds the routes. | — |
+| `False/Missing` | The spoke has no such ConfigMap. | Set `routes.fromHub.configMap` on the spoke's gateway; its operator creates the ConfigMap. |
+| `False/Forbidden` | The kubeconfig may not read or update the ConfigMap. | Name the ConfigMap in `policy.fragmentReader.routeConfigMaps` of the spoke's chart. |
+| `False/Unreachable` | The hub did not read the spoke's fragment ConfigMap, or the write failed. | Read `SpokeReachable`; the next reconcile repeats the write. |
+| `False/TooManyRoutes` | One router would get more than 256 routes. The hub writes nothing, for no router. | Use wider prefixes in the sites of that router. |
 
 The gateway takes the entry of its own node (`status.nodeId`), with at most 256 routes. A route
 counts when it is a canonical IPv4 prefix inside one network of `allowed`. The routes of the spec
@@ -168,6 +204,19 @@ reports `NotPublished` until the hub has written the entry for that ID.
 The routes from the hub are not part of the fragment that the spoke exports, so they need no
 fragment approval. The hub approves them from its own sites. Keep in `routes.lan` the network by
 which the hub reaches the spoke API: the hub must reach that API before it can write any route.
+
+**A new host behind the spoke gateway** is then one change, on the hub:
+
+1. Add the prefix to the hub's `TailnetSite`. The hub renders the approval and writes the route
+   into the spoke's ConfigMap with the same policy reconcile.
+2. Wait for `WorkloadCurrent=False/PodTemplateStale` on the spoke's gateway. The message names
+   the new route.
+3. Delete the gateway Pod, with `kubectl` or in the console. The new Pod advertises the route,
+   and the hub approves it with its next policy reconcile (at most 5 minutes).
+
+A prefix outside `routes.fromHub.allowed` stops at step 2: the gateway reports
+`HubRoutes=False/Rejected` and names the prefix. Widen `allowed` on the spoke then; that change
+is the spoke's consent.
 
 To stop, write the routes into `routes.lan` and remove `fromHub` in one change. Do this also
 before a rollback to a version without the field. The ConfigMap stays; delete it by hand.

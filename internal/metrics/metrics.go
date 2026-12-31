@@ -234,7 +234,7 @@ func reason(s string) string {
 		"WorkloadUpdateConflict", "WorkloadUpdateBlocked", "ServiceUpdateConflict", "ServiceUpdateBlocked", "PodCurrent", "PodTemplateStale", "HubMerged",
 		"Expired", "ExpiryPending", "TargetUnknown", "TargetOutsideSites", "NotPolicyWriter", "SourceNotAllowed",
 		"HubApprovalPending", "HubRefused", "ViaHub",
-		"Accepted", "NotPublished", "NoNode", "Invalid":
+		"Accepted", "NotPublished", "NoNode", "Invalid", "TooManyRoutes":
 		return s
 	default:
 		return "Other"

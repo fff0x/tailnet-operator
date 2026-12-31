@@ -23,6 +23,11 @@ approvedAt, pendingHash, pendingSince, pendingDelta{tagsAdded,…,routesRemoved}
 `Unknown` — nothing fetched) and `SpokeFragmentApproved` (`Auto`, `Approved`, `ApprovalPending` — a
 newer valid fetch waits for the annotation, `ApprovalStale` — the annotation names a hash that is no
 longer the pending one, `NothingApproved` — `Manual` spoke whose first fetch was never approved).
+A spoke with `routesConfigMap` also has `SpokeRoutesPublished` (`Published` / `Missing` — the
+spoke has no such ConfigMap / `Forbidden` — the kubeconfig may not read or update it /
+`Unreachable` — the fragment ConfigMap was not read, or the write failed / `TooManyRoutes` — a
+router would get more than 256 routes; nothing is written), which does not change `SpokesReady`
+([Routes from the hub](../how-to/site-network.md#let-the-hub-name-the-routes-of-a-spoke-gateway)).
 Events `SpokeFragmentAdopted` (Auto) and `SpokeFragmentApproved` (Manual) name the hash that went
 live. `hubKey` is the public key a spoke with `spec.hub` publishes, as the hub last read it; the
 annotation `tsunaro.io/spoke-keys` of the hub's `Tailnet` records which key the admins approved and,

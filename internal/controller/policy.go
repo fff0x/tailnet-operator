@@ -203,7 +203,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	}
 	// Fragments pulled from spoke clusters; each is validated and gated per spoke, an unreachable
 	// or invalid spoke keeps its last approved fragment.
-	spokeFrags, spokeStatuses, err := r.spokeFragments(ctx, &tn, []byte(base), in)
+	spokeFrags, spokeStatuses, err := r.spokeFragments(ctx, &tn, []byte(base), in, sites)
 	if err != nil {
 		return ctrl.Result{}, err
 	}

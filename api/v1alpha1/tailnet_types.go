@@ -254,6 +254,16 @@ type SpokeRef struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
 	ConfigMap string `json:"configMap,omitempty"`
+	// ConfigMap on the spoke, in the namespace of the fragment ConfigMap, into which this hub
+	// writes the routes of the spoke's routers under the key "routes": a JSON object from
+	// Headscale node ID to the prefixes of the TailnetSites that name the node in
+	// advertisedBy.nodes. A TailnetGateway on the spoke takes them with routes.fromHub. The spoke
+	// creates the ConfigMap and gives the kubeconfig get and update on it (chart value
+	// policy.fragmentReader.routeConfigMaps). Empty → the hub writes nothing.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
+	RoutesConfigMap string `json:"routesConfigMap,omitempty"`
 	// Glob patterns the spoke's own tags must match, e.g. ["tag:*-prod-2-*"]; tags already owned
 	// by the hub's base document are exempt. Empty → ["tag:*-<name>-*"].
 	// +optional
@@ -475,7 +485,8 @@ type SpokeStatus struct {
 	// as read with the last fetch. Empty when the spoke does not use the hub for them.
 	// +optional
 	HubKey string `json:"hubKey,omitempty"`
-	// Conditions: SpokeReachable, SpokeFragmentValid, SpokeFragmentApproved.
+	// Conditions: SpokeReachable, SpokeFragmentValid, SpokeFragmentApproved and, with
+	// routesConfigMap, SpokeRoutesPublished.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

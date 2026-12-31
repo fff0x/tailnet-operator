@@ -505,6 +505,17 @@ spec:
                           maxItems: 64
                           type: array
                           x-kubernetes-list-type: set
+                        routesConfigMap:
+                          description: |-
+                            ConfigMap on the spoke, in the namespace of the fragment ConfigMap, into which this hub
+                            writes the routes of the spoke's routers under the key "routes": a JSON object from
+                            Headscale node ID to the prefixes of the TailnetSites that name the node in
+                            advertisedBy.nodes. A TailnetGateway on the spoke takes them with routes.fromHub. The spoke
+                            creates the ConfigMap and gives the kubeconfig get and update on it (chart value
+                            policy.fragmentReader.routeConfigMaps). Empty → the hub writes nothing.
+                          maxLength: 253
+                          pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
+                          type: string
                         tagPatterns:
                           description: |-
                             Glob patterns the spoke's own tags must match, e.g. ["tag:*-prod-2-*"]; tags already owned
@@ -849,8 +860,9 @@ spec:
                         hub policy, and when it was adopted.
                       type: string
                     conditions:
-                      description: 'Conditions: SpokeReachable, SpokeFragmentValid,
-                        SpokeFragmentApproved.'
+                      description: |-
+                        Conditions: SpokeReachable, SpokeFragmentValid, SpokeFragmentApproved and, with
+                        routesConfigMap, SpokeRoutesPublished.
                       items:
                         description: Condition contains details for one aspect of
                           the current state of this API Resource.

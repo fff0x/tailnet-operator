@@ -19,6 +19,15 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   ([Site network](docs/how-to/site-network.md#let-the-hub-name-the-routes-of-a-spoke-gateway)).
 - Chart: `policy.fragmentReader.routeConfigMaps` names the ConfigMaps that the hub may read and
   update through the fragment kubeconfig. The default is an empty list, which adds no right.
+- `Tailnet`: with `policy.spokes[].routesConfigMap` the hub writes the routes of the spoke's
+  routers into that ConfigMap on the spoke. For each router that the spoke names, the document
+  holds the prefixes of every unblocked `TailnetSite` of the hub that names the router in
+  `advertisedBy.nodes`. A new host behind a spoke gateway is then one change, in the site on the
+  hub, and one Pod restart. The hub writes at each policy reconcile in which it reads the spoke's
+  fragment ConfigMap, only on a difference and without a wait for the release of the fragment.
+  The condition `SpokeRoutesPublished` in `status.spokes[]` reports the result (`Published`,
+  `Missing`, `Forbidden`, `Unreachable`, `TooManyRoutes`); it does not change `SpokesReady`, and a
+  failed write never stops the policy. Without the field nothing changes.
 
 ## [0.32.4] - 2026-12-30
 

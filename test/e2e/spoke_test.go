@@ -78,6 +78,91 @@ func spokeStatus(tn *tnv1.Tailnet, name string) *tnv1.SpokeStatus {
 	return nil
 }
 
+// A hub with routesConfigMap writes the routes of the spoke's routers through the same kubeconfig.
+// The rights the spoke's chart gives are enough: get and update on that one ConfigMap, no create.
+// Without update the hub reports Forbidden and the ConfigMap stays as it is.
+func TestHubPublishesSpokeRoutes(t *testing.T) {
+	ctx := testContext(t)
+	hs := startHeadscale(t, ctx, "v0.29.8", "database", false)
+	name := createTailnet(t, ctx, hs)
+	enablePolicy(t, ctx, name, `{"groups":{"group:ops":["ops@"]},"tagOwners":{"tag:fabric":["group:ops"]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.1:443"]}]}`, "Apply")
+	waitApplied(t, ctx, name, "192.0.2.1:443", hs)
+
+	// The spoke: its fragment ConfigMap names two routers, and its operator made the ConfigMap
+	// for the routes.
+	fragment := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name + "-prod-3-fragment", Namespace: namespace},
+		Data: map[string]string{"policy": `{}`, "routers": `["17","18"]`}}
+	routes := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name + "-prod-3-hub-routes", Namespace: namespace}}
+	kubeconfig, role := spokeReaderKubeconfig(t, ctx, name, fragment.Name)
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-prod-3-kubeconfig", Namespace: namespace},
+		Data: map[string][]byte{"kubeconfig": []byte(kubeconfig)}}
+	site := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: name + "-lan"}}
+	site.Spec.TailnetRef.Name = name
+	site.Spec.Owner = "e2e"
+	site.Spec.AdvertisedBy = tnv1.SiteAdvertiser{Tags: []string{"tag:fabric"}, Nodes: []string{"17"}}
+	site.Spec.Prefixes = []tnv1.GatewayPrefix{"198.51.100.0/24", "203.0.113.7/32"}
+	for _, obj := range []client.Object{fragment, routes, secret, site} {
+		if err := kube.Create(ctx, obj); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = kube.Delete(context.Background(), obj) })
+	}
+	t.Cleanup(func() {
+		for _, kind := range []string{"approved", "pending"} {
+			_ = kube.Delete(context.Background(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "prod-3-policy-fragment-" + kind, Namespace: namespace}})
+		}
+	})
+	grant := func(verbs ...string) {
+		t.Helper()
+		role.Rules = append(role.Rules[:1], rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"configmaps"}, ResourceNames: []string{routes.Name}, Verbs: verbs})
+		if err := kube.Update(ctx, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	published := func(reason string) func() bool {
+		return func() bool {
+			st := spokeStatus(getTailnet(t, ctx, name), "prod-3")
+			if st == nil {
+				return false
+			}
+			c := meta.FindStatusCondition(st.Conditions, "SpokeRoutesPublished")
+			return c != nil && c.Reason == reason
+		}
+	}
+	data := func() map[string]string {
+		t.Helper()
+		var cm corev1.ConfigMap
+		if err := kube.Get(ctx, client.ObjectKeyFromObject(routes), &cm); err != nil {
+			t.Fatal(err)
+		}
+		return cm.Data
+	}
+
+	grant("get")
+	updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) {
+		tn.Spec.Policy.Spokes = []tnv1.SpokeRef{{Name: "prod-3", KubeconfigSecretRef: tnv1.SpokeKubeconfigRef{Name: secret.Name},
+			ConfigMap: fragment.Name, RoutesConfigMap: routes.Name}}
+	})
+	eventually(t, ctx, "routes refused without update", published("Forbidden"))
+	if got := data(); len(got) != 0 {
+		t.Fatalf("routes written without the right: %v", got)
+	}
+
+	grant("get", "update")
+	// A spec change wakes the hub without waiting for the periodic requeue.
+	updateTailnet(t, ctx, name, func(tn *tnv1.Tailnet) { tn.Spec.Policy.Spokes[0].TagPatterns = []string{"tag:*-prod-3-*"} })
+	eventually(t, ctx, "routes published", published("Published"))
+	if got := data()["routes"]; got != `{"17":["198.51.100.0/24","203.0.113.7/32"],"18":[]}` {
+		t.Fatalf("routes = %s", got)
+	}
+	token := strings.TrimSpace(strings.Split(strings.Split(kubeconfig, "token: ")[1], "\n")[0])
+	for _, c := range spokeStatus(getTailnet(t, ctx, name), "prod-3").Conditions {
+		if strings.Contains(c.Message, token) {
+			t.Fatalf("token in status: %s", c.Message)
+		}
+	}
+}
+
 // A hub pulls a spoke's fragment through a kubeconfig scoped to that one ConfigMap and gates it:
 // Manual holds the first fetch as pending (nothing reaches Headscale), the approve annotation adopts
 // it, the merged policy carries the spoke's grant. With routes bound to nodes the spoke's router

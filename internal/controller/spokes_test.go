@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	clientscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -24,6 +26,7 @@ import (
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
 	"tsunaro.io/tailnet-operator/internal/broker"
+	"tsunaro.io/tailnet-operator/internal/gateway"
 	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
@@ -50,6 +53,40 @@ type spokeAPI struct {
 	hubKey   atomic.Pointer[string] // data key hubKey; absent while nil
 	code     atomic.Int32
 	sawToken atomic.Bool
+	// The ConfigMap prod-2-hub-routes: its data key routes (the ConfigMap is absent while nil),
+	// the status code of every answer for it unless 200, and the number of writes.
+	routes      atomic.Pointer[string]
+	routesCode  atomic.Int32
+	routeWrites atomic.Int32
+}
+
+// serveRoutes answers for the ConfigMap the hub writes the routes of the spoke's routers into.
+func (s *spokeAPI) serveRoutes(w http.ResponseWriter, r *http.Request) {
+	if c := int(s.routesCode.Load()); c != 200 {
+		w.WriteHeader(c)
+		_, _ = fmt.Fprintf(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","message":"server body with %s","code":%d}`, spokeToken, c)
+		return
+	}
+	cm := corev1.ConfigMap{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+		ObjectMeta: metav1.ObjectMeta{Name: "prod-2-hub-routes", Namespace: "tailnet-system", ResourceVersion: "1"}}
+	switch doc := s.routes.Load(); {
+	case doc == nil:
+		http.NotFound(w, r)
+		return
+	case r.Method == http.MethodPut:
+		// client-go sends core types as protobuf.
+		body, _ := io.ReadAll(r.Body)
+		if _, _, err := clientscheme.Codecs.UniversalDeserializer().Decode(body, nil, &cm); err != nil || cm.ResourceVersion != "1" {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		written := cm.Data["routes"]
+		s.routes.Store(&written)
+		s.routeWrites.Add(1)
+	case *doc != "":
+		cm.Data = map[string]string{"routes": *doc}
+	}
+	_ = json.NewEncoder(w).Encode(cm)
 }
 
 func newSpokeAPI(t *testing.T, body string) *spokeAPI {
@@ -57,6 +94,7 @@ func newSpokeAPI(t *testing.T, body string) *spokeAPI {
 	s := &spokeAPI{}
 	s.body.Store(&body)
 	s.code.Store(200)
+	s.routesCode.Store(200)
 	// TLS: client-go sends a bearer token over TLS only; a plain http spoke endpoint would be
 	// silently unauthenticated.
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +102,10 @@ func newSpokeAPI(t *testing.T, body string) *spokeAPI {
 			s.sawToken.Store(true)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/namespaces/tailnet-system/configmaps/prod-2-hub-routes" {
+			s.serveRoutes(w, r)
+			return
+		}
 		if r.URL.Path != "/api/v1/namespaces/tailnet-system/configmaps/prod-2-policy-fragment" {
 			http.NotFound(w, r)
 			return
@@ -599,6 +641,121 @@ func TestSpokeRoutersIgnoredByTag(t *testing.T) {
 	}
 	if r := condReasonOf(tn.Status.Conditions, "UnexpectedAdvertiser"); r != "TagBinding" {
 		t.Fatalf("UnexpectedAdvertiser = %s", r)
+	}
+}
+
+// The rule: with routesConfigMap the hub writes, for each router the spoke names, the prefixes of
+// its unblocked sites that name the router in advertisedBy.nodes, and an empty list for a router
+// without a site. It writes only on a difference, never fails the policy for it, and reports the
+// result per spoke without a change of SpokesReady.
+func TestSpokeRoutesPublished(t *testing.T) {
+	ctx := context.Background()
+	api := newSpokeAPI(t, prod2V1)
+	routers := `["7","9"]`
+	api.routers.Store(&routers)
+	h := newSpokeHarness(t, api, "Manual", "") // nothing is approved: the routes do not wait for it
+	hub := func(mutate func(*tnv1.Tailnet)) {
+		t.Helper()
+		var tn tnv1.Tailnet
+		if err := h.c.Get(ctx, types.NamespacedName{Name: "corp"}, &tn); err != nil {
+			t.Fatal(err)
+		}
+		mutate(&tn)
+		if err := h.c.Update(ctx, &tn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	site := func(name string, nodes []string, prefixes ...tnv1.GatewayPrefix) {
+		t.Helper()
+		s := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: tnv1.TailnetSiteSpec{
+			TailnetRef: tnv1.TailnetRef{Name: "corp"}, Prefixes: prefixes, AdvertisedBy: tnv1.SiteAdvertiser{Nodes: nodes}}}
+		if err := h.c.Create(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	published := func(tn tnv1.Tailnet, status metav1.ConditionStatus, reason string) *metav1.Condition {
+		t.Helper()
+		c := meta.FindStatusCondition(h.spoke(tn).Conditions, "SpokeRoutesPublished")
+		if c == nil || c.Status != status || c.Reason != reason || strings.Contains(c.Message, spokeToken) {
+			t.Fatalf("SpokeRoutesPublished = %+v, want %s/%s", c, status, reason)
+		}
+		return c
+	}
+	site("lan-a", []string{"7"}, "10.20.1.0/24", "10.20.0.5/32")
+	site("lan-b", []string{"7", "11"}, "10.30.0.0/24")
+	site("other", []string{"11"}, "10.40.0.0/24")
+	site("reserved", []string{"7"}, "100.64.9.0/24") // blocked: nothing of it is a route
+	hub(func(tn *tnv1.Tailnet) {
+		tn.Spec.ReservedNetworks = []tnv1.ReservedNetwork{{Name: "nodes", Prefixes: []tnv1.GatewayPrefix{"100.64.0.0/16"}}}
+	})
+
+	// Without the field the hub writes nothing and reports nothing.
+	empty := ""
+	api.routes.Store(&empty)
+	if c := meta.FindStatusCondition(h.spoke(h.reconcile()).Conditions, "SpokeRoutesPublished"); c != nil || api.routeWrites.Load() != 0 {
+		t.Fatalf("published without routesConfigMap: %+v, %d writes", c, api.routeWrites.Load())
+	}
+
+	hub(func(tn *tnv1.Tailnet) { tn.Spec.Policy.Spokes[0].RoutesConfigMap = "prod-2-hub-routes" })
+	tn := h.reconcile()
+	published(tn, metav1.ConditionTrue, "Published")
+	const want = `{"7":["10.20.0.5/32","10.20.1.0/24","10.30.0.0/24"],"9":[]}`
+	if got := *api.routes.Load(); got != want || api.routeWrites.Load() != 1 {
+		t.Fatalf("routes = %s after %d writes, want %s", got, api.routeWrites.Load(), want)
+	}
+	if r := condReasonOf(tn.Status.Conditions, "SpokesReady"); r != "ApprovalPending" {
+		t.Fatalf("SpokesReady = %s", r)
+	}
+	// The same document is not written again.
+	published(h.reconcile(), metav1.ConditionTrue, "Published")
+	if api.routeWrites.Load() != 1 {
+		t.Fatalf("%d writes for an unchanged document", api.routeWrites.Load())
+	}
+
+	// The spoke's reader may not write, or the spoke has no such ConfigMap: reported, the policy
+	// reconcile goes on.
+	api.routesCode.Store(403)
+	tn = h.reconcile()
+	if c := published(tn, metav1.ConditionFalse, "Forbidden"); !strings.Contains(c.Message, "HTTP 403") {
+		t.Fatalf("Forbidden message = %s", c.Message)
+	}
+	if r := condReasonOf(tn.Status.Conditions, "SpokesReady"); r != "ApprovalPending" || *h.written == "" {
+		t.Fatalf("a refused route write changed the policy reconcile: SpokesReady=%s written=%q", r, *h.written)
+	}
+	api.routesCode.Store(200)
+	api.routes.Store(nil)
+	published(h.reconcile(), metav1.ConditionFalse, "Missing")
+
+	// A router with more routes than a gateway takes: nothing is written, for no router.
+	api.routes.Store(&empty)
+	many := make([]tnv1.GatewayPrefix, gateway.MaxHubRoutes+1)
+	for i := range many {
+		many[i] = tnv1.GatewayPrefix(fmt.Sprintf("10.50.%d.%d/32", i/256, i%256))
+	}
+	site("many", []string{"9"}, many...)
+	if c := published(h.reconcile(), metav1.ConditionFalse, "TooManyRoutes"); !strings.Contains(c.Message, "router 9") || *api.routes.Load() != "" {
+		t.Fatalf("TooManyRoutes = %s, routes = %q", c.Message, *api.routes.Load())
+	}
+
+	// A spoke whose fragment ConfigMap is not read names no routers.
+	api.code.Store(500)
+	published(h.reconcile(), metav1.ConditionFalse, "Unreachable")
+	if api.routeWrites.Load() != 1 {
+		t.Fatalf("%d writes, want the first one only", api.routeWrites.Load())
+	}
+}
+
+func TestSpokeRoutesDoc(t *testing.T) {
+	byRouter := map[string][]string{"7": {"10.20.0.0/24"}}
+	for routers, want := range map[string]string{
+		`["7","8","7"]`: `{"7":["10.20.0.0/24"],"8":[]}`,
+		`[]`:            `{}`,
+		``:              `{}`,
+		`{"7":true}`:    `{}`,
+	} {
+		if got, _, _, err := spokeRoutesDoc(routers, byRouter); err != nil || got != want {
+			t.Errorf("routers %q: doc = %s, %v, want %s", routers, got, err, want)
+		}
 	}
 }
 

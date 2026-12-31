@@ -25,7 +25,9 @@ import (
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
 	"tsunaro.io/tailnet-operator/internal/broker"
+	"tsunaro.io/tailnet-operator/internal/gateway"
 	"tsunaro.io/tailnet-operator/internal/policy"
+	"tsunaro.io/tailnet-operator/internal/routes"
 )
 
 const (
@@ -53,11 +55,12 @@ const (
 // that is unreachable or sends an invalid fragment keeps its last approved fragment merged: a hub
 // never drops a spoke's live grants because of a transient failure. Only the caller's status write
 // persists statuses; this function writes the hub-side copies (approved/pending ConfigMaps).
-func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.Tailnet, base []byte, in policy.Inputs) ([]policy.Fragment, []tnv1.SpokeStatus, error) {
+func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.Tailnet, base []byte, in policy.Inputs, sites []tnv1.TailnetSite) ([]policy.Fragment, []tnv1.SpokeStatus, error) {
 	spokes := tn.Spec.Policy.Spokes
 	if err := r.pruneSpokeCopies(ctx, tn, spokes); err != nil {
 		return nil, nil, err
 	}
+	byRouter := routerRoutes(tn, sites)
 	now := metav1.Now()
 	var frags []policy.Fragment
 	var statuses []tnv1.SpokeStatus
@@ -83,15 +86,26 @@ func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.T
 			st.ApprovedHash, st.ApprovedAt = "", nil
 		}
 
-		fetched, hubKey, reachable, reason, msg := r.fetchSpokeFragment(ctx, sp, tn.Spec.Policy.NodeBinding())
+		fetched, data, reachable, reason, msg := r.fetchSpokeFragment(ctx, sp, tn.Spec.Policy.NodeBinding())
 		set("SpokeReachable", reachable, reason, msg)
 		if reachable {
 			// The key the spoke publishes now. A spoke that publishes none, or a text that is no
 			// key, gets no token; an unreachable spoke keeps the key the hub last read.
 			st.HubKey = ""
-			if broker.KeyID(hubKey) != "" {
+			if hubKey := data[hubKeyField]; broker.KeyID(hubKey) != "" {
 				st.HubKey = hubKey
 			}
+		}
+		// The routes of the spoke's routers do not wait for the fragment: the hub's own sites
+		// state them, and the spoke limits what its gateways take.
+		switch {
+		case sp.RoutesConfigMap == "":
+			meta.RemoveStatusCondition(&st.Conditions, "SpokeRoutesPublished")
+		case data == nil:
+			set("SpokeRoutesPublished", false, "Unreachable", "the fragment ConfigMap of the spoke was not read, so its routers are not known; nothing is written")
+		default:
+			ok, reason, msg := r.publishSpokeRoutes(ctx, sp, data[routersKey], byRouter)
+			set("SpokeRoutesPublished", ok, reason, msg)
 		}
 		valid := false
 		var fetchedHash string
@@ -261,17 +275,19 @@ func spokeFragmentLocation(sp *tnv1.SpokeRef, operatorNamespace string) (namespa
 }
 
 // fetchSpokeFragment reads the spoke's fragment ConfigMap with the kubeconfig from the operator
-// namespace, and with it the key the spoke publishes for the hub's broker (data key hubKey). With routers the spoke's router list (data key routers) becomes part of the fragment
+// namespace. data is what the ConfigMap holds next to the fragment (the key the spoke publishes
+// for the hub's broker, data key hubKey, and its router list, data key routers); it is nil when
+// the ConfigMap was not read. With routers the router list becomes part of the fragment
 // document: validated, hashed and approved with it. Messages never carry the kubeconfig or server error bodies — only our own words, the
 // HTTP status and the dial target.
-func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tnv1.SpokeRef, routers bool) (frag []byte, hubKey string, reachable bool, reason, msg string) {
+func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tnv1.SpokeRef, routers bool) (frag []byte, data map[string]string, reachable bool, reason, msg string) {
 	cfg, reason, msg := spokeAPIConfig(ctx, r.Client, r.OperatorNamespace, "spoke-fragment", sp)
 	if cfg == nil {
-		return nil, "", false, reason, msg
+		return nil, nil, false, reason, msg
 	}
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		return nil, "", false, "KubeconfigInvalid", "kubeconfig yields no client"
+		return nil, nil, false, "KubeconfigInvalid", "kubeconfig yields no client"
 	}
 	ns, name := spokeFragmentLocation(sp, r.OperatorNamespace)
 	ctx, cancel := context.WithTimeout(ctx, spokeFetchTimeout)
@@ -280,21 +296,108 @@ func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tn
 	switch {
 	case err == nil:
 	case apierrors.IsNotFound(err):
-		return nil, "", true, "FragmentMissing", fmt.Sprintf("ConfigMap %s/%s not found on the spoke", ns, name)
+		return nil, nil, true, "FragmentMissing", fmt.Sprintf("ConfigMap %s/%s not found on the spoke", ns, name)
 	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
-		return nil, "", false, "Forbidden", fmt.Sprintf("spoke API server answered %s for ConfigMap %s/%s; check the reader ServiceAccount and token", statusOnly(err), ns, name)
+		return nil, nil, false, "Forbidden", fmt.Sprintf("spoke API server answered %s for ConfigMap %s/%s; check the reader ServiceAccount and token", statusOnly(err), ns, name)
 	default:
-		return nil, "", false, "Unreachable", fmt.Sprintf("spoke API server %s: %s", cfg.Host, statusOnly(err))
+		return nil, nil, false, "Unreachable", fmt.Sprintf("spoke API server %s: %s", cfg.Host, statusOnly(err))
 	}
-	data, ok := cm.Data[policyKey]
+	data = cm.Data
+	if data == nil {
+		data = map[string]string{}
+	}
+	doc, ok := data[policyKey]
 	if !ok {
-		return nil, cm.Data[hubKeyField], true, "FragmentMissing", fmt.Sprintf("ConfigMap %s/%s has no key %q", ns, name, policyKey)
+		return nil, data, true, "FragmentMissing", fmt.Sprintf("ConfigMap %s/%s has no key %q", ns, name, policyKey)
 	}
-	frag = []byte(data)
-	if list, ok := cm.Data[routersKey]; ok && routers {
+	frag = []byte(doc)
+	if list, ok := data[routersKey]; ok && routers {
 		frag = policy.WithRouters(frag, list)
 	}
-	return frag, cm.Data[hubKeyField], true, "Reachable", fmt.Sprintf("ConfigMap %s/%s read", ns, name)
+	return frag, data, true, "Reachable", fmt.Sprintf("ConfigMap %s/%s read", ns, name)
+}
+
+// routerRoutes returns the routes this hub states per router: for each Headscale node ID that
+// an unblocked site of tn names in advertisedBy.nodes, the prefixes of those sites, sorted.
+func routerRoutes(tn *tnv1.Tailnet, sites []tnv1.TailnetSite) map[string][]string {
+	rs, reserved := registryInputs(tn, sites)
+	out := map[string][]string{}
+	for _, shipped := range routes.Build(rs, reserved, nil).Shipped {
+		for _, s := range sites {
+			if s.Name != shipped.Name {
+				continue
+			}
+			for _, id := range s.Spec.AdvertisedBy.Nodes {
+				out[id] = append(out[id], shipped.Prefixes...)
+			}
+		}
+	}
+	for id := range out {
+		slices.Sort(out[id])
+		out[id] = slices.Compact(out[id])
+	}
+	return out
+}
+
+// spokeRoutesDoc is the document a spoke gateway reads with routes.fromHub: for each router the
+// spoke names (routers, a JSON list of node IDs) the routes of byRouter, an empty list for a
+// router without one. It returns the number of routers and of routes, and an error when a router
+// would get more routes than a gateway takes.
+func spokeRoutesDoc(routers string, byRouter map[string][]string) (string, int, int, error) {
+	var ids []string
+	_ = json.Unmarshal([]byte(routers), &ids) // no list, no routers: the document is empty
+	doc, total := make(map[string][]string, len(ids)), 0
+	for _, id := range ids {
+		list := byRouter[id]
+		if len(list) > gateway.MaxHubRoutes {
+			return "", 0, 0, fmt.Errorf("router %s would get %d routes, more than the %d a gateway takes; nothing is written", id, len(list), gateway.MaxHubRoutes)
+		}
+		doc[id] = append([]string{}, list...)
+		total += len(list)
+	}
+	out, err := json.Marshal(doc)
+	return string(out), len(doc), total, err
+}
+
+// publishSpokeRoutes writes the routes of the spoke's routers into the routes ConfigMap on the
+// spoke, and only when the document there differs. It returns a condition, never an error: the
+// routes of a spoke must not stop the policy of the hub.
+func (r *TailnetPolicyReconciler) publishSpokeRoutes(ctx context.Context, sp *tnv1.SpokeRef, routers string, byRouter map[string][]string) (ok bool, reason, msg string) {
+	doc, nodes, total, err := spokeRoutesDoc(routers, byRouter)
+	if err != nil {
+		return false, "TooManyRoutes", err.Error()
+	}
+	cfg, reason, msg := spokeAPIConfig(ctx, r.Client, r.OperatorNamespace, "spoke-routes", sp)
+	if cfg == nil {
+		return false, "Unreachable", reason + ": " + msg
+	}
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return false, "Unreachable", "kubeconfig yields no client"
+	}
+	ns, _ := spokeFragmentLocation(sp, r.OperatorNamespace)
+	ctx, cancel := context.WithTimeout(ctx, spokeFetchTimeout)
+	defer cancel()
+	cm, err := cs.CoreV1().ConfigMaps(ns).Get(ctx, sp.RoutesConfigMap, metav1.GetOptions{})
+	if err == nil && cm.Data[gateway.HubRoutesKey] != doc {
+		if cm.Data == nil {
+			cm.Data = map[string]string{}
+		}
+		cm.Data[gateway.HubRoutesKey] = doc
+		// The update carries the resourceVersion just read: a concurrent writer wins, and the next
+		// reconcile writes again.
+		_, err = cs.CoreV1().ConfigMaps(ns).Update(ctx, cm, metav1.UpdateOptions{FieldManager: fieldOwner})
+	}
+	switch {
+	case err == nil:
+		return true, "Published", fmt.Sprintf("ConfigMap %s/%s on the spoke holds %d routes for %d routers", ns, sp.RoutesConfigMap, total, nodes)
+	case apierrors.IsNotFound(err):
+		return false, "Missing", fmt.Sprintf("ConfigMap %s/%s not found on the spoke; a TailnetGateway there with routes.fromHub creates it", ns, sp.RoutesConfigMap)
+	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
+		return false, "Forbidden", fmt.Sprintf("spoke API server answered %s for ConfigMap %s/%s; name it in policy.fragmentReader.routeConfigMaps of the spoke's chart", statusOnly(err), ns, sp.RoutesConfigMap)
+	default:
+		return false, "Unreachable", fmt.Sprintf("spoke API server %s: %s", cfg.Host, statusOnly(err))
+	}
 }
 
 // statusOnly reduces a client-go error to its HTTP status or transport class; server bodies and
