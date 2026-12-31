@@ -203,7 +203,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	}
 	// Fragments pulled from spoke clusters; each is validated and gated per spoke, an unreachable
 	// or invalid spoke keeps its last approved fragment.
-	spokeFrags, spokeStatuses, err := r.spokeFragments(ctx, &tn, []byte(base), in, sites)
+	spokeFrags, spokeStatuses, err := r.spokeFragments(ctx, &tn, []byte(base), in)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -876,7 +876,16 @@ func (r *TailnetPolicyReconciler) collect(ctx context.Context, tn *tnv1.Tailnet)
 	rs, reserved := registryInputs(tn, bound)
 	reg := routes.Build(rs, reserved, nil) // blocking does not depend on live nodes
 	for _, s := range reg.Shipped {
-		in.Sites = append(in.Sites, policy.Site{Prefixes: s.Prefixes, Approvers: s.Tags})
+		site := policy.Site{Prefixes: s.Prefixes, Approvers: s.Tags}
+		for i := range bound {
+			if bound[i].Name == s.Name {
+				// The egress targets inside the site are routes of the site, not prefixes of it:
+				// the registry above neither checks nor counts them.
+				site.Prefixes = append(slices.Clone(s.Prefixes), siteEgressRoutes(&bound[i], r.OperatorNamespace, egs.Items)...)
+				site.Routers = bound[i].Spec.AdvertisedBy.Nodes
+			}
+		}
+		in.Sites = append(in.Sites, site)
 	}
 	for name, st := range reg.States {
 		if st.Blocked != nil {

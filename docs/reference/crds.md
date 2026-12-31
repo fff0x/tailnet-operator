@@ -480,6 +480,7 @@ TailnetSiteSpec declares a remote network (a branch, a management net, a single 
 | `advertisedBy.nodes[]` | []string | no | Headscale node IDs of routers the operator does not manage. They matter only where the Tailnet sets policy.routeBinding: Node: a node listed here counts as a known router of the whole Tailnet; which prefixes it gets is still decided by its tags. Items ≤ 16. |
 | `advertisedBy.tags[]` | []string | no | Items ≤ 16. |
 | `description` | string | no | Max length 253. |
+| `egressTargetsWithin[]` | []string | no | Networks whose egress targets belong to this site. Each IP target of a TailnetEgress of the same Tailnet in the operator namespace that lies inside one of them is a host route of the site: the operator renders its approval for the site's advertisers, and a hub with policy.spokes[].routesConfigMap names it to the site's routers. Such a route is not a prefix of the site: it takes no part in the overlap check, in routesAdvertised or in routesApproved. Name networks that the site does not route as a whole. Items ≤ 16. |
 | `owner` | string | yes | Team or person accountable for the network; named in conflict messages. Max length 63. |
 | `prefixes[]` | []string | yes | Prefixes of the site. A /32 is a single host. Overlap with Tailnet.spec.reservedNetworks or with an older TailnetSite blocks this CR (RouteConflict); nothing is rendered for it. Items 1–64. |
 | `tailnetRef` | object | yes | TailnetRef selects a cluster-scoped Tailnet by name. |

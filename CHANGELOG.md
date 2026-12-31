@@ -28,6 +28,14 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   The condition `SpokeRoutesPublished` in `status.spokes[]` reports the result (`Published`,
   `Missing`, `Forbidden`, `Unreachable`, `TooManyRoutes`); it does not change `SpokesReady`, and a
   failed write never stops the policy. Without the field nothing changes.
+- `TailnetSite`: `spec.egressTargetsWithin` names up to 16 networks whose egress targets belong
+  to the site. Each IP target of a `TailnetEgress` of the same `Tailnet` in the operator
+  namespace inside one of them is a host route of the site: the operator renders its approval
+  for the site's advertisers, and a hub with `routesConfigMap` names it to the site's routers. A
+  new `TailnetEgress` on the hub for a host behind a spoke gateway then needs no prefix in a
+  site and no change on the spoke. Such a route is not a prefix of the site: the overlap check
+  and the conditions `Advertised` and `Approved` do not count it. Without the field nothing
+  changes ([Site network](docs/how-to/site-network.md#egress-targets-inside-a-site)).
 
 ## [0.32.4] - 2026-12-30
 

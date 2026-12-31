@@ -36,6 +36,16 @@ type TailnetSiteSpec struct {
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=set
 	Prefixes []GatewayPrefix `json:"prefixes"`
+	// Networks whose egress targets belong to this site. Each IP target of a TailnetEgress of
+	// the same Tailnet in the operator namespace that lies inside one of them is a host route of
+	// the site: the operator renders its approval for the site's advertisers, and a hub with
+	// policy.spokes[].routesConfigMap names it to the site's routers. Such a route is not a
+	// prefix of the site: it takes no part in the overlap check, in routesAdvertised or in
+	// routesApproved. Name networks that the site does not route as a whole.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=set
+	EgressTargetsWithin []GatewayPrefix `json:"egressTargetsWithin,omitempty"`
 	// +optional
 	AdvertisedBy SiteAdvertiser `json:"advertisedBy,omitempty"`
 	// Team or person accountable for the network; named in conflict messages.

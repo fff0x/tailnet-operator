@@ -64,6 +64,9 @@ type Gateway struct {
 type Site struct {
 	Prefixes  []string
 	Approvers []string
+	// Routers are the Headscale node IDs the site names as its routers. The render does not use
+	// them; a hub tells these routers the prefixes above.
+	Routers []string
 }
 
 // Grant is one TailnetGrant the controller found valid and unexpired: who may reach a tag or

@@ -1746,6 +1746,11 @@ func (in *TailnetSiteSpec) DeepCopyInto(out *TailnetSiteSpec) {
 		*out = make([]GatewayPrefix, len(*in))
 		copy(*out, *in)
 	}
+	if in.EgressTargetsWithin != nil {
+		in, out := &in.EgressTargetsWithin, &out.EgressTargetsWithin
+		*out = make([]GatewayPrefix, len(*in))
+		copy(*out, *in)
+	}
 	in.AdvertisedBy.DeepCopyInto(&out.AdvertisedBy)
 }
 

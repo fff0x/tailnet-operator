@@ -27,7 +27,6 @@ import (
 	"tsunaro.io/tailnet-operator/internal/broker"
 	"tsunaro.io/tailnet-operator/internal/gateway"
 	"tsunaro.io/tailnet-operator/internal/policy"
-	"tsunaro.io/tailnet-operator/internal/routes"
 )
 
 const (
@@ -55,12 +54,12 @@ const (
 // that is unreachable or sends an invalid fragment keeps its last approved fragment merged: a hub
 // never drops a spoke's live grants because of a transient failure. Only the caller's status write
 // persists statuses; this function writes the hub-side copies (approved/pending ConfigMaps).
-func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.Tailnet, base []byte, in policy.Inputs, sites []tnv1.TailnetSite) ([]policy.Fragment, []tnv1.SpokeStatus, error) {
+func (r *TailnetPolicyReconciler) spokeFragments(ctx context.Context, tn *tnv1.Tailnet, base []byte, in policy.Inputs) ([]policy.Fragment, []tnv1.SpokeStatus, error) {
 	spokes := tn.Spec.Policy.Spokes
 	if err := r.pruneSpokeCopies(ctx, tn, spokes); err != nil {
 		return nil, nil, err
 	}
-	byRouter := routerRoutes(tn, sites)
+	byRouter := routerRoutes(in.Sites)
 	now := metav1.Now()
 	var frags []policy.Fragment
 	var statuses []tnv1.SpokeStatus
@@ -318,18 +317,14 @@ func (r *TailnetPolicyReconciler) fetchSpokeFragment(ctx context.Context, sp *tn
 }
 
 // routerRoutes returns the routes this hub states per router: for each Headscale node ID that
-// an unblocked site of tn names in advertisedBy.nodes, the prefixes of those sites, sorted.
-func routerRoutes(tn *tnv1.Tailnet, sites []tnv1.TailnetSite) map[string][]string {
-	rs, reserved := registryInputs(tn, sites)
+// an unblocked site names in advertisedBy.nodes, the routes of those sites, sorted. These are
+// the routes the policy approves for the site, so a router is never told a route that the hub
+// does not approve.
+func routerRoutes(sites []policy.Site) map[string][]string {
 	out := map[string][]string{}
-	for _, shipped := range routes.Build(rs, reserved, nil).Shipped {
-		for _, s := range sites {
-			if s.Name != shipped.Name {
-				continue
-			}
-			for _, id := range s.Spec.AdvertisedBy.Nodes {
-				out[id] = append(out[id], shipped.Prefixes...)
-			}
+	for _, s := range sites {
+		for _, id := range s.Routers {
+			out[id] = append(out[id], s.Prefixes...)
 		}
 	}
 	for id := range out {

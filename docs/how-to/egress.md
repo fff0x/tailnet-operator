@@ -46,6 +46,12 @@ Not `READY`? Read the reason of the target, then the condition:
 | `ProbeFailed` | the operator could not scrape the agent (`/status`, `/targets`) | agent pod down, or a NetworkPolicy between operator and agent — the other reasons are unknown until this is fixed |
 | `TargetsReachable=False` | TCP to the host fails (`dial …: context deadline exceeded` in the agent log) | site firewall: router address → target port; host down |
 
+**A target behind a router in another cluster.** When the router is a `TailnetGateway` on a
+spoke, the host route of the target must be a route of that gateway. A `TailnetSite` on the hub
+with `egressTargetsWithin` makes each such target a route of the site. The hub then approves the
+route for the site's router and names it to the gateway, so a new target needs no change on the
+spoke ([Site network](site-network.md#egress-targets-inside-a-site)).
+
 Isolation check — a pod in a *foreign* namespace must time out:
 
 ```sh

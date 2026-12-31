@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -206,7 +207,7 @@ func newSpokeHarness(t *testing.T, api *spokeAPI, approval string, server string
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: workingSecretName("corp"), Namespace: "operator"}, Data: map[string][]byte{apiKeyData: []byte("key")}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "prod-2-kubeconfig", Namespace: "operator"}, Data: map[string][]byte{"kubeconfig": []byte(api.kubeconfig(server))}},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(tn).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(tn, &tnv1.TailnetSite{}).Build()
 	ev := record.NewFakeRecorder(16)
 	return &spokeHarness{t: t, c: c, written: &written, events: ev, nodes: &nodes, approved: &approved,
 		r: &TailnetPolicyReconciler{Client: c, Scheme: s, OperatorNamespace: "operator", Recorder: ev}}
@@ -742,6 +743,118 @@ func TestSpokeRoutesPublished(t *testing.T) {
 	published(h.reconcile(), metav1.ConditionFalse, "Unreachable")
 	if api.routeWrites.Load() != 1 {
 		t.Fatalf("%d writes, want the first one only", api.routeWrites.Load())
+	}
+}
+
+// The rule: an IP target of a TailnetEgress of the Tailnet that lies inside egressTargetsWithin
+// of an unblocked site is a host route of that site. The policy approves it for the site's
+// advertisers and the hub names it to the site's routers. It is no prefix of the site.
+func TestSiteEgressTargets(t *testing.T) {
+	ctx := context.Background()
+	api := newSpokeAPI(t, prod2V1)
+	routers, empty := `["7"]`, ""
+	api.routers.Store(&routers)
+	api.routes.Store(&empty)
+	h := newSpokeHarness(t, api, "Auto", "")
+	var tn tnv1.Tailnet
+	if err := h.c.Get(ctx, types.NamespacedName{Name: "corp"}, &tn); err != nil {
+		t.Fatal(err)
+	}
+	tn.Spec.Policy.Spokes[0].RoutesConfigMap = "prod-2-hub-routes"
+	tn.Spec.ReservedNetworks = []tnv1.ReservedNetwork{{Name: "nodes", Prefixes: []tnv1.GatewayPrefix{"100.64.0.0/16"}}}
+	lan := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: "lan"}, Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "corp"},
+		Prefixes: []tnv1.GatewayPrefix{"10.20.1.0/24"}, EgressTargetsWithin: []tnv1.GatewayPrefix{"10.60.0.0/16"},
+		AdvertisedBy: tnv1.SiteAdvertiser{Tags: []string{"tag:gw-site"}, Nodes: []string{"7"}}}}
+	blocked := lan.DeepCopy()
+	blocked.Name, blocked.Spec.Prefixes, blocked.Spec.EgressTargetsWithin = "reserved", []tnv1.GatewayPrefix{"100.64.9.0/24"}, []tnv1.GatewayPrefix{"10.70.0.0/16"}
+	egress := &tnv1.TailnetEgress{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "operator"}, Spec: tnv1.TailnetEgressSpec{
+		TailnetRef: tnv1.TailnetRef{Name: "corp"}, Targets: []tnv1.Target{
+			{Name: "inside", Address: "10.60.0.5", Port: 5432}, {Name: "outside", Address: "10.61.0.5", Port: 5432},
+			{Name: "named", Address: "db.example.com", Port: 5432}, {Name: "blocked", Address: "10.70.0.5", Port: 5432}}}}
+	if err := h.c.Update(ctx, &tn); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []client.Object{lan, blocked, egress} {
+		if err := h.c.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approvers := func() map[string][]string {
+		t.Helper()
+		var doc struct {
+			AutoApprovers struct {
+				Routes map[string][]string `json:"routes"`
+			} `json:"autoApprovers"`
+		}
+		if err := json.Unmarshal([]byte(*h.written), &doc); err != nil {
+			t.Fatalf("policy written = %q: %v", *h.written, err)
+		}
+		return doc.AutoApprovers.Routes
+	}
+
+	// The site's router offers the prefix, the target inside the site and the target outside it.
+	*h.nodes = `{"nodes":[{"id":"7","givenName":"gw-site","tags":["tag:gw-site"],"availableRoutes":["10.20.1.0/24","10.60.0.5/32","10.61.0.5/32"]}]}`
+
+	h.reconcile()
+	got := approvers()
+	if !slices.Contains(got["10.60.0.5/32"], "tag:gw-site") || !slices.Contains(got["10.20.1.0/24"], "tag:gw-site") {
+		t.Fatalf("the site's advertiser does not approve the target inside the site: %v", got)
+	}
+	if want := []string{"7=10.20.1.0/24,10.60.0.5/32"}; !slices.Equal(*h.approved, want) {
+		t.Fatalf("approved = %v, want %v", *h.approved, want)
+	}
+	// The target is no prefix of the site: the site counts its one prefix.
+	var site tnv1.TailnetSite
+	if err := h.c.Get(ctx, types.NamespacedName{Name: "lan"}, &site); err != nil {
+		t.Fatal(err)
+	}
+	if c := meta.FindStatusCondition(site.Status.Conditions, "Advertised"); c == nil || c.Message != "all 1 prefixes" || !slices.Equal(site.Status.RoutesAdvertised, []string{"10.20.1.0/24"}) {
+		t.Fatalf("site status = %+v", site.Status)
+	}
+	for _, route := range []string{"10.61.0.5/32", "10.70.0.5/32"} {
+		if slices.Contains(got[route], "tag:gw-site") || !slices.Contains(got[route], "tag:fabric") {
+			t.Fatalf("%s: approvers = %v, want the route approvers of the Tailnet only", route, got[route])
+		}
+	}
+	if doc := *api.routes.Load(); doc != `{"7":["10.20.1.0/24","10.60.0.5/32"]}` {
+		t.Fatalf("routes = %s", doc)
+	}
+
+	// The egress goes: so does the route, for the policy and for the router.
+	if err := h.c.Delete(ctx, egress); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile()
+	if got := approvers(); len(got["10.60.0.5/32"]) != 0 || *api.routes.Load() != `{"7":["10.20.1.0/24"]}` {
+		t.Fatalf("after the egress: approvers = %v, routes = %s", got["10.60.0.5/32"], *api.routes.Load())
+	}
+}
+
+func TestSiteEgressRoutes(t *testing.T) {
+	site := &tnv1.TailnetSite{Spec: tnv1.TailnetSiteSpec{TailnetRef: tnv1.TailnetRef{Name: "corp"},
+		Prefixes: []tnv1.GatewayPrefix{"10.20.1.0/24", "10.60.0.9/32"}, EgressTargetsWithin: []tnv1.GatewayPrefix{"10.60.0.0/16", "fd00:60::/64"}}}
+	egress := func(namespace, tailnet string, addresses ...string) tnv1.TailnetEgress {
+		eg := tnv1.TailnetEgress{ObjectMeta: metav1.ObjectMeta{Name: "eg", Namespace: namespace}, Spec: tnv1.TailnetEgressSpec{TailnetRef: tnv1.TailnetRef{Name: tailnet}}}
+		for _, a := range addresses {
+			eg.Spec.Targets = append(eg.Spec.Targets, tnv1.Target{Name: "t", Address: a, Port: 443})
+		}
+		return eg
+	}
+	deleting := egress("operator", "corp", "10.60.0.4")
+	deleting.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
+	got := siteEgressRoutes(site, "operator", []tnv1.TailnetEgress{
+		egress("operator", "corp", "10.60.0.5", "10.61.0.5", "db.example.com", "10.60.0.9", "fd00:60::5", "10.60.0.5"),
+		egress("operator", "other", "10.60.0.6"), egress("tenant", "corp", "10.60.0.7"), deleting,
+		egress("operator", "corp", "10.60.0.8"),
+	})
+	// Not: outside the networks, a name, a prefix of the site, a duplicate, another Tailnet,
+	// another namespace, an egress that is going.
+	if want := []string{"10.60.0.5/32", "fd00:60::5/128", "10.60.0.8/32"}; !slices.Equal(got, want) {
+		t.Fatalf("routes = %v, want %v", got, want)
+	}
+	site.Spec.EgressTargetsWithin = nil
+	if got := siteEgressRoutes(site, "operator", []tnv1.TailnetEgress{egress("operator", "corp", "10.60.0.5")}); len(got) != 0 {
+		t.Fatalf("routes without the field = %v", got)
 	}
 }
 

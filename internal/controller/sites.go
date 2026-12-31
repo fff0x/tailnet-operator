@@ -46,6 +46,36 @@ func registryInputs(tn *tnv1.Tailnet, sites []tnv1.TailnetSite) ([]routes.Site, 
 	return rs, reserved
 }
 
+// siteEgressRoutes returns the host routes a site takes from egressTargetsWithin: each IP target
+// of a non-deleting TailnetEgress of the site's Tailnet in namespace that lies inside one of
+// those networks and is not a prefix of the site already. The order follows egresses. A target
+// by name has no route. The gateways plan the same egresses (gateway.SpecRouteInputs).
+func siteEgressRoutes(s *tnv1.TailnetSite, namespace string, egresses []tnv1.TailnetEgress) []string {
+	var within []netip.Prefix
+	for _, p := range s.Spec.EgressTargetsWithin {
+		if prefix, err := netip.ParsePrefix(string(p)); err == nil {
+			within = append(within, prefix)
+		}
+	}
+	var out []string
+	for _, eg := range egresses {
+		if len(within) == 0 || eg.Namespace != namespace || eg.Spec.TailnetRef.Name != s.Spec.TailnetRef.Name || !eg.DeletionTimestamp.IsZero() {
+			continue
+		}
+		for _, t := range eg.Spec.Targets {
+			addr, err := netip.ParseAddr(t.Address)
+			if err != nil || !slices.ContainsFunc(within, func(p netip.Prefix) bool { return p.Contains(addr) }) {
+				continue
+			}
+			route := netip.PrefixFrom(addr, addr.BitLen()).String()
+			if !slices.Contains(out, route) && !slices.Contains(s.Spec.Prefixes, tnv1.GatewayPrefix(route)) {
+				out = append(out, route)
+			}
+		}
+	}
+	return out
+}
+
 // registryNodes projects the control server's node list onto what the registry needs.
 func registryNodes(nodes []headscale.Node) []routes.Node {
 	out := make([]routes.Node, 0, len(nodes))

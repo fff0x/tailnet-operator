@@ -90,6 +90,32 @@ spec:
               description:
                 maxLength: 253
                 type: string
+              egressTargetsWithin:
+                description: |-
+                  Networks whose egress targets belong to this site. Each IP target of a TailnetEgress of
+                  the same Tailnet in the operator namespace that lies inside one of them is a host route of
+                  the site: the operator renders its approval for the site's advertisers, and a hub with
+                  policy.spokes[].routesConfigMap names it to the site's routers. Such a route is not a
+                  prefix of the site: it takes no part in the overlap check, in routesAdvertised or in
+                  routesApproved. Name networks that the site does not route as a whole.
+                items:
+                  description: |-
+                    GatewayPrefix is a canonical, non-default subnet route. Network ownership and
+                    reachability still require runtime validation against the selected Tailnet.
+                  maxLength: 49
+                  type: string
+                  x-kubernetes-validations:
+                  - message: route must be a canonical masked non-default CIDR
+                    rule: isCIDR(self) && cidr(self).prefixLength() > 0 && string(cidr(self).masked())
+                      == self
+                  - message: route must not overlap unspecified loopback or multicast
+                      ranges or use mapped IPv4
+                    rule: isCIDR(self) && !self.startsWith('::ffff:') && ['0.0.0.0/32',
+                      '127.0.0.0/8', '224.0.0.0/4', '::/128', '::1/128', 'ff00::/8'].all(r,
+                      !cidr(self).containsIP(cidr(r).ip()) && !cidr(r).containsCIDR(cidr(self)))
+                maxItems: 16
+                type: array
+                x-kubernetes-list-type: set
               owner:
                 description: Team or person accountable for the network; named in
                   conflict messages.

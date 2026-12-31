@@ -110,6 +110,11 @@ router, and its tags decide which prefixes it gets. A router that registers agai
 ID; replace the entry then. [Policy § Bind route approval to nodes](policy.md#bind-route-approval-to-nodes)
 has the order for the change.
 
+Migrating existing `autoApprovers` lines: create the sites, keep the old entries until
+`renderedHash` equals today's live policy (the render is a set union, so the document does not
+change), then delete the base lines in Git. Rollback is deleting the `TailnetSite` CRs — approvals
+already granted stay, because the operator never de-approves.
+
 ## Let the hub name the routes of a spoke gateway
 
 *The router of a hub site is a `TailnetGateway` in another cluster. Each new host is then two
@@ -221,7 +226,34 @@ is the spoke's consent.
 To stop, write the routes into `routes.lan` and remove `fromHub` in one change. Do this also
 before a rollback to a version without the field. The ConfigMap stays; delete it by hand.
 
-Migrating existing `autoApprovers` lines: create the sites, keep the old entries until
-`renderedHash` equals today's live policy (the render is a set union, so the document does not
-change), then delete the base lines in Git. Rollback is deleting the `TailnetSite` CRs — approvals
-already granted stay, because the operator never de-approves.
+### Egress targets inside a site
+
+*The hub has `TailnetEgress` objects for single hosts behind that gateway. Each target is a host
+route that the gateway must advertise, so each new egress was one more prefix in a site.*
+
+```yaml
+# Hub: TailnetSite
+spec:
+  prefixes: [10.0.103.0/24]
+  egressTargetsWithin: [10.0.60.0/24]   # 0 to 16 networks
+  advertisedBy:
+    tags: [tag:fabric]
+    nodes: ["17"]
+```
+
+Each IP target of a `TailnetEgress` of the same `Tailnet` in the operator namespace that lies
+inside one of these networks is a host route of the site (`10.0.60.215` gives `10.0.60.215/32`).
+The operator renders the approval of the route for the site's advertisers, and a hub with
+`routesConfigMap` names the route to the site's routers. When the egress goes, the route goes
+from the rendered policy and from the list; the gateway Pod keeps it until its next restart, and
+an approval that Headscale holds stays. A target by name has no route.
+
+Such a route is not a prefix of the site. It takes no part in the overlap check with reserved
+networks and older sites, and `Advertised`, `Approved`, `routesAdvertised` and `routesApproved`
+count the prefixes of `spec.prefixes` only. The `TailnetEgress` reports whether its route is
+advertised and approved (`status.targets[].reason`). A `TailnetGrant` can name such a host as a
+target, as it can name a host inside a prefix of the site.
+
+Name networks that the site does not route as a whole. A target inside a prefix of the site
+adds a host route that the prefix covers already, and each new egress then marks the gateway Pod
+`PodTemplateStale`.
