@@ -87,6 +87,11 @@ func (r *TailnetGatewayReconciler) reconcileFresh(ctx context.Context, req ctrl.
 		// Not observed, not removed: an absent condition is indistinguishable from a never-reconciled CR.
 		meta.SetStatusCondition(&g.Status.Conditions, metav1.Condition{Type: "WorkloadCurrent", Status: metav1.ConditionUnknown, Reason: reason, Message: message, ObservedGeneration: g.Generation})
 	}
+	if hub := r.hubRoutes(ctx, g); hub != nil {
+		meta.SetStatusCondition(&g.Status.Conditions, *hub)
+	} else {
+		meta.RemoveStatusCondition(&g.Status.Conditions, "HubRoutes")
+	}
 	if observation.Completed {
 		meta.SetStatusCondition(&g.Status.Conditions, serviceReady(g, observation))
 	} else {
@@ -215,10 +220,52 @@ func (r *TailnetGatewayReconciler) reconcileEgressPolicy(ctx context.Context, g 
 	}
 }
 
+// hubRoutes reports what the gateway does with the routes its hub names (routes.fromHub), nil
+// without the field. It creates the ConfigMap the hub writes when that is missing, empty, and
+// never deletes it: the hub can change a ConfigMap by name but cannot create one.
+func (r *TailnetGatewayReconciler) hubRoutes(ctx context.Context, g *tnv1.TailnetGateway) *metav1.Condition {
+	from := g.Spec.Routes.FromHub
+	if from == nil {
+		return nil
+	}
+	c := &metav1.Condition{Type: "HubRoutes", Status: metav1.ConditionFalse, ObservedGeneration: g.Generation}
+	if g.Status.NodeID == "" {
+		c.Status, c.Reason, c.Message = metav1.ConditionUnknown, "NoNode", "The gateway has no node yet; the routes from the hub follow once it is registered."
+		return c
+	}
+	name := string(from.ConfigMap)
+	hub, err := gateway.ReadHubRoutes(ctx, r.RuntimeClient, r.OperatorNamespace, g)
+	if errors.Is(err, gateway.ErrHubRoutesMissing) {
+		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.OperatorNamespace, Labels: map[string]string{"app.kubernetes.io/managed-by": fieldOwner}}}
+		if createErr := r.RuntimeClient.Create(ctx, cm); createErr != nil && !apierrors.IsAlreadyExists(createErr) {
+			c.Reason, c.Message = "Invalid", "ConfigMap "+name+" does not exist and could not be created. The Pod template is not written."
+			return c
+		}
+	}
+	switch {
+	case errors.Is(err, gateway.ErrHubRoutesMissing), errors.Is(err, gateway.ErrHubRoutesNotPublished):
+		c.Reason = "NotPublished"
+		c.Message = "ConfigMap " + name + " has no entry for node " + g.Status.NodeID + ". The hub writes it when its Tailnet names this ConfigMap in policy.spokes[].routesConfigMap and this cluster's chart names it in policy.fragmentReader.routeConfigMaps. The Pod template is not written until the entry exists."
+	case err != nil:
+		c.Reason = "Invalid"
+		c.Message = fmt.Sprintf("ConfigMap %s could not be read, its key %q is no JSON object of lists, or the entry of node %s has more than %d routes. The Pod template is not written.", name, gateway.HubRoutesKey, g.Status.NodeID, gateway.MaxHubRoutes)
+	case len(hub.Rejected) > 0:
+		c.Reason = "Rejected"
+		c.Message = fmt.Sprintf("%d of %d routes from the hub are not IPv4 or lie outside routes.fromHub.allowed and are not advertised: %s.", len(hub.Rejected), len(hub.Rejected)+len(hub.Accepted), joinMax(hub.Rejected, 5))
+	default:
+		c.Status, c.Reason = metav1.ConditionTrue, "Accepted"
+		c.Message = fmt.Sprintf("%d routes from the hub are routes of this gateway.", len(hub.Accepted))
+	}
+	return c
+}
+
 // reconcileWorkload brings the Service pool labels and the StatefulSet template (images, routes,
 // env, container ports) in line with the spec and reports whether the running Pod already matches.
 func (r *TailnetGatewayReconciler) reconcileWorkload(ctx context.Context, g *tnv1.TailnetGateway, tn *tnv1.Tailnet, o gateway.FreshObservation) (metav1.ConditionStatus, string, string) {
 	plan, err := gateway.PlanSpecRoutes(ctx, r.RuntimeClient, r.OperatorNamespace, g)
+	if errors.Is(err, gateway.ErrHubRoutesMissing) || errors.Is(err, gateway.ErrHubRoutesNotPublished) || errors.Is(err, gateway.ErrHubRoutesInvalid) {
+		return metav1.ConditionFalse, "WorkloadUpdateBlocked", "The routes from the hub are not available (condition HubRoutes); nothing is written."
+	}
 	if err != nil {
 		return metav1.ConditionFalse, "WorkloadUpdateBlocked", "Spec routes do not plan (invalid prefix, tailnetLBCIDR without loadBalancerIP, or a non-IPv4 route); nothing is written."
 	}

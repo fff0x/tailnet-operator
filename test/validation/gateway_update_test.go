@@ -299,6 +299,70 @@ func gatewayUpdateCases(t *testing.T, newFixture func(*testing.T, bool) *gateway
 		}
 	})
 
+	t.Run("routes from the hub wait for the hub's entry, then follow into the template within the spoke's limit", func(t *testing.T) {
+		f, node := ready(t)
+		hub := func(t *testing.T, status metav1.ConditionStatus, reason string) *metav1.Condition {
+			t.Helper()
+			c := meta.FindStatusCondition(f.g.Status.Conditions, "HubRoutes")
+			if c == nil || c.Status != status || c.Reason != reason {
+				t.Fatalf("HubRoutes = %+v, want %s/%s", c, status, reason)
+			}
+			return c
+		}
+		update(t, f, func(g *tnv1.TailnetGateway) {
+			g.Spec.Routes.FromHub = &tnv1.GatewayHubRoutes{ConfigMap: "hub-routes", Allowed: []tnv1.GatewayPrefix{"10.20.0.0/16"}}
+		})
+		// No entry yet: the operator creates the ConfigMap and leaves the template alone.
+		f.reconcile("FreshRuntimeReady")
+		hub(t, metav1.ConditionFalse, "NotPublished")
+		workload(t, f, metav1.ConditionFalse, "WorkloadUpdateBlocked")
+		if got := stsRoutes(t, f); len(got) != 2 {
+			t.Fatalf("template changed without a hub entry: %v", got)
+		}
+		cm := &corev1.ConfigMap{}
+		f.get("hub-routes", cm)
+		if len(cm.Data) != 0 || len(cm.OwnerReferences) != 0 {
+			t.Fatalf("created ConfigMap is not empty and unowned: %+v", cm)
+		}
+		// The hub writes its entry: one route inside the limit, one outside.
+		publish := func(doc string) {
+			t.Helper()
+			f.get("hub-routes", cm)
+			cm.Data = map[string]string{gateway.HubRoutesKey: doc}
+			gatewayWriterMust(t, admin.Update(ctx, cm), "write hub routes")
+		}
+		publish(`{"` + node.ID + `":["10.20.3.0/24","172.16.0.0/12"]}`)
+		f.reconcile("FreshRuntimeReady")
+		if c := hub(t, metav1.ConditionFalse, "Rejected"); !strings.Contains(c.Message, "172.16.0.0/12") || strings.Contains(c.Message, "10.20.3.0/24") {
+			t.Fatalf("Rejected message = %s", c.Message)
+		}
+		workload(t, f, metav1.ConditionFalse, "PodTemplateStale")
+		if got := stsRoutes(t, f); !slices.Contains(got, "10.20.3.0/24") || slices.Contains(got, "172.16.0.0/12") || len(got) != 3 {
+			t.Fatalf("template routes = %v", got)
+		}
+		publish(`{"` + node.ID + `":["10.20.3.0/24"]}`)
+		f.reconcile("FreshRuntimeReady")
+		hub(t, metav1.ConditionTrue, "Accepted")
+		// A document the gateway cannot read blocks again and keeps the last template.
+		publish(`not json`)
+		f.reconcile("FreshRuntimeReady")
+		hub(t, metav1.ConditionFalse, "Invalid")
+		workload(t, f, metav1.ConditionFalse, "WorkloadUpdateBlocked")
+		if got := stsRoutes(t, f); !slices.Contains(got, "10.20.3.0/24") {
+			t.Fatalf("template lost the hub route: %v", got)
+		}
+		// Without the field the condition goes and the template holds the routes of the spec.
+		update(t, f, func(g *tnv1.TailnetGateway) { g.Spec.Routes.FromHub = nil })
+		f.reconcile("FreshRuntimeReady")
+		if c := meta.FindStatusCondition(f.g.Status.Conditions, "HubRoutes"); c != nil {
+			t.Fatalf("HubRoutes stays without the field: %+v", c)
+		}
+		if got := stsRoutes(t, f); len(got) != 2 {
+			t.Fatalf("template routes without fromHub = %v", got)
+		}
+		f.assertMints(1)
+	})
+
 	t.Run("egress targets are planned into the template and advertiseEgressTargets=false removes them", func(t *testing.T) {
 		f, _ := ready(t)
 		eg := &tnv1.TailnetEgress{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: f.ns}, Spec: tnv1.TailnetEgressSpec{

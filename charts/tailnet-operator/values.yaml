@@ -74,6 +74,8 @@ policy:
     configMaps: []
     # -- TailnetGateways of this cluster whose Pod a console admin on the hub may restart, by name (the console shows which routes the Pod does not advertise yet). Adds `get`/`delete` on the Pod `<name>-0` in this namespace to the reader's Role and, because TailnetGateways are cluster-scoped, a ClusterRole with `get`/`list`/`watch` on `tailnetgateways`. Empty: the hub sees no gateway of this cluster. A restart interrupts this cluster's subnet routes and split DNS for a few seconds.
     restartGateways: []
+    # -- ConfigMaps (operator namespace) the hub may write routes into, by name: the `routes.fromHub.configMap` of this cluster's TailnetGateways. Adds `get`/`update` on exactly these ConfigMaps to the reader's Role; the operator creates them. Empty: the hub cannot name a route. Whoever holds the reader token can then make these gateways advertise any route inside their `routes.fromHub.allowed` after the next Pod restart.
+    routeConfigMaps: []
 gateway:
   # -- Let the operator write `CiliumEgressGatewayPolicy` objects (`cilium.io/v2`, cluster-scoped: `get`, `create`, `patch`, `delete`). Needed for `spec.egress.cilium` of a TailnetGateway; without it such a gateway reports `EgressPolicy=False/Forbidden`. The right covers every policy of that kind in the cluster, because RBAC cannot limit it to the names the operator uses. Needs Cilium with the egress gateway enabled.
   ciliumEgressPolicy: false

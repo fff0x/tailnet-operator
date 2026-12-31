@@ -301,6 +301,9 @@ TailnetGatewaySpec is an experimental API contract, suspended by default. Explic
 | `replicas` | integer | no | Default `1`. Format `int32`. |
 | `routes` | object | yes | GatewayRoutes adds literal-IP egress destinations from this Tailnet in the operator namespace. DNS targets are explicitly skipped, not resolved. |
 | `routes.advertiseEgressTargets` | boolean | no | Default `true`. |
+| `routes.fromHub` | object | no | Take further routes from the hub of this spoke cluster. Without the field the gateway advertises only the routes of this spec. |
+| `routes.fromHub.allowed[]` | []string | yes | Networks a route from the hub must lie within. A route outside is not advertised, and the condition HubRoutes names it. This list is the limit of what the hub can make this router open. Items 1–32. |
+| `routes.fromHub.configMap` | string | yes | ConfigMap in the operator namespace that the hub writes, key "routes": a JSON object from Headscale node ID to a list of at most 256 prefixes. The operator creates the ConfigMap empty. The chart value policy.fragmentReader.routeConfigMaps lets the hub write it. While the ConfigMap has no entry for the node of this gateway, the Pod template is not written. Max length 253. |
 | `routes.lan[]` | []string | yes | Items 1–128. |
 | `service` | object | yes | GatewayService preserves the gateway's stable split-DNS LoadBalancer address. |
 | `service.loadBalancerClass` | string | no | GatewayClass is a Kubernetes qualified load-balancer class name. Max length 317. |
@@ -320,7 +323,7 @@ TailnetGatewayStatus records observations, not desired-state success claims.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `conditions[]` | []object | no | Registered, RoutesInSync, DNSReady, StaleNodes, ClusterDNSForward and Ready; fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady, gateways with spec.egress report EgressPolicy. |
+| `conditions[]` | []object | no | Registered, RoutesInSync, DNSReady, StaleNodes, ClusterDNSForward and Ready; fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady, gateways with spec.egress report EgressPolicy, gateways with routes.fromHub report HubRoutes. |
 | `conditions[].lastTransitionTime` | string | yes | lastTransitionTime is the last time the condition transitioned from one status to another. This should be when the underlying condition changed. If that is not known, then using the time when the API field changed is acceptable. Format `date-time`. |
 | `conditions[].message` | string | yes | message is a human readable message indicating details about the transition. This may be an empty string. Max length 32768. |
 | `conditions[].observedGeneration` | integer | no | observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance. Range ≥ 0. Format `int64`. |

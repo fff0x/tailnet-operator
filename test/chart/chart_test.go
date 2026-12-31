@@ -1753,6 +1753,16 @@ func TestConsoleSpokesAndGateways(t *testing.T) {
 			t.Errorf("restartGateways %s accepted", bad)
 		}
 	}
+
+	// The reader may write a ConfigMap only where the chart names it, and never create one.
+	withRoutes := decode[rbacv1.Role](t, render(t, reader+"    routeConfigMaps: [site-hub-routes, edge-hub-routes]\n").
+		named(t, "Role", "tailnet-operator-fragment-reader")).Rules
+	equal(t, "reader rules with routeConfigMaps", withRoutes[len(withRoutes)-1],
+		rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"configmaps"},
+			ResourceNames: []string{"edge-hub-routes", "site-hub-routes"}, Verbs: []string{"get", "update"}})
+	if _, err := helmTemplate(t, reader+"    routeConfigMaps: [Site_Routes]\n"); err == nil {
+		t.Error("routeConfigMaps [Site_Routes] accepted")
+	}
 }
 
 func TestConsoleNetworkPolicy(t *testing.T) {

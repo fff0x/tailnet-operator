@@ -33,14 +33,23 @@ func poolLabelKeys(labels map[string]tnv1.GatewayLabelValue) string {
 }
 
 // PlanSpecRoutes plans the routes the Gateway spec wants right now: its LAN prefixes, the
-// tailnet LB CIDR and, unless disabled, the host routes of the current TailnetEgress CRs.
+// tailnet LB CIDR, unless disabled the host routes of the current TailnetEgress CRs, and with
+// routes.fromHub the routes the hub names that the spec allows. Hub routes that cannot be read
+// (ErrHubRoutesMissing, ErrHubRoutesNotPublished, ErrHubRoutesInvalid) fail the plan, so a
+// caller writes nothing rather than a template without them.
 // c MUST use uncached reads. Fresh gateways are IPv4 only, so any other family is refused.
 func PlanSpecRoutes(ctx context.Context, c client.Client, namespace string, g *tnv1.TailnetGateway) (RoutePlan, error) {
 	egresses := &tnv1.TailnetEgressList{}
 	if c == nil || g == nil || c.List(ctx, egresses, client.InNamespace(namespace)) != nil {
 		return RoutePlan{}, ErrFreshConfiguration
 	}
-	plan, err := PlanRoutes(SpecRouteInputs(g, string(g.Spec.TailnetRef.Name), namespace, egresses.Items))
+	hub, err := ReadHubRoutes(ctx, c, namespace, g)
+	if err != nil {
+		return RoutePlan{}, err
+	}
+	ri := SpecRouteInputs(g, string(g.Spec.TailnetRef.Name), namespace, egresses.Items)
+	ri.Hub = hub.Accepted
+	plan, err := PlanRoutes(ri)
 	if err != nil {
 		return RoutePlan{}, err
 	}

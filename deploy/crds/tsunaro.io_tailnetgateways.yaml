@@ -535,6 +535,50 @@ spec:
                   advertiseEgressTargets:
                     default: true
                     type: boolean
+                  fromHub:
+                    description: |-
+                      Take further routes from the hub of this spoke cluster. Without the field the gateway
+                      advertises only the routes of this spec.
+                    properties:
+                      allowed:
+                        description: |-
+                          Networks a route from the hub must lie within. A route outside is not advertised, and the
+                          condition HubRoutes names it. This list is the limit of what the hub can make this router
+                          open.
+                        items:
+                          description: |-
+                            GatewayPrefix is a canonical, non-default subnet route. Network ownership and
+                            reachability still require runtime validation against the selected Tailnet.
+                          maxLength: 49
+                          type: string
+                          x-kubernetes-validations:
+                          - message: route must be a canonical masked non-default
+                              CIDR
+                            rule: isCIDR(self) && cidr(self).prefixLength() > 0 &&
+                              string(cidr(self).masked()) == self
+                          - message: route must not overlap unspecified loopback or
+                              multicast ranges or use mapped IPv4
+                            rule: isCIDR(self) && !self.startsWith('::ffff:') && ['0.0.0.0/32',
+                              '127.0.0.0/8', '224.0.0.0/4', '::/128', '::1/128', 'ff00::/8'].all(r,
+                              !cidr(self).containsIP(cidr(r).ip()) && !cidr(r).containsCIDR(cidr(self)))
+                        maxItems: 32
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                      configMap:
+                        description: |-
+                          ConfigMap in the operator namespace that the hub writes, key "routes": a JSON object from
+                          Headscale node ID to a list of at most 256 prefixes. The operator creates the ConfigMap
+                          empty. The chart value policy.fragmentReader.routeConfigMaps lets the hub write it. While
+                          the ConfigMap has no entry for the node of this gateway, the Pod template is not written.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - allowed
+                    - configMap
+                    type: object
                   lan:
                     items:
                       description: |-
@@ -696,7 +740,7 @@ spec:
                 description: |-
                   Registered, RoutesInSync, DNSReady, StaleNodes, ClusterDNSForward and Ready;
                   fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady,
-                  gateways with spec.egress report EgressPolicy.
+                  gateways with spec.egress report EgressPolicy, gateways with routes.fromHub report HubRoutes.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

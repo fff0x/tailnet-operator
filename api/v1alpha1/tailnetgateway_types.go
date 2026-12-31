@@ -53,6 +53,30 @@ type GatewayRoutes struct {
 	// +kubebuilder:default=true
 	// +optional
 	AdvertiseEgressTargets *bool `json:"advertiseEgressTargets,omitempty"`
+	// Take further routes from the hub of this spoke cluster. Without the field the gateway
+	// advertises only the routes of this spec.
+	// +optional
+	FromHub *GatewayHubRoutes `json:"fromHub,omitempty"`
+}
+
+// GatewayHubRoutes lets the hub name routes of this gateway. The hub writes, for each router of
+// this cluster, the prefixes of its TailnetSites that name the router's node
+// (Tailnet.spec.policy.spokes[].routesConfigMap). The gateway advertises those that are IPv4 and
+// lie inside allowed, in addition to routes.lan. They follow the rules of every route change:
+// the operator writes the Pod template, and the Pod advertises them after its next restart.
+type GatewayHubRoutes struct {
+	// ConfigMap in the operator namespace that the hub writes, key "routes": a JSON object from
+	// Headscale node ID to a list of at most 256 prefixes. The operator creates the ConfigMap
+	// empty. The chart value policy.fragmentReader.routeConfigMaps lets the hub write it. While
+	// the ConfigMap has no entry for the node of this gateway, the Pod template is not written.
+	ConfigMap GatewayName `json:"configMap"`
+	// Networks a route from the hub must lie within. A route outside is not advertised, and the
+	// condition HubRoutes names it. This list is the limit of what the hub can make this router
+	// open.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=set
+	Allowed []GatewayPrefix `json:"allowed"`
 }
 
 // GatewayLabelValue is a Kubernetes label value.
@@ -364,7 +388,7 @@ type TailnetGatewayStatus struct {
 	RoutePlan GatewayRouteStatus `json:"routePlan,omitempty"`
 	// Registered, RoutesInSync, DNSReady, StaleNodes, ClusterDNSForward and Ready;
 	// fresh gateways with a verified completion receipt also report WorkloadCurrent and ServiceReady,
-	// gateways with spec.egress report EgressPolicy.
+	// gateways with spec.egress report EgressPolicy, gateways with routes.fromHub report HubRoutes.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

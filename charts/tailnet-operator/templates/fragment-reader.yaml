@@ -34,6 +34,14 @@ rules:
     resourceNames: {{ toJson ($pods | sortAlpha | uniq) }}
     verbs: [get, delete]
   {{- end }}
+  {{- with .Values.policy.fragmentReader.routeConfigMaps }}
+  # This cluster lets the hub name routes of its gateways (TailnetGateway routes.fromHub): the
+  # reader may change these ConfigMaps. It cannot create one; the operator does that.
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: {{ toJson (. | sortAlpha | uniq) }}
+    verbs: [get, update]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

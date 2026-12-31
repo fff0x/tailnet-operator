@@ -110,6 +110,68 @@ router, and its tags decide which prefixes it gets. A router that registers agai
 ID; replace the entry then. [Policy § Bind route approval to nodes](policy.md#bind-route-approval-to-nodes)
 has the order for the change.
 
+## Let the hub name the routes of a spoke gateway
+
+*The router of a hub site is a `TailnetGateway` in another cluster. Each new host is then two
+changes in two repositories: the prefix in the site, and the same prefix in `routes.lan` of that
+gateway.*
+
+With `routes.fromHub` a gateway on a spoke takes further routes from a ConfigMap in its own
+cluster that the hub writes. The spoke sets the limit: the gateway never advertises a route
+outside `allowed`.
+
+```yaml
+# Spoke: TailnetGateway
+spec:
+  routes:
+    lan: [10.0.102.0/24]              # keep the network by which the hub reaches the spoke API
+    fromHub:
+      configMap: prod-2-hub-routes    # in the operator namespace, key "routes"
+      allowed: [10.0.0.0/16]          # required, 1 to 32 networks
+```
+
+```yaml
+# Spoke: chart values. The hub's kubeconfig may read and update this ConfigMap, nothing more.
+policy:
+  fragmentReader:
+    enabled: true
+    routeConfigMaps: [prod-2-hub-routes]
+```
+
+The spoke operator creates the ConfigMap empty and never deletes it. The key `routes` holds one
+JSON object. Each key is a Headscale node ID, each value is the list of routes for that node:
+
+```json
+{"17": ["10.0.103.0/24", "10.0.60.215/32"]}
+```
+
+The gateway takes the entry of its own node (`status.nodeId`), with at most 256 routes. A route
+counts when it is a canonical IPv4 prefix inside one network of `allowed`. The routes of the spec
+(`routes.lan`, `service.tailnetLBCIDR`, egress targets) stay as they are; the routes from the hub
+come on top. As with every route change, the operator writes the Pod template and the Pod keeps
+its routes until you delete it (`WorkloadCurrent=False/PodTemplateStale`,
+[Gateway § Spec updates](../reference/gateway.md#spec-updates)).
+
+| `HubRoutes` | Meaning | Effect |
+| --- | --- | --- |
+| `True/Accepted` | Each route of the entry lies inside `allowed`. | The routes are in the Pod template. |
+| `False/Rejected` | Some routes lie outside `allowed`, are not IPv4 or are no canonical prefix. The message names up to five. | The other routes of the entry are in the Pod template. |
+| `False/NotPublished` | The ConfigMap has no entry for the node of this gateway. | The operator does not write the Pod template (`WorkloadCurrent=False/WorkloadUpdateBlocked`). The Pod keeps its routes. |
+| `False/Invalid` | The ConfigMap cannot be read, the key is no JSON object of lists, or the entry has more than 256 routes. | As `NotPublished`. |
+| `Unknown/NoNode` | The gateway has no node yet. | The first Pod starts with the routes of the spec. |
+
+A missing entry stops the write on purpose. A template without the routes from the hub would
+remove them at the next Pod restart. An empty list is a statement of the hub: the gateway then
+advertises the routes of its spec only. A gateway that registers again gets a new node ID and
+reports `NotPublished` until the hub has written the entry for that ID.
+
+The routes from the hub are not part of the fragment that the spoke exports, so they need no
+fragment approval. The hub approves them from its own sites. Keep in `routes.lan` the network by
+which the hub reaches the spoke API: the hub must reach that API before it can write any route.
+
+To stop, write the routes into `routes.lan` and remove `fromHub` in one change. Do this also
+before a rollback to a version without the field. The ConfigMap stays; delete it by hand.
+
 Migrating existing `autoApprovers` lines: create the sites, keep the old entries until
 `renderedHash` equals today's live policy (the render is a set union, so the document does not
 change), then delete the base lines in Git. Rollback is deleting the `TailnetSite` CRs — approvals

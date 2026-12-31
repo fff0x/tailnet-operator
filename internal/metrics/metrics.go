@@ -206,7 +206,7 @@ func (m *Metrics) deleteSpokes(tailnet string) {
 func conditionType(s string) string {
 	switch s {
 	case "Ready", "ApiKeyValid", "ApiReachable", "PolicyMode", "HeadscaleCompatible", "SplitDNS", "UsersUnique", "NodeExpiry", "PolicyRendered", "PolicyApplied", "SpokesReady", "TagKnown", "Registered", "ServiceConflict", "RoutesGranted", "TargetsReachable", "BackendsReachable", "PolicyGranted", "BroadSource", "TLSReady", "TLSCleanup", "RouteConflict", "UnmanagedOverlap", "UnexpectedAdvertiser", "EgressPolicy", "Advertised", "Approved",
-		"RoutesInSync", "DNSReady", "DNSUpstreams", "StaleNodes", "ClusterDNSForward", "WorkloadCurrent", "ServiceReady":
+		"RoutesInSync", "DNSReady", "DNSUpstreams", "StaleNodes", "ClusterDNSForward", "WorkloadCurrent", "ServiceReady", "HubRoutes":
 		return s
 	default:
 		return "Other"
@@ -233,7 +233,8 @@ func reason(s string) string {
 		"BackendCAUnavailable", "BackendCAMissing", "BackendCAInvalid", "BackendCAForbidden", "BackendTLSConfigurationInvalid",
 		"WorkloadUpdateConflict", "WorkloadUpdateBlocked", "ServiceUpdateConflict", "ServiceUpdateBlocked", "PodCurrent", "PodTemplateStale", "HubMerged",
 		"Expired", "ExpiryPending", "TargetUnknown", "TargetOutsideSites", "NotPolicyWriter", "SourceNotAllowed",
-		"HubApprovalPending", "HubRefused", "ViaHub":
+		"HubApprovalPending", "HubRefused", "ViaHub",
+		"Accepted", "NotPublished", "NoNode", "Invalid":
 		return s
 	default:
 		return "Other"

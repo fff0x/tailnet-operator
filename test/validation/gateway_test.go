@@ -105,6 +105,24 @@ func TestGatewayAdmission(t *testing.T) {
 		unstructured.RemoveNestedField(o.Object, "spec", "authKeySecretRef")
 		check(t, o, true)
 	})
+	t.Run("routes from the hub need a ConfigMap and a limit", func(t *testing.T) {
+		for _, tc := range []struct {
+			fromHub map[string]any
+			valid   bool
+		}{
+			{map[string]any{"configMap": "hub-routes", "allowed": []any{"10.20.0.0/16"}}, true},
+			{map[string]any{"configMap": "hub-routes"}, false},
+			{map[string]any{"configMap": "hub-routes", "allowed": []any{}}, false},
+			{map[string]any{"allowed": []any{"10.20.0.0/16"}}, false},
+			{map[string]any{"configMap": "Hub_Routes", "allowed": []any{"10.20.0.0/16"}}, false},
+			{map[string]any{"configMap": "hub-routes", "allowed": []any{"0.0.0.0/0"}}, false},
+			{map[string]any{"configMap": "hub-routes", "allowed": []any{"10.20.0.1/16"}}, false},
+		} {
+			o := fresh()
+			set(o, "spec.routes.fromHub", tc.fromHub)
+			check(t, o, tc.valid)
+		}
+	})
 	t.Run("egress", func(t *testing.T) {
 		cilium := func(extra map[string]any) map[string]any {
 			m := map[string]any{"destinationCIDRs": []any{"192.0.2.0/24"}, "nodeSelector": map[string]any{"matchLabels": map[string]any{"example.com/egress": "true"}}}

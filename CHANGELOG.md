@@ -4,6 +4,22 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Added
+
+- `TailnetGateway`: with `spec.routes.fromHub` a gateway on a spoke takes further routes from a
+  ConfigMap in its own cluster that the hub writes. The key `routes` holds a JSON object from
+  Headscale node ID to a list of routes; the gateway takes the entry of its own node, at most 256
+  routes. `fromHub.allowed` is required: the gateway never advertises a route outside these
+  networks. The condition `HubRoutes` reports the result (`Accepted`, `Rejected`, `NotPublished`,
+  `Invalid`, `NoNode`). While the ConfigMap has no entry for the node, the operator does not write
+  the Pod template, so a Pod restart cannot remove routes. The Pod keeps its routes until you
+  delete it, as with every route change. The routes from the hub are not part of the exported
+  fragment. Without the field nothing changes. **Before a rollback, write the routes into
+  `routes.lan` and remove the field:** the CRDs of an older version drop it
+  ([Site network](docs/how-to/site-network.md#let-the-hub-name-the-routes-of-a-spoke-gateway)).
+- Chart: `policy.fragmentReader.routeConfigMaps` names the ConfigMaps that the hub may read and
+  update through the fragment kubeconfig. The default is an empty list, which adds no right.
+
 ## [0.32.4] - 2026-12-30
 
 ### Added

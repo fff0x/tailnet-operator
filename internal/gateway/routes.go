@@ -13,18 +13,23 @@ import (
 // RouteInputs describes explicit gateway routes and optional automatic host routes.
 // LAN must contain at least one prefix; LoadBalancerCIDR is always required.
 // EgressTargets is ignored entirely when AdvertiseEgressTargets is false.
+// Hub holds the routes a hub names for this gateway (routes.fromHub), already limited to what
+// the spoke allows; they are validated like LAN.
 type RouteInputs struct {
 	LAN                    []string
 	LoadBalancerCIDR       string
 	AdvertiseEgressTargets bool
 	EgressTargets          []string
+	Hub                    []string
 }
 
 // SpecRouteInputs builds the RouteInputs a Gateway wants from its spec: LAN, the tailnet
 // LB CIDR and, unless advertiseEgressTargets is false, the targets of the non-deleting
 // TailnetEgress CRs of this operator namespace and Tailnet. egresses may contain other
 // scopes. RenderFresh, the route reconciler and the policy render all use it, so the
-// advertised set and the approved set cannot drift apart.
+// advertised set and the approved set cannot drift apart. Routes from the hub
+// (routes.fromHub) are not part of it: PlanSpecRoutes adds them, and the hub approves them
+// from its own TailnetSites, so they never enter the fragment this cluster exports.
 func SpecRouteInputs(g *tnv1.TailnetGateway, tailnet, namespace string, egresses []tnv1.TailnetEgress) RouteInputs {
 	ri := RouteInputs{LoadBalancerCIDR: string(g.Spec.Service.TailnetLBCIDR), AdvertiseEgressTargets: g.Spec.Routes.AdvertiseEgressTargets == nil || *g.Spec.Routes.AdvertiseEgressTargets}
 	for _, prefix := range g.Spec.Routes.LAN {
@@ -81,6 +86,13 @@ func PlanRoutes(in RouteInputs) (RoutePlan, error) {
 		p, ok := routePrefix(value)
 		if !ok {
 			return RoutePlan{}, fmt.Errorf("%w: LAN[%d]", ErrInvalidRoutes, i)
+		}
+		prefixes[p] = struct{}{}
+	}
+	for i, value := range in.Hub {
+		p, ok := routePrefix(value)
+		if !ok {
+			return RoutePlan{}, fmt.Errorf("%w: Hub[%d]", ErrInvalidRoutes, i)
 		}
 		prefixes[p] = struct{}{}
 	}

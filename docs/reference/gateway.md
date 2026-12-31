@@ -526,7 +526,7 @@ runtime shape; everything else is either reconciled or irrelevant to the retaine
 | Live DNS | `dns.staticRecords`, `dns.wildcardAddress`, `dns.aliasZones`, the hosts source | Re-rendered into `zone.db` (and `hosts` for extra zones) ([Live DNS reconcile](#live-dns-reconcile)). |
 | Images | `image` (tailscale and kernel-preflight), `dns.image` | Written into `spec.template` of the receipt StatefulSet; see below. |
 | Flow enforcement | `flowEnforcement` | Adds, changes or removes the container `flow-enforcer` in `spec.template`; applied like an image change ([Flow enforcement](#flow-enforcement)). |
-| Routes | `routes.lan`, `routes.advertiseEgressTargets`, `service.tailnetLBCIDR`, the targets of the Tailnet's `TailnetEgress` objects | The planned set is written into `TS_ROUTES` of the template; see below. |
+| Routes | `routes.lan`, `routes.advertiseEgressTargets`, `routes.fromHub`, `service.tailnetLBCIDR`, the targets of the Tailnet's `TailnetEgress` objects, the entry of the gateway's node in the `routes.fromHub` ConfigMap | The planned set is written into `TS_ROUTES` of the template; see below. |
 | Pool labels | `service.poolLabels` | Written onto the receipt's LoadBalancer Service (same object); see below. |
 | Consent / lifecycle | `deletionPolicy`, `suspend` | No effect on the receipt. |
 | Egress policy | `egress` | The operator writes, changes or deletes the `CiliumEgressGatewayPolicy` of the gateway. No effect on the receipt or the Pod template ([Pod labels](#pod-labels)). |
@@ -546,6 +546,17 @@ Ready. Removed routes stay approved in Headscale; the policy controller only add
 approvals. A `tailnetLBCIDR` that no longer contains `loadBalancerIP`, an invalid
 prefix or an IPv6 route reports `WorkloadUpdateBlocked` and writes nothing. Egress
 changes reach the gateway at the next reconcile (within 5 seconds).
+
+With `routes.fromHub` the plan also holds the routes that the hub names for the node of this
+gateway, as far as they lie inside `routes.fromHub.allowed`. The operator reads them from the
+key `routes` of the named ConfigMap in its namespace at each reconcile, and it creates that
+ConfigMap when it is missing. The condition `HubRoutes` reports the result. It does not change
+`Ready`. While the ConfigMap has no entry for the node (`NotPublished`) or cannot be used
+(`Invalid`), the plan fails: the operator reports `WorkloadUpdateBlocked` and writes nothing, so
+the template keeps the routes it has. A gateway with `egress.cilium.destinationsFromRoutes`
+reports `EgressPolicy=False/NoDestinations` for that time, and its policy keeps its last state.
+The routes from the hub are not part of the exported fragment
+([Site network](../how-to/site-network.md#let-the-hub-name-the-routes-of-a-spoke-gateway)).
 
 *When to turn `advertiseEgressTargets` off.* The default `true` makes the gateway the
 subnet router for every literal egress target, so an egress host outside `routes.lan`
@@ -802,6 +813,7 @@ plus, at most, one Pod deletion. The receipt is not touched by any of these.
 |---|---|---|
 | New `image`/`dns.image` misbehaves | revert the image fields; `WorkloadCurrent=PodTemplateStale` → delete Pod `<gateway>-0` | node identity, routes, state Secret |
 | Wrong `routes.lan` / `tailnetLBCIDR` / egress route | revert the spec; the template follows within 5 s; delete the Pod to re-advertise | approvals in Headscale (removed routes stay approved — withdraw by hand with `headscale nodes approve-routes` if they must go) |
+| Routes from the hub must go, or a downgrade to a version without `routes.fromHub` | write the routes into `routes.lan` and remove `fromHub` in one change, before the downgrade; the template keeps the same set, so no Pod deletion is needed | the ConfigMap (delete it by hand), approvals in Headscale |
 | Pool labels wrong | revert `service.poolLabels`; only keys recorded in `tsunaro.io/pool-label-keys` are removed | LoadBalancer IP |
 | Pinned identity field changed (`IdentityChanged`) | revert the field — nothing was written; or recreate with `deletionPolicy: Delete` | everything until you recreate |
 | Bootstrap blocked (`FreshBlocked`) before a receipt | fix the cause (key, provenance, template); no partial state is adopted or retried automatically | retained partial resources, delete with `Delete` to clear |
@@ -968,7 +980,8 @@ The status subresource reserves `nodeId`, `ipv4`, `serviceIP`, advertised/approv
 route lists, stale node IDs, route-planner hashes/timestamp and conditions.
 Intended conditions include `Registered`, `RoutesInSync`, `DNSReady`, `StaleNodes`,
 `ClusterDNSForward`, and `Ready`. A gateway with `spec.egress` also reports `EgressPolicy`, which
-does not change `Ready`. Stale nodes are reported, not automatically deleted.
+does not change `Ready`. A gateway with `routes.fromHub` also reports `HubRoutes`, which does not
+change `Ready` either. Stale nodes are reported, not automatically deleted.
 While suspended, the controller sets `Ready=False/Suspended` and the other listed conditions to
 `Unknown/Suspended`. It preserves last-known identity, routes and debounce fields;
 these are not fresh observations. `observedGeneration` means the suspension was
