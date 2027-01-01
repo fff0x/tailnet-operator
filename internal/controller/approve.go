@@ -52,11 +52,42 @@ func approvable(n headscale.Node, aps []approver) []string {
 		if err != nil {
 			continue
 		}
-		for _, a := range aps {
-			if a.prefix.Bits() <= rp.Bits() && a.prefix.Contains(rp.Addr()) && slices.ContainsFunc(n.Tags, func(t string) bool { return slices.Contains(a.tags, t) }) {
-				out = append(out, r)
-				break
-			}
+		if covered(rp, n.Tags, aps) {
+			out = append(out, r)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// covered reports whether route lies inside an approver prefix that names one of tags.
+func covered(route netip.Prefix, tags []string, aps []approver) bool {
+	return slices.ContainsFunc(aps, func(a approver) bool {
+		return a.prefix.Bits() <= route.Bits() && a.prefix.Contains(route.Addr()) && shareTag(tags, a.tags)
+	})
+}
+
+func shareTag(a, b []string) bool {
+	return slices.ContainsFunc(a, func(t string) bool { return slices.Contains(b, t) })
+}
+
+// orphaned returns the approved host routes of n that an egress target gave a site and that no
+// approver covers any more: a single address inside egressTargetsWithin of an unblocked site
+// whose advertiser tags n carries. Every other approval stays, whoever gave it.
+//
+// ponytail: stateless, so an approval stays when its network leaves egressTargetsWithin or its
+// site goes before the target does. Upgrade path: record the given approvals in the status.
+func orphaned(n headscale.Node, aps []approver, sites []policy.Site) []string {
+	var out []string
+	for _, r := range n.ApprovedRoutes {
+		rp, err := netip.ParsePrefix(r)
+		if err != nil || !rp.IsSingleIP() || covered(rp, n.Tags, aps) {
+			continue
+		}
+		if slices.ContainsFunc(sites, func(s policy.Site) bool {
+			return shareTag(n.Tags, s.Approvers) && slices.ContainsFunc(parsePrefixes(s.Within), func(p netip.Prefix) bool { return p.Contains(rp.Addr()) })
+		}) {
+			out = append(out, r)
 		}
 	}
 	slices.Sort(out)
@@ -66,12 +97,13 @@ func approvable(n headscale.Node, aps []approver) []string {
 // approvals replays what Headscale's autoApprovers would have done on a route-change event: for
 // every node, every advertised-but-unapproved route that lies inside an approver prefix naming one
 // of the node's tags gets approved. bound, when not nil, limits this to the node IDs it holds
-// (policy.routeBinding: Node); nil approves by tag alone. Returns, per node ID with a delta, the
-// full sorted approved list (existing ∪ new, because the API replaces the list) and the newly
-// added routes. Never removes an approval.
-type approval struct{ Routes, Added []string }
+// (policy.routeBinding: Node); nil approves by tag alone. It also withdraws the orphaned host
+// routes of sites, but not on the nodes in unplanned: the policy lacks the routes of a gateway
+// that does not plan, while its Pod still serves them. Returns, per node ID with a delta, the full
+// sorted approved list (the API replaces the list), the added and the removed routes.
+type approval struct{ Routes, Added, Removed []string }
 
-func approvals(nodes []headscale.Node, approvers map[string][]string, bound map[string]bool) map[string]approval {
+func approvals(nodes []headscale.Node, approvers map[string][]string, bound map[string]bool, sites []policy.Site, unplanned []string) map[string]approval {
 	aps := parseApprovers(approvers)
 	out := map[string]approval{}
 	for _, n := range nodes {
@@ -79,10 +111,15 @@ func approvals(nodes []headscale.Node, approvers map[string][]string, bound map[
 			continue
 		}
 		add := slices.DeleteFunc(approvable(n, aps), func(r string) bool { return slices.Contains(n.ApprovedRoutes, r) })
-		if len(add) > 0 {
+		var drop []string
+		if !slices.Contains(unplanned, n.ID) {
+			drop = orphaned(n, aps, sites)
+		}
+		if len(add)+len(drop) > 0 {
 			all := append(slices.Clone(n.ApprovedRoutes), add...)
+			all = slices.DeleteFunc(all, func(r string) bool { return slices.Contains(drop, r) })
 			slices.Sort(all)
-			out[n.ID] = approval{Routes: slices.Compact(all), Added: add}
+			out[n.ID] = approval{Routes: slices.Compact(all), Added: add, Removed: drop}
 		}
 	}
 	return out
@@ -146,11 +183,12 @@ func (b *routerBinding) bound(nodes []headscale.Node) map[string]bool {
 	return out
 }
 
-// approveRoutes applies approvals for the approver entries of the policy. Failures are logged and
-// reported as events; they never fail the policy reconcile that called this. Returns the node
-// list it worked from, with successful approvals folded in, so callers can observe routes without
-// a second list (nil when the list failed), and the advertisers the binding kept from approval.
-func (r *TailnetPolicyReconciler) approveRoutes(ctx context.Context, hs *headscale.Client, tn *tnv1.Tailnet, approvers map[string][]string, binding *routerBinding) ([]headscale.Node, []advertiser) {
+// approveRoutes applies approvals for the approver entries of the policy rendered from in, and
+// withdraws those of egress targets that are gone. Failures are logged and reported as events;
+// they never fail the policy reconcile that called this. Returns the node list it worked from,
+// with successful changes folded in, so callers can observe routes without a second list (nil
+// when the list failed), and the advertisers the binding kept from approval.
+func (r *TailnetPolicyReconciler) approveRoutes(ctx context.Context, hs *headscale.Client, tn *tnv1.Tailnet, in policy.Inputs, approvers map[string][]string, binding *routerBinding) ([]headscale.Node, []advertiser) {
 	l := log.FromContext(ctx)
 	nodes, err := hs.ListNodes(ctx)
 	if err != nil {
@@ -158,18 +196,26 @@ func (r *TailnetPolicyReconciler) approveRoutes(ctx context.Context, hs *headsca
 		return nil, nil
 	}
 	bound := binding.bound(nodes)
-	for id, a := range approvals(nodes, approvers, bound) {
+	for id, a := range approvals(nodes, approvers, bound, in.Sites, in.Unplanned) {
 		if err := hs.SetApprovedRoutes(ctx, id, a.Routes); err != nil {
-			l.Error(err, "route approval failed", "node", id, "routes", a.Added)
+			l.Error(err, "route approval failed", "node", id, "routes", a.Added, "withdrawn", a.Removed)
 			if r.Recorder != nil {
 				r.Recorder.Eventf(tn, corev1.EventTypeWarning, "RouteApprovalFailed", "node %s: %v", id, err)
 			}
 			continue
 		}
-		r.Metrics.Approved(tn.Name, len(a.Added))
-		l.Info("routes approved (autoApprover replay)", "node", id, "routes", a.Added)
-		if r.Recorder != nil {
-			r.Recorder.Eventf(tn, corev1.EventTypeNormal, "RoutesApproved", "node %s: %s", id, strings.Join(a.Added, ", "))
+		if len(a.Added) > 0 {
+			r.Metrics.Approved(tn.Name, len(a.Added))
+			l.Info("routes approved (autoApprover replay)", "node", id, "routes", a.Added)
+			if r.Recorder != nil {
+				r.Recorder.Eventf(tn, corev1.EventTypeNormal, "RoutesApproved", "node %s: %s", id, strings.Join(a.Added, ", "))
+			}
+		}
+		if len(a.Removed) > 0 {
+			l.Info("route approvals withdrawn (no egress target)", "node", id, "routes", a.Removed)
+			if r.Recorder != nil {
+				r.Recorder.Eventf(tn, corev1.EventTypeNormal, "RoutesRevoked", "node %s: %s", id, strings.Join(a.Removed, ", "))
+			}
 		}
 		for i := range nodes {
 			if nodes[i].ID == id {

@@ -405,7 +405,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	if liveHash == hash {
 		run.stage = grantsLive
 		r.clearRetry(tn.Name)
-		nodes, stray = r.approveRoutes(ctx, hs, &tn, approvers, binding)
+		nodes, stray = r.approveRoutes(ctx, hs, &tn, in, approvers, binding)
 		return ctrl.Result{RequeueAfter: driftInterval(&tn)}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
 			renderedCond(t)
 			if t.Status.Policy.AppliedHash != hash {
@@ -462,7 +462,7 @@ func (r *TailnetPolicyReconciler) reconcile(ctx context.Context, req ctrl.Reques
 	}
 	run.stage = grantsLive
 	r.clearRetry(tn.Name)
-	nodes, stray = r.approveRoutes(ctx, hs, &tn, approvers, binding)
+	nodes, stray = r.approveRoutes(ctx, hs, &tn, in, approvers, binding)
 	l.Info("policy applied", "tailnet", tn.Name, "hash", hash[:12], "tags", sum.Tags, "grants", sum.Grants, "routes", sum.Routes)
 	return ctrl.Result{RequeueAfter: driftInterval(&tn)}, r.status(ctx, tn.Name, func(t *tnv1.Tailnet) {
 		renderedCond(t)
@@ -857,6 +857,9 @@ func (r *TailnetPolicyReconciler) collect(ctx context.Context, tn *tnv1.Tailnet)
 		plan, err := gateway.PlanRoutes(gateway.SpecRouteInputs(&g, tn.Name, r.OperatorNamespace, egs.Items))
 		if err != nil {
 			skipped = append(skipped, "gateway/"+g.Name)
+			if g.Status.NodeID != "" {
+				in.Unplanned = append(in.Unplanned, g.Status.NodeID)
+			}
 			continue
 		}
 		in.Gateways = append(in.Gateways, policy.Gateway{Tags: slices.Clone(g.Spec.Tags), Routes: plan.Routes})
@@ -893,6 +896,9 @@ func (r *TailnetPolicyReconciler) collect(ctx context.Context, tn *tnv1.Tailnet)
 				hosts, refused := siteEgressRoutes(&bound[i], r.OperatorNamespace, egs.Items, protected, routed)
 				site.Prefixes = append(slices.Clone(s.Prefixes), hosts...)
 				site.Routers = bound[i].Spec.AdvertisedBy.Nodes
+				for _, p := range bound[i].Spec.EgressTargetsWithin {
+					site.Within = append(site.Within, string(p))
+				}
 				routed = append(routed, parsePrefixes(hosts)...)
 				for _, route := range refused {
 					skipped = append(skipped, "site/"+s.Name+"/"+route)

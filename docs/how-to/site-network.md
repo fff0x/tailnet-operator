@@ -32,7 +32,7 @@ What the operator does — and does not do:
 | --- | --- |
 | Appends `autoApprovers.routes[<prefix>] = advertisedBy.tags` to the rendered policy | Render a grant: **who may reach the site is a grant in the base policy** (`dst: 10.0.102.0/24`) **or a [`TailnetGrant`](grants.md)** with `target.prefixes` inside the site |
 | Replays the approval on every node carrying an advertiser tag that advertises the prefix | Advertise anything: the router's own route list (`--advertise-routes`, `TS_ROUTES`) is still yours |
-| Reports `Advertised` / `Approved` / `Ready` per site from the control server's node list | De-approve or withdraw routes, ever |
+| Reports `Advertised` / `Approved` / `Ready` per site from the control server's node list | Withdraw an approval, except that of an [egress route without a target](#when-an-egress-target-goes) |
 | Blocks a site whose prefix overlaps `Tailnet.spec.reservedNetworks` or an **older** site | Touch the older site: a conflict never flips an already-serving network |
 
 Fill `Tailnet.spec.reservedNetworks` first — address space that must never become a tailnet route:
@@ -113,7 +113,7 @@ has the order for the change.
 Migrating existing `autoApprovers` lines: create the sites, keep the old entries until
 `renderedHash` equals today's live policy (the render is a set union, so the document does not
 change), then delete the base lines in Git. Rollback is deleting the `TailnetSite` CRs — approvals
-already granted stay, because the operator never de-approves.
+already granted stay: deleting a site withdraws none.
 
 ## Let the hub name the routes of a spoke gateway
 
@@ -244,9 +244,7 @@ spec:
 Each IP target of a `TailnetEgress` of the same `Tailnet` in the operator namespace that lies
 inside one of these networks is a host route of the site (`10.0.60.215` gives `10.0.60.215/32`).
 The operator renders the approval of the route for the site's advertisers, and a hub with
-`routesConfigMap` names the route to the site's routers. When the egress goes, the route goes
-from the rendered policy and from the list; the gateway Pod keeps it until its next restart, and
-an approval that Headscale holds stays. A target by name has no route.
+`routesConfigMap` names the route to the site's routers. A target by name has no route.
 
 Three kinds of target inside these networks give the site no route:
 
@@ -267,3 +265,30 @@ Such a route is not a prefix of the site: `Advertised`, `Approved`, `routesAdver
 `routesApproved` count the prefixes of `spec.prefixes` only. The `TailnetEgress` reports whether
 its route is advertised and approved (`status.targets[].reason`). A `TailnetGrant` can name such a
 host as a target, as it can name a host inside a prefix of the site.
+
+#### When an egress target goes
+
+The route goes from the rendered policy and from the list for the site's routers, and the
+operator withdraws its approval (event `RoutesRevoked` on the `Tailnet`). Headscale then takes the
+route from the tailnet, also while the gateway Pod still offers it. The Pod offers it until its
+next restart; `RoutesInSync` of the gateway stays `True` and names the route.
+
+The operator withdraws an approval only if all of this is true:
+
+- The route is a single host (`/32` or `/128`) inside `egressTargetsWithin` of an unblocked site.
+- The node carries one of the site's advertiser tags (`advertisedBy.tags`, or
+  `policy.routeApprovers` without them). With `routeBinding: Node` it is also a known router.
+- No entry of the policy covers the route for a tag of the node: no egress target, site prefix,
+  gateway route, spoke fragment or line of the base.
+- The node does not belong to a `TailnetGateway` of this cluster whose routes do not plan.
+
+The rule also applies to a target that becomes reserved or belongs to an older site. But a router
+with a tag from `policy.routeApprovers` keeps the approval as long as the target exists, because
+the policy approves every egress target for these tags.
+
+The rule also applies to an approval given by hand. To keep a host route without an egress target,
+put it into `spec.prefixes` of the site.
+
+An approval stays when you remove the network from `egressTargetsWithin`, or delete the site,
+before the egress. Delete the egress first and wait for the event; otherwise set the routes of the
+node with `headscale nodes approve-routes`.

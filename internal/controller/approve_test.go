@@ -9,6 +9,7 @@ import (
 
 	tnv1 "tsunaro.io/tailnet-operator/api/v1alpha1"
 	"tsunaro.io/tailnet-operator/internal/headscale"
+	"tsunaro.io/tailnet-operator/internal/policy"
 )
 
 // approvals must approve exactly the advertised routes covered by an approver prefix that names one
@@ -28,7 +29,7 @@ func TestApprovals(t *testing.T) {
 		{ID: "2", Tags: []string{"tag:bot"}, AvailableRoutes: []string{"10.0.10.8/32"}},
 		{ID: "3", Tags: []string{"tag:fabric"}, AvailableRoutes: []string{"10.0.10.9/32"}, ApprovedRoutes: []string{"10.0.10.9/32"}},
 	}
-	got := approvals(nodes, approvers, nil)
+	got := approvals(nodes, approvers, nil, nil, nil)
 	if len(got) != 1 {
 		t.Fatalf("want delta for node 1 only, got %v", got)
 	}
@@ -38,6 +39,95 @@ func TestApprovals(t *testing.T) {
 	}
 	if want := []string{"10.0.10.1/32", "10.0.10.7/32", "10.0.20.5/32"}; !slices.Equal(a.Routes, want) {
 		t.Fatalf("routes: got %v, want %v", a.Routes, want)
+	}
+}
+
+// The approval of a host route inside egressTargetsWithin goes once no approver covers it, also
+// while the node still offers it. Every other approval stays.
+func TestApprovalsWithdraw(t *testing.T) {
+	sites := []policy.Site{
+		{Approvers: []string{"tag:gw"}, Within: []string{"198.51.100.0/28", "2001:db8::/64"}},
+		{Approvers: []string{"tag:other"}},
+	}
+	approvers := map[string][]string{
+		"192.0.2.0/24":    {"tag:gw"},
+		"198.51.100.1/32": {"tag:gw"},    // has a target
+		"198.51.100.2/32": {"tag:other"}, // the target belongs to another site
+		"198.51.100.8/30": {"tag:gw"},    // prefix of a site
+	}
+	for _, tc := range []struct {
+		name      string
+		tags      []string
+		available []string
+		approved  string
+		withdrawn bool
+	}{
+		{name: "target gone", approved: "198.51.100.3/32", withdrawn: true},
+		{name: "target gone, still offered", available: []string{"198.51.100.3/32"}, approved: "198.51.100.3/32", withdrawn: true},
+		{name: "IPv6 target gone", approved: "2001:db8::3/128", withdrawn: true},
+		{name: "target of another site", approved: "198.51.100.2/32", withdrawn: true},
+		{name: "target exists", approved: "198.51.100.1/32"},
+		{name: "inside a site prefix", approved: "198.51.100.9/32"},
+		{name: "no host route", approved: "198.51.100.4/31"},
+		{name: "outside the networks", approved: "203.0.113.5/32"},
+		{name: "router of a site without networks", tags: []string{"tag:other"}, approved: "198.51.100.3/32"},
+		{name: "no router", tags: []string{"tag:bot"}, approved: "198.51.100.3/32"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.tags == nil {
+				tc.tags = []string{"tag:gw"}
+			}
+			nodes := []headscale.Node{{ID: "1", Tags: tc.tags, AvailableRoutes: tc.available, ApprovedRoutes: []string{"192.0.2.0/24", tc.approved}}}
+			a, changed := approvals(nodes, approvers, nil, sites, nil)["1"]
+			if changed != tc.withdrawn {
+				t.Fatalf("withdrawn = %v, want %v: %+v", changed, tc.withdrawn, a)
+			}
+			if changed && (!slices.Equal(a.Removed, []string{tc.approved}) || len(a.Added) != 0 || !slices.Equal(a.Routes, []string{"192.0.2.0/24"})) {
+				t.Fatalf("got %+v", a)
+			}
+			if got := approvals(nodes, approvers, map[string]bool{}, sites, nil); len(got) != 0 {
+				t.Fatalf("a node that is no known router was changed: %v", got)
+			}
+			if got := approvals(nodes, approvers, nil, sites, []string{"1"}); len(got) != 0 {
+				t.Fatalf("the node of a gateway that does not plan was changed: %v", got)
+			}
+		})
+	}
+	// One write carries both directions.
+	a := approvals([]headscale.Node{{ID: "1", Tags: []string{"tag:gw"}, AvailableRoutes: []string{"198.51.100.1/32"}, ApprovedRoutes: []string{"198.51.100.3/32"}}}, approvers, nil, sites, nil)["1"]
+	if !slices.Equal(a.Routes, []string{"198.51.100.1/32"}) || !slices.Equal(a.Added, a.Routes) || !slices.Equal(a.Removed, []string{"198.51.100.3/32"}) {
+		t.Fatalf("add and withdraw: %+v", a)
+	}
+}
+
+// A site without advertisedBy.tags is advertised by routeApprovers. The policy approves every
+// egress target for those tags, so on such a router the approval lives as long as the target,
+// also of a target that gives the site no route (reserved, or taken by an older site).
+func TestApprovalsWithdrawRouteApprovers(t *testing.T) {
+	const host = "198.51.100.3/32"
+	in := policy.Inputs{
+		TagOwners: []string{"group:ops"}, RouteApprovers: []string{"tag:fabric"},
+		Egresses: []policy.Egress{{Namespace: "ns", Name: "eg", Tag: "tag:eg", Targets: []policy.Target{{CIDR: host, Port: 443}}}},
+		Sites:    []policy.Site{{Prefixes: []string{"192.0.2.0/24"}, Approvers: []string{"tag:fabric"}, Within: []string{"198.51.100.0/28"}}},
+	}
+	nodes := []headscale.Node{{ID: "1", Tags: []string{"tag:fabric"}, ApprovedRoutes: []string{"192.0.2.0/24", host}}}
+	withdrawn := func() []string {
+		doc, _, err := policy.Render([]byte(`{"tagOwners":{"tag:fabric":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.7:443"]}]}`), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		approvers, err := policy.Approvers(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return approvals(nodes, approvers, nil, in.Sites, nil)["1"].Removed
+	}
+	if got := withdrawn(); len(got) != 0 {
+		t.Fatalf("withdrawn while the target exists: %v", got)
+	}
+	in.Egresses = nil
+	if got := withdrawn(); !slices.Equal(got, []string{host}) {
+		t.Fatalf("withdrawn without the target = %v", got)
 	}
 }
 
@@ -53,11 +143,11 @@ func TestApprovalsNodeBinding(t *testing.T) {
 		{ID: "5", GivenName: "quiet", Tags: []string{"tag:fabric"}},
 	}
 	bound := map[string]bool{"1": true, "3": true}
-	got := approvals(nodes, approvers, bound)
+	got := approvals(nodes, approvers, bound, nil, nil)
 	if len(got) != 1 || !slices.Equal(got["1"].Routes, []string{"10.1.1.0/24"}) {
 		t.Fatalf("only the bound node with the tag gets its route, got %v", got)
 	}
-	if got := approvals(nodes, approvers, map[string]bool{}); len(got) != 0 {
+	if got := approvals(nodes, approvers, map[string]bool{}, nil, nil); len(got) != 0 {
 		t.Fatalf("an empty binding approves nothing, got %v", got)
 	}
 

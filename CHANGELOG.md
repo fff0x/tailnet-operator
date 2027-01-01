@@ -38,6 +38,17 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   unblocked site covers gives none either. Neither blocks the site. Such a route is not a prefix
   of the site: `Advertised` and `Approved` do not count it. Without the field nothing changes
   ([Site network](docs/how-to/site-network.md#egress-targets-inside-a-site)).
+- The operator withdraws the approval of a host route inside `egressTargetsWithin` once the policy
+  no longer covers it, for example after the `TailnetEgress` is deleted (event `RoutesRevoked` on
+  the `Tailnet`). The route then leaves the tailnet without a restart of the gateway Pod. This
+  also holds for an approval given by hand inside these networks; every other approval stays
+  ([When an egress target goes](docs/how-to/site-network.md#when-an-egress-target-goes)).
+
+### Changed
+
+- `TailnetGateway`: `RoutesInSync` judges only the advertised routes that the spec still plans. A
+  route that the Pod offers beyond the spec until its restart no longer gives
+  `False/NotApproved`; the message names it.
 
 ## [0.32.4] - 2026-12-30
 

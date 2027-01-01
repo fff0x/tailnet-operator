@@ -5,10 +5,12 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -129,6 +131,85 @@ func TestSiteApprovalReplay(t *testing.T) {
 				t.Fatal("unrelated host route was approved")
 			}
 		})
+	}
+}
+
+// TestSiteEgressRouteWithdrawn: the approval of a host route inside egressTargetsWithin lives as
+// long as its egress target. The router keeps offering the route, as a gateway Pod does until its
+// restart. An approval given by hand stays outside those networks and goes inside them.
+func TestSiteEgressRouteWithdrawn(t *testing.T) {
+	ctx := testContext(t)
+	hs := startHeadscale(t, ctx, "v0.29.8", "database", false)
+	const site, host, stale, byHand = "192.0.2.0/24", "198.51.100.9/32", "198.51.100.10/32", "203.0.113.5/32"
+	const base = `{"tagOwners":{"tag:fabric":[],"tag:route-fixture":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.7:443"]}]}`
+	if err := hs.client().SetPolicy(ctx, base); err != nil {
+		t.Fatal(err)
+	}
+	hs.cli(t, ctx, "users", "create", "fixture", "--output", "json")
+	router := hs.registerRouteNode(t, ctx, "router", "tag:route-fixture")
+	lone := hs.registerRouteNode(t, ctx, "lone", "tag:route-fixture") // its only approval goes
+	hs.seedAdvertisedRoutes(t, ctx, map[string][]string{router: {site, host, byHand}})
+
+	name := createTailnet(t, ctx, hs)
+	enablePolicy(t, ctx, name, base, "Apply")
+	waitApplied(t, ctx, name, "192.0.2.7:443", hs)
+	for id, routes := range map[string][]string{router: {stale, byHand}, lone: {stale}} {
+		if err := hs.client().SetApprovedRoutes(ctx, id, routes); err != nil {
+			t.Fatal(err)
+		}
+		if got := routeNode(t, ctx, hs, id).ApprovedRoutes; !sameRoutes(got, routes...) {
+			t.Fatalf("approvals by hand: %v", got)
+		}
+	}
+
+	eg := &tnv1.TailnetEgress{
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-eg", Namespace: namespace},
+		Spec: tnv1.TailnetEgressSpec{
+			TailnetRef: tnv1.TailnetRef{Name: name}, Tag: "tag:e2e-site-egress",
+			ConsumerNamespaces: []string{namespace},
+			Targets:            []tnv1.Target{{Name: name + "-target", Address: "198.51.100.9", Port: 443}},
+		},
+	}
+	s := &tnv1.TailnetSite{ObjectMeta: metav1.ObjectMeta{Name: name + "-branch"}}
+	s.Spec.TailnetRef.Name = name
+	s.Spec.Owner = "e2e"
+	s.Spec.AdvertisedBy.Tags = []string{"tag:route-fixture"}
+	s.Spec.Prefixes = []tnv1.GatewayPrefix{site}
+	s.Spec.EgressTargetsWithin = []tnv1.GatewayPrefix{"198.51.100.0/28"}
+	for _, o := range []client.Object{eg, s} {
+		if err := kube.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := client.IgnoreNotFound(kube.Delete(cleanup, o)); err != nil {
+				t.Errorf("delete fixture: %v", err)
+			}
+		})
+	}
+	eventually(t, ctx, "the target's route approved, the one without a target withdrawn", func() bool {
+		return sameRoutes(routeNode(t, ctx, hs, router).ApprovedRoutes, site, host, byHand) &&
+			sameRoutes(routeNode(t, ctx, hs, lone).ApprovedRoutes)
+	})
+
+	if err := kube.Delete(ctx, eg); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, ctx, "the route of the deleted egress withdrawn", func() bool {
+		return sameRoutes(routeNode(t, ctx, hs, router).ApprovedRoutes, site, byHand)
+	})
+	eventually(t, ctx, "RoutesRevoked event", func() bool {
+		var events corev1.EventList
+		if err := kube.List(ctx, &events); err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(events.Items, func(e corev1.Event) bool {
+			return e.InvolvedObject.Name == name && e.Reason == "RoutesRevoked" && strings.Contains(e.Message, host)
+		})
+	})
+	if !siteCond(getSite(t, ctx, s.Name), "Ready", metav1.ConditionTrue, "Ready") {
+		t.Fatal("the site must stay Ready")
 	}
 }
 

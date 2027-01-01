@@ -80,8 +80,13 @@ func (r *TailnetGatewayReconciler) reconcileFresh(ctx context.Context, req ctrl.
 	// Images, routes (TS_ROUTES) and LB pool labels follow the spec. The reconcile never restarts
 	// the running Pod (StatefulSet OnDelete): it reports staleness, and only a named request of a
 	// console admin (or a kubectl delete) applies the template.
+	planned := observation.Routes // without a plan RoutesInSync judges every advertised route
 	if observation.Completed {
-		status, wReason, wMessage := r.reconcileWorkload(ctx, g, tn, observation)
+		plan, err := gateway.PlanSpecRoutes(ctx, r.RuntimeClient, r.OperatorNamespace, g)
+		if err == nil {
+			planned = plan.Routes
+		}
+		status, wReason, wMessage := r.reconcileWorkload(ctx, g, tn, observation, plan, err)
 		meta.SetStatusCondition(&g.Status.Conditions, metav1.Condition{Type: "WorkloadCurrent", Status: status, Reason: wReason, Message: wMessage, ObservedGeneration: g.Generation})
 	} else {
 		// Not observed, not removed: an absent condition is indistinguishable from a never-reconciled CR.
@@ -97,7 +102,7 @@ func (r *TailnetGatewayReconciler) reconcileFresh(ctx context.Context, req ctrl.
 	} else {
 		meta.RemoveStatusCondition(&g.Status.Conditions, "ServiceReady")
 	}
-	meta.SetStatusCondition(&g.Status.Conditions, routesInSync(g, observation, tn, reason))
+	meta.SetStatusCondition(&g.Status.Conditions, routesInSync(g, observation, planned, tn, reason))
 	for _, name := range []string{"StaleNodes", "ClusterDNSForward"} {
 		meta.SetStatusCondition(&g.Status.Conditions, metav1.Condition{Type: name, Status: metav1.ConditionUnknown, Reason: "ExternallyManaged", Message: "Fresh bootstrap does not manage stale nodes or cluster DNS forwarding.", ObservedGeneration: g.Generation})
 	}
@@ -261,8 +266,8 @@ func (r *TailnetGatewayReconciler) hubRoutes(ctx context.Context, g *tnv1.Tailne
 
 // reconcileWorkload brings the Service pool labels and the StatefulSet template (images, routes,
 // env, container ports) in line with the spec and reports whether the running Pod already matches.
-func (r *TailnetGatewayReconciler) reconcileWorkload(ctx context.Context, g *tnv1.TailnetGateway, tn *tnv1.Tailnet, o gateway.FreshObservation) (metav1.ConditionStatus, string, string) {
-	plan, err := gateway.PlanSpecRoutes(ctx, r.RuntimeClient, r.OperatorNamespace, g)
+// plan and err are the result of gateway.PlanSpecRoutes for g.
+func (r *TailnetGatewayReconciler) reconcileWorkload(ctx context.Context, g *tnv1.TailnetGateway, tn *tnv1.Tailnet, o gateway.FreshObservation, plan gateway.RoutePlan, err error) (metav1.ConditionStatus, string, string) {
 	if errors.Is(err, gateway.ErrHubRoutesMissing) || errors.Is(err, gateway.ErrHubRoutesNotPublished) || errors.Is(err, gateway.ErrHubRoutesInvalid) {
 		return metav1.ConditionFalse, "WorkloadUpdateBlocked", "The routes from the hub are not available (condition HubRoutes); nothing is written."
 	}
@@ -307,19 +312,28 @@ func (r *TailnetGatewayReconciler) reconcileWorkload(ctx context.Context, g *tnv
 
 // routesInSync reports whether Headscale approved every route the completion receipt advertises.
 // It only reads: approvals come from the policy controller (autoApprovers replay), never from here.
-func routesInSync(g *tnv1.TailnetGateway, o gateway.FreshObservation, tn *tnv1.Tailnet, reason string) metav1.Condition {
+// A route outside planned, which the Pod offers until it restarts, needs no approval: the message
+// names it, the status does not change.
+func routesInSync(g *tnv1.TailnetGateway, o gateway.FreshObservation, planned []string, tn *tnv1.Tailnet, reason string) metav1.Condition {
 	c := metav1.Condition{Type: "RoutesInSync", Status: metav1.ConditionUnknown, Reason: reason, Message: "Routes are judged once the gateway is Ready.", ObservedGeneration: g.Generation}
 	if !o.Ready {
 		return c
 	}
-	var missing []string
+	var missing, extra []string
 	for _, route := range o.Routes {
-		if !slices.Contains(o.Approved, route) {
+		switch {
+		case slices.Contains(o.Approved, route):
+		case slices.Contains(planned, route):
 			missing = append(missing, route)
+		default:
+			extra = append(extra, route)
 		}
 	}
 	if len(missing) == 0 {
 		c.Status, c.Reason, c.Message = metav1.ConditionTrue, "Approved", "Every advertised route is approved."
+		if len(extra) > 0 {
+			c.Message = "Every route of the spec is approved. The Pod also offers, without approval and until it restarts: " + strings.Join(extra, ", ") + "."
+		}
 		return c
 	}
 	c.Status, c.Reason = metav1.ConditionFalse, "NotApproved"

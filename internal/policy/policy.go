@@ -67,6 +67,9 @@ type Site struct {
 	// Routers are the Headscale node IDs the site names as its routers. The render does not use
 	// them; a hub tells these routers the prefixes above.
 	Routers []string
+	// Within are the networks whose egress targets are host routes of the site. The render does
+	// not use them; the route approval withdraws a host route inside them that lost its target.
+	Within []string
 }
 
 // Grant is one TailnetGrant the controller found valid and unexpired: who may reach a tag or
@@ -124,6 +127,9 @@ type Inputs struct {
 	Gateways                 []Gateway
 	Sites                    []Site
 	Grants                   []Grant
+	// Unplanned are the Headscale node IDs of gateways left out of Gateways because their routes
+	// do not plan. The render does not use them; the route approval withdraws nothing from them.
+	Unplanned []string
 	// NodeBinding leaves autoApprovers to the base: neither generated entries nor a fragment's
 	// are rendered, because the operator approves routes on known router nodes itself.
 	NodeBinding bool

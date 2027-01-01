@@ -262,7 +262,7 @@ kubectl get tailnetsite prod-1-lan                                              
 | --- | --- | --- |
 | `Ready=False/Provisioning` for minutes | Pod not yet running | `kubectl -n tailnet-system describe pod prod-1-gw-0`: image pull, kernel preflight (`/dev/net/tun`, `ip_forward`), Pod Security admission |
 | `Ready=False/FreshBlocked` | bootstrap blocked: key expired before registration, receipt or template drift, a pool key colliding with an operator label, or children of an earlier bootstrap that stopped halfway | alert `TailnetGatewayFreshBlocked`; runbook [OPERATIONS](../OPERATIONS.md#monitoring-gateway-fresh-blocked). Leftovers: set `deletionPolicy: Delete`, delete the CR, recreate it — the teardown removes everything carrying the Gateway's label |
-| `RoutesInSync=False/NotApproved` | advertised but not approved | `policy.mode: Apply` with the tag in `routeApprovers`, or approve in Headscale |
+| `RoutesInSync=False/NotApproved` | a route of the spec is advertised but not approved | `policy.mode: Apply` with the tag in `routeApprovers`, or approve in Headscale |
 | `ServiceReady=False/LBPending` | no LoadBalancer address | pool CIDR contains `loadBalancerIP`, selector matches `poolLabels`, LB controller healthy; `Ready` does not wait for this |
 | `WorkloadCurrent=False/PodTemplateStale` | image or route change written to the template | delete Pod `prod-1-gw-0` when convenient, with `kubectl` or from the [console](../console/spokes-gateways.md); the running Pod keeps serving |
 | `WorkloadCurrent=False/WorkloadUpdateBlocked` | an IPv6 route, a `tailnetLBCIDR` that no longer contains the LB IP, or an unverified StatefulSet | revert the spec; IPv6 routes are not supported yet |

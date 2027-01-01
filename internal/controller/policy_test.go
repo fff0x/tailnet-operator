@@ -29,6 +29,8 @@ func TestPolicyCollect(t *testing.T) {
 			Policy: tnv1.PolicySpec{BaseConfigMap: "policy", TagOwners: []string{"group:operator"}, RouteApprovers: []string{"tag:fabric"}}},
 	}
 	ref := tnv1.TailnetRef{Name: "corp"}
+	broken := gatewayFixture("broken", "corp", "not-a-cidr", "198.51.100.0/24", nil)
+	broken.Status.NodeID = "7"
 	objs := []runtime.Object{
 		&tnv1.TailnetEgress{ObjectMeta: metav1.ObjectMeta{Name: "billing-dev", Namespace: "tailnet-system"},
 			Spec: tnv1.TailnetEgressSpec{TailnetRef: ref, Targets: []tnv1.Target{
@@ -49,7 +51,7 @@ func TestPolicyCollect(t *testing.T) {
 		gatewayFixture("site", "corp", "10.0.0.0/24", "198.51.100.0/24", nil),
 		gatewayFixture("noadv", "corp", "10.1.0.0/24", "198.51.100.0/24", ptr.To(false)),
 		gatewayFixture("foreign", "lab", "10.2.0.0/24", "198.51.100.0/24", nil),
-		gatewayFixture("broken", "corp", "not-a-cidr", "198.51.100.0/24", nil),
+		broken,
 	}
 	r := &TailnetPolicyReconciler{Client: fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(objs...).Build(), Scheme: s, OperatorNamespace: "tailnet-system"}
 
@@ -76,6 +78,9 @@ func TestPolicyCollect(t *testing.T) {
 	// egress /32 and /128 targets unless advertiseEgressTargets is off; DNS names are skipped).
 	if len(in.Gateways) != 2 || len(skipped) != 2 || skipped[1] != "gateway/broken" {
 		t.Fatalf("gateways = %+v, skipped = %v", in.Gateways, skipped)
+	}
+	if !slices.Equal(in.Unplanned, []string{"7"}) {
+		t.Fatalf("nodes of gateways that do not plan = %v", in.Unplanned)
 	}
 	want := []string{"10.0.0.0/24", "10.0.10.20/32", "10.0.10.21/32", "198.51.100.0/24", "fd00::1/128"}
 	if got := in.Gateways[1].Routes; !slices.Equal(got, want) || !slices.Equal(in.Gateways[1].Tags, []string{"tag:site"}) {

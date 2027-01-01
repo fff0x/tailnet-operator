@@ -806,13 +806,16 @@ re-minted or rotated afterwards, and nothing has to be:
 
 ## Rollback
 
-No reconcile restarts the Pod, and the operator never de-approves routes, so every rollback is a spec revert
-plus, at most, one Pod deletion. The receipt is not touched by any of these.
+No reconcile restarts the Pod, so every rollback is a spec revert plus, at most, one Pod deletion.
+The operator withdraws the approval of a route in one case only: a host route inside
+`egressTargetsWithin` of a `TailnetSite` that the policy no longer covers
+([Site network](../how-to/site-network.md#when-an-egress-target-goes)). The receipt is not touched
+by any of these.
 
 | Situation | Action | What stays |
 |---|---|---|
 | New `image`/`dns.image` misbehaves | revert the image fields; `WorkloadCurrent=PodTemplateStale` → delete Pod `<gateway>-0` | node identity, routes, state Secret |
-| Wrong `routes.lan` / `tailnetLBCIDR` / egress route | revert the spec; the template follows within 5 s; delete the Pod to re-advertise | approvals in Headscale (removed routes stay approved — withdraw by hand with `headscale nodes approve-routes` if they must go) |
+| Wrong `routes.lan` / `tailnetLBCIDR` / egress route | revert the spec; the template follows within 5 s; delete the Pod to re-advertise | approvals in Headscale (removed routes stay approved, except an egress route inside `egressTargetsWithin` of a site — withdraw by hand with `headscale nodes approve-routes` if they must go) |
 | Routes from the hub must go, or a downgrade to a version without `routes.fromHub` | write the routes into `routes.lan` and remove `fromHub` in one change, before the downgrade; the template keeps the same set, so no Pod deletion is needed | the ConfigMap (delete it by hand), approvals in Headscale |
 | Pool labels wrong | revert `service.poolLabels`; only keys recorded in `tsunaro.io/pool-label-keys` are removed | LoadBalancer IP |
 | Pinned identity field changed (`IdentityChanged`) | revert the field — nothing was written; or recreate with `deletionPolicy: Delete` | everything until you recreate |
@@ -990,8 +993,10 @@ A nil suspend value is treated as true. With explicit `false`, the minimal write
 reports `Provisioning`, `FreshBlocked`, `IdentityChanged`, missing dependencies, or `FreshRuntimeReady`.
 `Registered`, `DNSReady` and `Ready` describe verified identity plus Pod/listener
 health, not DNS query results. `RoutesInSync` is `True/Approved` once Headscale approved every
-route of the completion receipt, `False/NotApproved` (message names the missing prefixes) otherwise,
-and `Unknown` until the gateway is Ready. The gateway controller only reads this: when the Tailnet
+route of the completion receipt that the spec still plans, `False/NotApproved` (message names the
+missing prefixes) otherwise, and `Unknown` until the gateway is Ready. A route that the Pod offers
+beyond the spec until its restart needs no approval; the message names it. While the routes do not
+plan, every route of the receipt counts. The gateway controller only reads this: when the Tailnet
 owns its policy (`policy.mode: Apply`), the policy controller renders the gateway tags and routes
 into `tagOwners`/`autoApprovers.routes` and its replay approves them within one policy reconcile
 (≤ 5 min); otherwise approve in Headscale or through your own `autoApprovers`. Stale-node

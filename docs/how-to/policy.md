@@ -35,8 +35,10 @@ rendered once. Base grants are never changed.
 advertised before its approver existed stays "available, not approved". After every successful write
 (and every `InSync` check) the operator lists the nodes and approves each advertised route that lies
 inside an `autoApprovers.routes` prefix of the rendered policy naming one of the node's tags —
-exactly what the event would have done, nothing more. Approvals are never removed. Events
-`RoutesApproved` / `RouteApprovalFailed` on the `Tailnet` show what happened.
+exactly what the event would have done, nothing more. The operator removes an approval in one case
+only: a host route inside `egressTargetsWithin` of a `TailnetSite` that the policy no longer covers
+([Site network](site-network.md#when-an-egress-target-goes)). Events `RoutesApproved`,
+`RoutesRevoked` and `RouteApprovalFailed` on the `Tailnet` show what happened.
 
 A fresh `TailnetGateway` is covered by the same replay: its tags and the routes it advertises are
 rendered into the policy, so its node gets them approved without a manual `approve-routes`. The

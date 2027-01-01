@@ -341,7 +341,7 @@ tests:
           - exp_labels: {name: branch-b, tailnet: lab, reason: OverlapsSite, severity: warning}
             exp_annotations:
               summary: TailnetSite blocked by a route conflict
-              description: The site overlaps a reserved network or an older site (reason label) and nothing is rendered or approved for it. Resolve the overlap in the CRs; the operator never de-approves routes.
+              description: The site overlaps a reserved network or an older site (reason label) and nothing is rendered or approved for it. Resolve the overlap in the CRs; the block removes no approval.
               runbook_url: docs/OPERATIONS.md#monitoring-route-conflict
       - eval_time: 29m
         alertname: TailnetUnmanagedRouteOverlap

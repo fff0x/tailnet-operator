@@ -44,6 +44,8 @@ type TailnetSiteSpec struct {
 	// neither does a target that a prefix of an unblocked site covers. Of two sites that name
 	// the same network, the older one takes the target. These networks never block the site, and
 	// such a route is no prefix of it: routesAdvertised and routesApproved do not count it.
+	// Inside these networks the operator also withdraws, on the site's advertisers, the approval
+	// of a host route that the policy no longer covers, also of one approved by hand.
 	// +optional
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=set

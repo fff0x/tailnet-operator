@@ -166,7 +166,7 @@ type PolicySpec struct {
 	// is also a known router — the node of a TailnetGateway of this Tailnet in this cluster, a
 	// router an adopted spoke fragment names, or a node in a TailnetSite's advertisedBy.nodes.
 	// With Node the operator renders no autoApprovers of its own, so a tag alone approves nothing;
-	// autoApprovers of the base stay as they are. An approval is never removed.
+	// autoApprovers of the base stay as they are. A change of this field removes no approval.
 	// +optional
 	// +kubebuilder:default=Tag
 	// +kubebuilder:validation:Enum=Tag;Node
