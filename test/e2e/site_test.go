@@ -42,8 +42,8 @@ func siteCond(s *tnv1.TailnetSite, typ string, status metav1.ConditionStatus, re
 func TestSiteApprovalReplay(t *testing.T) {
 	for _, version := range versions {
 		t.Run(version, func(t *testing.T) {
-			if version != "v0.29.8" {
-				t.Skip("unsupported capability row; route fixture is verified only on v0.29.8")
+			if version != "v0.29.9" {
+				t.Skip("unsupported capability row; route fixture is verified only on v0.29.9")
 			}
 			ctx := testContext(t)
 			hs := startHeadscale(t, ctx, version, "database", false)
@@ -139,7 +139,7 @@ func TestSiteApprovalReplay(t *testing.T) {
 // restart. An approval given by hand stays outside those networks and goes inside them.
 func TestSiteEgressRouteWithdrawn(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.8", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.9", "database", false)
 	const site, host, stale, byHand = "192.0.2.0/24", "198.51.100.9/32", "198.51.100.10/32", "203.0.113.5/32"
 	const base = `{"tagOwners":{"tag:fabric":[],"tag:route-fixture":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.7:443"]}]}`
 	if err := hs.client().SetPolicy(ctx, base); err != nil {
@@ -219,7 +219,7 @@ func TestSiteEgressRouteWithdrawn(t *testing.T) {
 // and naming it as well approves it.
 func TestRouteBindingNode(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.8", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.9", "database", false)
 	const site = "192.0.2.0/24"
 	const base = `{"tagOwners":{"tag:fabric":[],"tag:route-fixture":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.7:443"]}]}`
 	if err := hs.client().SetPolicy(ctx, base); err != nil {

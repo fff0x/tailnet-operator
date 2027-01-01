@@ -49,6 +49,10 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - `TailnetGateway`: `RoutesInSync` judges only the advertised routes that the spec still plans. A
   route that the Pod offers beyond the spec until its restart no longer gives
   `False/NotApproved`; the message names it.
+- The tests run against Headscale 0.29.9 instead of 0.29.8: Tier 1 with the pinned release
+  binaries, the kind suites with the image pinned by digest. 0.28.0 stays the oldest tested
+  version. 0.29.8 stays the lower bound once a client runs Tailscale 1.106 or later, but no test
+  runs against it any more ([Compatibility](docs/reference/compatibility.md)).
 
 ## [0.32.4] - 2026-12-30
 

@@ -83,7 +83,7 @@ func spokeStatus(tn *tnv1.Tailnet, name string) *tnv1.SpokeStatus {
 // Without update the hub reports Forbidden and the ConfigMap stays as it is.
 func TestHubPublishesSpokeRoutes(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.8", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.9", "database", false)
 	name := createTailnet(t, ctx, hs)
 	enablePolicy(t, ctx, name, `{"groups":{"group:ops":["ops@"]},"tagOwners":{"tag:fabric":["group:ops"]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.1:443"]}]}`, "Apply")
 	waitApplied(t, ctx, name, "192.0.2.1:443", hs)
@@ -171,7 +171,7 @@ func TestHubPublishesSpokeRoutes(t *testing.T) {
 // stays live; the stored token never shows up in status.
 func TestHubSpokePull(t *testing.T) {
 	ctx := testContext(t)
-	hs := startHeadscale(t, ctx, "v0.29.8", "database", false)
+	hs := startHeadscale(t, ctx, "v0.29.9", "database", false)
 	// The spoke's router: a node with a tag of the spoke that offers the spoke's host route.
 	if err := hs.client().SetPolicy(ctx, `{"tagOwners":{"tag:egress-prod-2-db":[]},"acls":[{"action":"accept","src":["*"],"dst":["192.0.2.1:443"]}]}`); err != nil {
 		t.Fatal(err)

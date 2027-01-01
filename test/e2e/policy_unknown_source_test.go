@@ -30,7 +30,7 @@ func TestUndeclaredSourceDoesNotFreezePolicy(t *testing.T) {
 	}
 	for _, version := range versions {
 		t.Run(version, func(t *testing.T) {
-			if version != "v0.29.8" {
+			if version != "v0.29.9" {
 				t.Skip("unsupported capability row; covered by TestPreflight")
 			}
 			for _, tc := range cases {

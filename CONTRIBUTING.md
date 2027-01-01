@@ -38,7 +38,7 @@ See [the runner's safety boundaries](https://app.radicle.xyz/nodes/seed.this-is-
 The complete local run is `task e2e-full`. It has three parts, and a failing part stops the run:
 
 1. `task ci-local`: the exact CI gate (`hack/ci-test.sh` — gofmt/vet, govulncheck, unit, chart,
-   admission against envtest 1.31, Tier 1 against real Headscale 0.28.0 and 0.29.8) in the CI test
+   admission against envtest 1.31, Tier 1 against real Headscale 0.28.0 and 0.29.9) in the CI test
    container. The gate runs once; the host toolchain has no part in it.
 2. Both packet filter tests of the flow enforcer on the host (`enforce nft: both`). The container
    of `task ci-local` runs only `TestApply`, and the CI broker runs neither
