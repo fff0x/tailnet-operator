@@ -21,6 +21,28 @@ routing, one policy writer, IPv4 gateway) are collected in [Limitations](limitat
 | Helm | 3 or 4 | Chart has no CRD dependencies by default; monitoring objects are opt-in |
 | Architectures | `linux/amd64`, `linux/arm64` | One multi-arch image carries operator, agent and gateway; the pinned `tailscale`/`coredns` gateway digests are multi-arch indexes |
 
+## Routes from the hub and egress targets of a site (v0.33.0)
+
+Three CRDs have one new field each: `TailnetGateway.spec.routes.fromHub`,
+`Tailnet.spec.policy.spokes[].routesConfigMap` and `TailnetSite.spec.egressTargetsWithin`. The
+chart has one new value, `policy.fragmentReader.routeConfigMaps`; its default adds no right. The
+agents and the flow enforcer are unchanged, so no agent image must move.
+
+- **Order.** Apply the CRDs first, then raise chart and image. Set the fields only after that:
+  the CRDs of an older version drop them.
+- **Without the new fields.** `RoutesInSync` judges only the routes that the spec still plans: a
+  route that a Pod offers beyond the spec until its restart no longer gives `False/NotApproved`.
+  The skipped list of `PolicyRendered` names one more cause ("egress target of a site in a
+  reserved network"). No approval is withdrawn.
+- **Withdrawal.** Inside the networks of `egressTargetsWithin` the operator withdraws the approval
+  of a host route that the policy no longer covers (event `RoutesRevoked` on the `Tailnet`). This
+  includes an approval given by hand. Name such a host in `spec.prefixes` of the site to keep it
+  ([When an egress target goes](../how-to/site-network.md#when-an-egress-target-goes)).
+- **Rollback.** Before a rollback to an older version, write the routes of `fromHub` into
+  `routes.lan`, name the egress targets of `egressTargetsWithin` in `spec.prefixes`, and remove
+  the three fields: the CRDs of an older version drop them, and the gateways lose these routes at
+  their next restart.
+
 ## Egress destinations from the routes (v0.32.4)
 
 The `TailnetGateway` CRD has one new field, `spec.egress.cilium.destinationsFromRoutes`, and

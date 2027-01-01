@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.33.0] - 2027-01-01
+
 ### Added
 
 - `TailnetGateway`: with `spec.routes.fromHub` a gateway on a spoke takes further routes from a
