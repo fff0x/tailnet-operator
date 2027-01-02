@@ -36,9 +36,11 @@ Go · [controller-runtime](https://github.com/kubernetes-sigs/controller-runtime
   with a Secret or cert-manager certificate and forward HTTP or explicitly verified HTTPS to the
   app, routed by SNI — no shared gateway needed.
 - **`TailnetSite`** (cluster-scoped) — a remote network behind a subnet router: a branch `/24`, a
-  management range, a single host as `/32`. Declared once in the policy-owning cluster; the router
-  is identified **by tag**, so any tagged router, in this or another cluster, qualifies. The operator renders
-  the `autoApprovers`, replays approvals, blocks overlaps with `reservedNetworks` or older sites and
+  management range, a single host as `/32`. Declared once in the policy-owning cluster. By default
+  the router is identified **by tag**, so any tagged router, in this or another cluster, qualifies;
+  the operator renders the `autoApprovers` and replays approvals. With `policy.routeBinding: Node`
+  it renders no `autoApprovers` and approves only on known routers: its gateways, the routers of an
+  adopted spoke fragment and `advertisedBy.nodes`. It blocks overlaps with `reservedNetworks` or older sites and
   reports `Advertised`/`Approved`/`Ready`. Who may *reach* the site is a grant in the base policy or a
   `TailnetGrant`.
 - **`TailnetGrant`** (cluster-scoped) — TCP access for people or policy groups to one target: an
@@ -47,9 +49,10 @@ Go · [controller-runtime](https://github.com/kubernetes-sigs/controller-runtime
   clock. The kind is administrative: a grant bypasses `allowFrom`.
 - **`TailnetGateway`** (cluster-scoped) — the subnet router and split-DNS resolver as a CR: one
   kernel-mode Tailscale Pod advertising the site LAN, the tailnet LoadBalancer range and every
-  egress target, plus a CoreDNS that serves the hosts file as the authoritative zone. Identity is
-  pinned in a state Secret and immutable receipts; **fresh-only** — it creates a new node and never
-  adopts, restarts or replaces one. Suspended by default.
+  egress target (switchable with `advertiseEgressTargets`), plus a CoreDNS that serves the hosts
+  file as the authoritative zone. Identity is pinned in a state Secret and immutable receipts;
+  **fresh-only** — it creates a new node and never adopts or replaces one, and restarts the Pod
+  only on a console admin's request. Suspended by default.
 - **`TailnetAccessRequest`** (cluster-scoped) — a request for a `TailnetGrant` or its extension,
   written and decided in the [console](docs/console/_index.md); the operator ignores it.
 - **The tag is the authorization.** Each CR is its own node with its own tag; the policy's grants for
@@ -109,15 +112,18 @@ spec:
 
 ```sh
 kubectl get tailnet,tailnetegress,tailnetingress -A
-# NAME                             SERVER                   APIKEY   EXPIRES                COMPAT       POLICY    DNS            AGE
-# tailnet.tsunaro.io/corp   https://ts.example.com   True     2026-10-28T12:00:00Z   Compatible   Applied   CannotVerify   3d
+# NAME                      SERVER                   APIKEY   EXPIRES                COMPAT       POLICY    SPOKES   DNS            AGE
+# tailnet.tsunaro.io/corp   https://ts.example.com   True     2026-10-28T12:00:00Z   Compatible   Applied            CannotVerify   3d
 #
-# NAMESPACE        NAME                                          TAG                      HOSTNAME             READY   AGE
-# tailnet-system   tailnetegress.tsunaro.io/billing-dev   tag:egress-billing-dev   egress-billing-dev   True    2m
+# NAMESPACE        NAME                                   TAG                      HOSTNAME             READY   AGE
+# tailnet-system   tailnetegress.tsunaro.io/billing-dev   tag:egress-billing-dev   egress-billing-dev   Ready   2m
 #
-# NAMESPACE   NAME                                    TAG                HOSTNAME       HOSTS                                             READY   AGE
-# shop-dev    tailnetingress.tsunaro.io/shop   tag:ingress-shop   ingress-shop   [shop-shop-dev.prod-1.tailnet.example.internal]   True    2m
+# NAMESPACE   NAME                             TAG                HOSTNAME       READY   AGE
+# shop-dev    tailnetingress.tsunaro.io/shop   tag:ingress-shop   ingress-shop   Ready   2m
 ```
+
+`READY` shows the reason of the `Ready` condition. `-o wide` adds the ingress `HOSTS`, here
+`shop-shop-dev.prod-1.tailnet.example.internal`.
 
 A pod in `billing-dev` dials `db-1.tailnet-system.svc:1521` or `https://api.corp.example`; a tailnet
 peer in `group:shop` dials `shop-shop-dev.prod-1.tailnet.example.internal:5432`. The policy behind
@@ -163,7 +169,7 @@ task crds deploy-gen # regenerate CRDs and deploy/operator.yaml from their sourc
 task test-validation # admission tests on envtest (KUBEBUILDER_ASSETS)
 task e2e             # manager against envtest + real Headscale (pinned downloads)
 task e2e-kind        # rootless kind: install, failover, HTTP ingress with cert-manager
-task e2e-full        # CI gate + every kind suite in one run (~75 min, delegated scope; see CONTRIBUTING)
+task e2e-full        # CI gate + every kind suite in one run (~60 min, delegated scope; see CONTRIBUTING)
 task image           # build the combined image locally
 ```
 

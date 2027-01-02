@@ -4,6 +4,16 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Fixed
+
+- Docs: the tutorial, the how-to guides, the reference and the explanation pages describe the
+  current behaviour again. The samples show the current columns, among them `SPOKES`, the reason
+  in `READY` and the ingress `HOSTS` only with `-o wide`. The tutorial's hub policy gives the
+  generated tags no owner. The reason tables name the reasons that were missing, among them the
+  `Backend*` reasons, `TLSInvalidDNSName` and the order in which `Ready` takes them. The backup
+  table names the objects that were missing, and the console pages name its current pages,
+  answers and audit check.
+
 ## [0.33.0] - 2027-01-01
 
 ### Added
