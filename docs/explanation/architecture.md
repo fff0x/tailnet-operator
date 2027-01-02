@@ -114,8 +114,10 @@ flowchart LR
 ```
 
 `TailnetGateway` is the one persistent identity: created exactly once, pinned by receipts, never
-restarted or adopted by the operator. Route changes flow into the StatefulSet template, the hosts
-file into the CoreDNS zone. Deleting the CR removes nothing unless `deletionPolicy: Delete`.
+adopted by the operator and restarted only when you delete its Pod or a console admin asks for it.
+Route changes flow into the StatefulSet template, the hosts file into the CoreDNS zone. Deleting
+the CR removes nothing unless `deletionPolicy: Delete`; only an owned `CiliumEgressGatewayPolicy`
+goes with the CR.
 
 ## Policy and keys: what the operator says to Headscale
 
@@ -137,7 +139,8 @@ sequenceDiagram
 Everything the operator writes to Headscale is derived from CRs and visible beforehand: the
 rendered policy lands in a ConfigMap, `DryRun` shows it without writing. A second cluster that shares
 the Headscale cannot write; in `mode: Export` it renders only its own entries into a fragment
-ConfigMap, which the single Apply writer merges after review — see
+ConfigMap, which the single Apply writer merges, after an admin's approval with `approval: Manual`
+— see
 [Second cluster](../how-to/policy.md#second-cluster-export-on-the-spoke-merge-on-the-hub).
 
 ## Console: a web view, with optional grant management
@@ -157,7 +160,7 @@ flowchart LR
   con -.->|code exchange, keys, UserInfo| idp
 ```
 
-The chart renders the console with `console.enabled`; it is not created by a CR. It reads four
+The chart renders the console with `console.enabled`; it is not created by a CR. It reads five
 kinds through its own ClusterRole and by default writes nothing, neither to Kubernetes nor to
 Headscale. With `console.accessManagement` it creates and patches TailnetGrants, which the operator
 renders like any other grant: the console never talks to Headscale. Access requests are
@@ -175,10 +178,10 @@ no update channel exists beyond plain GETs. The admin publishes the console with
 
 | CR | Kubernetes objects (owned, garbage-collected with the CR) | Headscale side | On delete |
 | --- | --- | --- | --- |
-| `Tailnet corp` | Secret `corp-apikey` (working key, expiry in annotations); with `dns`: ConfigMap `spec.dns.hostsConfigMap`; with `policy`: ConfigMap `<base>-rendered` | API keys created and expired on rotation; policy written in `Apply` | Secret and ConfigMaps go; the live policy and keys stay as they are |
+| `Tailnet corp` | Secret `corp-apikey` (working key, expiry in annotations); with `dns`: ConfigMap `spec.dns.hostsConfigMap`; with `policy`: ConfigMap `<base>-rendered`; in `mode: Export`: ConfigMap `corp-policy-fragment`; with `policy.spokes[]`: ConfigMaps `<spoke>-policy-fragment-approved` and `-pending` (the ConfigMap of `routesConfigMap` lives on the spoke and is not owned); with `spec.hub`: Secret `corp-hubkey` | API keys created and expired on rotation; policy written in `Apply` | Secret and ConfigMaps go; the live policy and keys stay as they are |
 | `TailnetEgress billing-dev` | Deployment `billing-dev`, ConfigMap `billing-dev-targets`, Secret `billing-dev-authkey`, one Service per target (named after the target), NetworkPolicy `billing-dev` | Pre-auth key (reusable, ephemeral, rotated); node `egress-billing-dev`; stale offline duplicates removed | Objects are garbage-collected; the ephemeral node ages out |
 | `TailnetIngress shop` | Deployment `ingress-shop`, ConfigMap `shop-targets`, Secret `shop-authkey`, NetworkPolicy `ingress-shop`, ServiceAccount/Role/RoleBinding `ingress-shop`, state Secret `ingress-shop-state-<hash>`; `mode: http` with an issuer: cert-manager Certificate and its TLS Secret | Pre-auth key (reusable, non-ephemeral, rotated); persistent node `ingress-shop`; DNS name in the hosts file | Objects are garbage-collected; the operator deletes the node (best effort, before the finalizer is dropped) |
-| `TailnetGateway corp-gateway` | StatefulSet, headless Service, LoadBalancer Service, DNS ClusterIP Service, CoreDNS ConfigMap, ServiceAccount, Role, RoleBinding, PDB; state Secret and auth Secret; receipt ConfigMaps — none with an owner reference | Non-ephemeral bootstrap key; persistent node; approved routes | `Retain` (default): nothing; `Delete`: fail-closed teardown of what this Gateway provably created |
+| `TailnetGateway corp-gateway` | StatefulSet, headless Service, LoadBalancer Service, DNS ClusterIP Service, CoreDNS ConfigMap, ServiceAccount, Role, RoleBinding, PDB; state Secret and auth Secret; receipt ConfigMaps — none with an owner reference. With `spec.egress`: a `CiliumEgressGatewayPolicy`, owned by the CR | Non-ephemeral bootstrap key; persistent node; approved routes | `Retain` (default): nothing but the owned `CiliumEgressGatewayPolicy`; `Delete`: fail-closed teardown of what this Gateway provably created |
 | `TailnetSite` | none | `autoApprovers` and approvals for the declared network | Rendered policy loses the entries |
 | `TailnetGrant` | none | One grant in the rendered policy while the target is valid and `expiresAt` has not passed | Rendered policy loses the grant at the next policy reconcile |
 

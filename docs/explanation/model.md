@@ -26,9 +26,11 @@ Diagrams of the resulting shape, one per scenario, and the full list of objects 
   short alias) terminate TLS on the agent with a Secret or cert-manager certificate and forward HTTP
   or explicitly verified HTTPS to the app, routed by SNI — no shared gateway needed.
 - **`TailnetSite`** (cluster-scoped) — a remote network behind a subnet router: a branch `/24`, a
-  management range, a single host as `/32`. Declared once in the policy-owning cluster; the router
-  is identified **by tag**, so any tagged router, in this or another cluster, qualifies. The operator renders
-  the `autoApprovers`, replays approvals, blocks overlaps with `reservedNetworks` or older sites and
+  management range, a single host as `/32`. Declared once in the policy-owning cluster. By default
+  the router is identified **by tag**, so any tagged router, in this or another cluster, qualifies;
+  the operator renders the `autoApprovers` and replays approvals. With `policy.routeBinding: Node`
+  it renders no `autoApprovers` and approves only on known routers: its gateways, the routers of an
+  adopted spoke fragment and `advertisedBy.nodes`. It blocks overlaps with `reservedNetworks` or older sites and
   reports `Advertised`/`Approved`/`Ready`. Who may *reach* the site is a grant in the base policy or a
   `TailnetGrant`.
 - **`TailnetGrant`** (cluster-scoped) — TCP access for people or policy groups to one target: an
@@ -41,9 +43,10 @@ Diagrams of the resulting shape, one per scenario, and the full list of objects 
   `TailnetGrant`. Its status names nobody; the approvals are in the console's audit log.
 - **`TailnetGateway`** (cluster-scoped) — the subnet router and split-DNS resolver as a CR: one
   kernel-mode Tailscale Pod advertising the site LAN, the tailnet LoadBalancer range and every
-  egress target, plus a CoreDNS that serves the hosts file as the authoritative zone. Identity is
-  pinned in a state Secret and immutable receipts; **fresh-only** — it creates a new node and never
-  adopts, restarts or replaces one. Suspended by default.
+  egress target (switchable with `advertiseEgressTargets`), plus a CoreDNS that serves the hosts
+  file as the authoritative zone. Identity is pinned in a state Secret and immutable receipts;
+  **fresh-only** — it creates a new node and never adopts or replaces one, and restarts the Pod
+  only on a console admin's request. Suspended by default.
 - **The tag is the authorization.** Each CR is its own node with its own tag; the policy's grants for
   that tag decide what it may reach (egress) or who may reach it (ingress). Without
   `Tailnet.spec.policy` the operator only *reads* the policy and reports what is missing; with it, the
@@ -78,8 +81,9 @@ restart to add or remove a target:
   (including the base's `tests`) before storing, so a rejected render never becomes active. After a
   successful write it replays missed `autoApprovers` approvals (a route advertised before its
   approver existed) on the routers, so `NotApproved` heals without `headscale nodes approve-routes`.
-  It also renders every `TailnetGrant` with a valid target, writes the grant status and schedules
-  itself for the next `expiresAt`; a grant has no reconciler of its own.
+  It also renders every `TailnetSite` and every `TailnetGrant` with a valid target, writes their
+  status and schedules itself for the next `expiresAt`; sites and grants have no reconciler of
+  their own.
 - **Data plane** — one agent pod per CR is a userspace tsnet node. `AGENT_MODE` sets the direction
   and has no default (the operator sets it on every agent Deployment; an unset value is a startup error):
   egress takes `--accept-routes` and `Dial`s the off-cluster address over the tailnet; ingress listens
@@ -90,5 +94,5 @@ restart to add or remove a target:
   in a state Secret of its namespace (written through its own ServiceAccount), so its node ID and
   tailnet IP survive Pod restarts.
 
-A single image carries both binaries; the operator runs `/tailnet-operator`, each agent pod runs
-`/tailnet-agent`.
+A single image carries three binaries; the operator runs `/tailnet-operator`, each agent pod runs
+`/tailnet-agent`, and the console runs `/tailnet-console`.

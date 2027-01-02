@@ -6,8 +6,9 @@ description: "Every Prometheus metric the operator (TCP 8080), the agents (TCP 9
 
 <!-- Curated from internal/metrics/metrics.go, cmd/agent/metrics.go and internal/console/metrics.go. Keep in step when a collector changes. -->
 
-The operator serves `/metrics` on TCP 8080 (chart `ServiceMonitor`), each agent and gateway pod on
-TCP 9080 (chart `PodMonitor`). Collectors observe persisted status only — never messages,
+The operator serves `/metrics` on TCP 8080 (chart `ServiceMonitor`), each agent pod on TCP 9080
+(chart `PodMonitor`). A gateway pod serves the Tailscale metrics on TCP 8080 and the CoreDNS
+metrics on TCP 9153 (same `PodMonitor`). Collectors observe persisted status only — never messages,
 credentials, peer addresses or dynamic Headscale paths. How to read them in practice:
 [Metric interpretation](../OPERATIONS.md#metric-interpretation).
 
@@ -38,8 +39,8 @@ credentials, peer addresses or dynamic Headscale paths. How to read them in prac
 | `tailnet_apikey_expires_seconds` | gauge | `tailnet` | Seconds until the operator's working API key expires; negative once expired. |
 | `tailnetegress_authkey_expires_seconds` | gauge | `namespace`, `name` | Seconds until a `TailnetEgress` pre-auth key expires. |
 | `tailnetingress_authkey_expires_seconds` | gauge | `namespace`, `name` | Seconds until a `TailnetIngress` pre-auth key expires. |
-| `tailnetegress_routes_missing` | gauge | `namespace`, `name` | **Deprecated** (kept through v0.4.x): use `tailnet_egress_target_state`. Target routes missing from the egress netmap. |
-| `tailnetingress_backends_unreachable` | gauge | `namespace`, `name` | **Deprecated** (kept through v0.4.x): use `tailnet_ingress_expose_reachable`. Backends an ingress agent could not reach. |
+| `tailnetegress_routes_missing` | gauge | `namespace`, `name` | **Deprecated**, still exported: use `tailnet_egress_target_state`. Target routes missing from the egress netmap. |
+| `tailnetingress_backends_unreachable` | gauge | `namespace`, `name` | **Deprecated**, still exported: use `tailnet_ingress_expose_reachable`. Backends an ingress agent could not reach. |
 
 The controller-runtime families (`controller_runtime_reconcile_errors_total`, …) and the Go runtime
 families are exported as well; the bundled alerts use `controller_runtime_reconcile_errors_total` and `up`.
@@ -53,7 +54,7 @@ Only with `console.accessManagement.enabled`: the console serves `/metrics` on T
 | --- | --- | --- | --- |
 | `tailnet_console_access_requests_pending` | gauge | `tailnet` | TailnetAccessRequests waiting for a decision, read at every scrape; no series for a tailnet without one. |
 | `tailnet_console_access_requests_refused_total` | counter | `limit` | Requests of users that the console refused at a limit of `console.accessManagement.requestLimits`: `open` (requests of the person that wait for a decision), `rate` (requests of the person within 15 minutes), `open_total` or `rate_total` (the same two counts over everybody who asks as a user). The count is in memory and starts at 0 with every console start. |
-| `tailnet_console_audit_chain_breaks` | gauge | — | Breaks of the audit log's hash chain found by the last check (at start, every 10 minutes and on every audit page view). A recorded break stays counted. |
+| `tailnet_console_audit_chain_breaks` | gauge | — | Breaks of the audit log's hash chain found by the last check. The whole log is checked at start and every 10 minutes; an audit page view or a change checks only the entries appended since then, so a line changed in place shows after at most 10 minutes. A recorded break stays counted. |
 
 ## Agents (egress, ingress) and gateways
 

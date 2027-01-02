@@ -8,16 +8,16 @@ Kubernetes **1.31 or later** is required. The API server validates these rules b
 
 | Object / field | Rule |
 | --- | --- |
-| All three kinds | `spec` is required |
+| All seven kinds | `spec` is required |
 | Egress / ingress CR name | Lowercase DNS label, at most 40 characters; no dots |
 | Egress `targets` | 1–50 entries; unique names, each a DNS-1035 label of at most 63 characters, starting with a letter (Service compatibility with Kubernetes 1.31) |
 | Target `address` | Single IPv4/IPv6 address or lowercase DNS name (≤253 characters, labels ≤63); no CIDR, URL, host:port, IPv6 zone ID or malformed numeric IP |
 | Target `aliases` | Each a lowercase DNS name of at most **63 characters** (a product limit, not the DNS FQDN maximum) |
 | Egress `consumerNamespaces` | At least one namespace; each a DNS label of at most 63 characters |
 | Ingress `allowFrom` | Required, at least one non-empty entry; the Tailnet's source allowlist still controls authorization |
-| Ingress `exposes` | 1–50 entries; unique names and listener ports; names are DNS labels of at most 63 characters |
+| Ingress `exposes` | 1–50 entries; unique names; names are DNS labels of at most 63 characters; L4 listener ports are unique and do not overlap HTTP ports |
 | Backend `service` / optional `namespace` | DNS labels of at most 63 characters |
-| Ingress expose `mode` | Omitted or `l4` preserves TCP forwarding; `http` requires port 443 and at most one HTTP expose |
+| Ingress expose `mode` | Omitted or `l4` preserves TCP forwarding; `http` requires port 443. Several HTTP exposes share that port: at most one has no `dnsLabel`, the others carry unique labels. `dnsLabel`, `alias`, `bridgeNames`, `timeouts` and `backend.tls` require `http` |
 | Ingress `tls` | HTTP only; optional Secret name or Issuer reference, never both; an omitted source may inherit the Tailnet issuer default |
 | Expose `backend.tls` | HTTP only; explicit DNS verification name and namespace-local ConfigMap name/key; no insecure or system-root fallback |
 | Expose `timeouts` | HTTP only; optional `request` and `backendRequest` durations; `0s` disables the named timer |
@@ -31,10 +31,14 @@ Kubernetes **1.31 or later** is required. The API server validates these rules b
 | Tailnet `policy.ingressSourceAllowlist` | Each entry begins with `group:`, `tag:` or `autogroup:` plus a non-empty suffix, or is an email-shaped pattern; at most 253 characters; bare `*` is rejected |
 | Tailnet `policy.grantSourceAllowlist` | Each entry is `autogroup:member`; no entry twice |
 | Tailnet `headscale.ref` | Reserved; only empty is accepted |
+| TailnetSite | 1–64 `prefixes`; an `owner` of at most 63 characters; `advertisedBy` holds at most 16 numeric node IDs and 16 `tag:` names |
+| TailnetGrant | Exactly one target, a `tag:` or 1–512 `prefixes`; 1–16 `sources`, each `group:<name>`, `autogroup:member` or a user reference with `@`, never a `tag:`; 1–16 ports. Whether a source may be named at all decides `policy.grantSourceAllowlist` at reconcile time |
+| TailnetAccessRequest | `spec` is immutable; `action: Create` carries sources, target and ports, `Extend` only `grantName`; `duration` is one of the console's fixed values |
+| TailnetGateway | Routes are canonical, masked, non-default CIDRs outside loopback and multicast; addresses are canonical unicast IPs; `loadBalancerIP` lies inside `tailnetLBCIDR` and is immutable; image references and names follow their formats ([CRD reference](../reference/crds.md)) |
 
 Admission checks shape, not existence: a backend Service, Headscale group or DNS delegation may
-still be missing. Rendered ingress DNS names are validated at reconcile time (`InvalidDNSName`)
-because each label — including `{name}-{namespace}` — must fit 63 characters.
+still be missing. Rendered ingress DNS names are validated at reconcile time
+(`TLSInvalidDNSName`) because each label — including `{name}-{namespace}` — must fit 63 characters.
 
 ## Test without a cluster
 
@@ -48,7 +52,7 @@ boundaries and every file in `deploy/examples/invalid/`. Before a CRD upgrade, a
 the live CRs — each spec is submitted as a new object, so legacy fields cannot slip through ratcheting:
 
 ```sh
-live=$(mktemp); kubectl get tailnet,tailnetegress,tailnetingress -A -o json > "$live"
+live=$(mktemp); kubectl get tailnet,tailnetegress,tailnetingress,tailnetsite,tailnetgrant,tailnetgateway -A -o json > "$live"
 LIVE_CR_FILE="$live" task test-validation; rm -f -- "$live"
 ```
 

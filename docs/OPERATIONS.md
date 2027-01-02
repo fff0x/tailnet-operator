@@ -11,7 +11,7 @@ CRDs first, then enable what you need:
 monitoring:
   serviceMonitor: { enabled: true }          # operator metrics, TCP 8080
   podMonitor: { enabled: true }              # agent /metrics, TCP 9080
-  rules: { enabled: true }                   # the 13 alerts below
+  rules: { enabled: true }                   # the alerts below
   dashboard: { enabled: true, kind: GrafanaDashboard, datasourceName: Prometheus }
 ```
 
@@ -22,7 +22,7 @@ the operator) and the CoreDNS Prometheus endpoint on tcp/9153.
 The default Grafana selector is `grafana.internal/instance: grafana`; `kind: ConfigMap` serves
 sidecar setups. Non-empty `rules.groups` or `dashboard.json` replace the bundled content.
 A PodMonitor grants no network access: agent NetworkPolicies allow TCP 9080 from the operator
-namespace only. Admit your Prometheus with `monitoring.podMonitor.scrapeFrom`, a list of
+namespace; an egress also admits its `consumerNamespaces` on every port. Admit your Prometheus with `monitoring.podMonitor.scrapeFrom`, a list of
 NetworkPolicy peers (`namespaceSelector`/`podSelector`/`ipBlock`) that the operator adds to every
 agent NetworkPolicy for TCP 9080; with operator isolation on, list the same scraper in
 `networkPolicy.metricsPeers` for the operator's own metrics:
@@ -46,7 +46,7 @@ monitoring:
 - Headscale request labels are bounded method/path templates and status codes; code 0 means no HTTP response.
 - `tailnet_route_approvals_replayed_total` counts routes, so one batch can add several.
 - Agent families (`tailnet_agent_connections_active`, `_bytes_total`, `_dial_duration_seconds`) carry target/expose names, never peers or IPs; bytes include TLS bytes.
-- `tailnetegress_routes_missing` and `tailnetingress_backends_unreachable` stay through v0.4.x; prefer `tailnet_egress_target_state` and `tailnet_ingress_expose_reachable`.
+- `tailnetegress_routes_missing` and `tailnetingress_backends_unreachable` are deprecated but still exported; prefer `tailnet_egress_target_state` and `tailnet_ingress_expose_reachable`.
 
 ## Monitoring: operator down
 
@@ -68,7 +68,9 @@ database. Transport failures are code 0, not 5xx. Do not rotate keys because a s
 `TailnetResourceNotReady`: a CR has been `Ready=False` for 10 min; the alert carries the active
 reason. `Ready=False` never says just "not ready": it repeats the reason of the first blocking
 condition — egress in the order `Registered`, `RoutesGranted`, `TargetsReachable`; ingress in the
-order `Registered`, `PolicyGranted`, `TLSReady`, `BackendsReachable` — so the label distinguishes
+order `Registered`, `PolicyGranted`, `BackendsReachable`. An ingress with an `http` expose or a
+`backend.tls` puts two checks before that order: first a `TLS*` reason of `TLSReady`, then a
+`Backend*` reason of the backend configuration or trust. So the label distinguishes
 `NotRegistered`, `RoutesMissing`, `ProbeFailed`, `Unreachable`, `PolicyDenied` and the `TLS*` reasons
 directly. Use the reason tables in [Egress](how-to/egress.md), [Ingress: TCP](how-to/ingress-tcp.md) and [Ingress: HTTPS](how-to/ingress-https.md) for the remedy per reason.
 
@@ -121,7 +123,8 @@ restarts and advertised routes; a legitimate batch after a router restart can tr
 `TailnetRouteConflict`: a `TailnetSite` has been blocked for 15 min — its prefix overlaps a
 reserved network (`OverlapsReserved`) or an older site (`OverlapsSite`); the condition message
 names both. Nothing is rendered or approved for the blocked site; the older site and the live
-policy are untouched. Fix the prefix or `reservedNetworks` in Git. Section 9a has the table.
+policy are untouched. Fix the prefix or `reservedNetworks` in Git. [Site network](how-to/site-network.md) has the
+condition table.
 
 ## Monitoring: unmanaged route overlap
 

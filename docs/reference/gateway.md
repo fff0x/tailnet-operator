@@ -9,7 +9,7 @@ fresh IPv4 gateways only, no adoption of existing nodes ([no adoption](#no-adopt
 no IPv6. The contract below (receipts, immutable identity, `OnDelete` StatefulSet) is stable since v0.11.0.
 This page is the contract; the operator-facing path is [Run the gateway](../how-to/gateway.md)
 (wiring) and [the worked example](../how-to/gateway.md#worked-example) (worked example),
-field summary in the [README](crds.md#tailnetgateway).
+field summary in the [CRD reference](crds.md#tailnetgateway).
 
 **`spec.suspend` defaults to `true`. Setting it to `false` opts into fresh IPv4 creation.**
 The cluster-scoped `tsunaro.io/v1alpha1` resource does not adopt existing gateways.
@@ -19,13 +19,15 @@ egress controllers do not reconcile this resource.
 While suspended, the controller reads only the Gateway CR and patches its status.
 Missing dependencies do not prevent suspension. Suspension does not stop an already
 running gateway. CR deletion retains everything by default: resources have no Gateway
-owner references. Only `deletionPolicy: Delete` consents to the operator tearing down
+owner references. The one exception is the `CiliumEgressGatewayPolicy` of `spec.egress`: the
+Gateway owns it, so Kubernetes removes it with the CR, and a retained gateway then loses its
+dedicated source address. Only `deletionPolicy: Delete` consents to the operator tearing down
 its own fresh resources; see [Deletion](#deletion). StatefulSets retain and recreate their own Pods.
 
-This is a development feature, not a release or migration instruction. New permissions
-are namespace-local `get/create/delete` for StatefulSets, PDBs, ServiceAccounts, Roles and
-RoleBindings, and `patch` on `tailnetgateways` for the teardown finalizer. `delete` is
-used only by the teardown and always with a UID precondition. There are no update,
+The gateway adds namespace-local `get/create/delete` for StatefulSets, PDBs,
+ServiceAccounts, Roles and RoleBindings, `update` on StatefulSets for the template writes of
+[Spec updates](#spec-updates), and `patch` on `tailnetgateways` for the teardown finalizer.
+`delete` is used only by the teardown and always with a UID precondition. There are no
 escalation, binding or CR-spec grants.
 Do not remove an existing gateway, move its Secret, or change Headscale split-DNS
 because this CRD is installed. See [compatibility](compatibility.md#gateway-api-scope).
@@ -68,7 +70,7 @@ value but no longer compared against the clock.
 A suspend/resume cycle no longer invalidates completion evidence.
 No keys are renewed and no resources are adopted, compensated or deleted
 outside the explicit [Deletion](#deletion) consent. The only workload write is
-the container-image reconcile described under [Spec updates](#spec-updates).
+the Pod template reconcile (images, routes, enforcer) described under [Spec updates](#spec-updates).
 Partial creation without a complete receipt remains blocked, even if a workload started.
 A lost completion response may be recovered only when the complete immutable record actually exists.
 These are sequential checks, not a transaction or a general crash-recovery protocol.
@@ -110,7 +112,7 @@ There is no configurable target namespace or arbitrary Pod/Corefile/shell templa
 | `deletionPolicy` | `Retain` (default): CR deletion leaves every resource, the Headscale node and the key in place. `Delete`: consent to the fail-closed teardown below |
 | `tags` | Bootstrap tags of the fresh node, default `[tag:fabric]` |
 | `routes.lan[]` | 1–128 canonical masked non-default IPv4/IPv6 prefixes |
-| `routes.advertiseEgressTargets` | Default `true`; literal IPv4/IPv6 targets yield /32 or /128; DNS targets are not resolved |
+| `routes.advertiseEgressTargets` | Default `true`; literal IPv4 targets yield /32; DNS targets are not resolved. An IPv6 target blocks the gateway, because fresh gateways are IPv4 only: `FreshBlocked` at creation, `WorkloadUpdateBlocked` later. Set `false` while a `TailnetEgress` of the Tailnet has an IPv6 target |
 | `service.loadBalancerIP` | Stable unicast IP, immutable and inside `tailnetLBCIDR` |
 | `service.tailnetLBCIDR` | Mandatory route to the gateway's own LB address, independent of automatic egress routes |
 | `service.poolLabels` | At most 16 Service labels for pool selection; does not configure pod selectors |
@@ -124,7 +126,7 @@ There is no configurable target namespace or arbitrary Pod/Corefile/shell templa
 | `dns.wildcardAddress` | Optional file-zone fallback; never a `template` plugin that shadows dynamic hosts |
 | `forwards[]` | Named TCP port to `targetAddress` IP and `targetPort`; unique listener ports |
 | `forwardImage` | Separate socat version/digest pin, required when forwards are present |
-| `flowEnforcement.image` | Optional. Image with `/tailnet-agent` of v0.30.1 or later, a version tag or SHA256 digest; adds the container `flow-enforcer` and needs Tailscale 1.102.4 or later in `image` ([Flow enforcement](#flow-enforcement)) |
+| `flowEnforcement.image` | Optional. Image with `/tailnet-agent` of v0.32.1 or later, a version tag or SHA256 digest; adds the container `flow-enforcer` and needs Tailscale 1.102.4 or later in `image` ([Flow enforcement](#flow-enforcement)) |
 
 The CR name must be a DNS-1035 label of at most 40 characters, because it also
 names the gateway Service. `dns.serviceName` must be a DNS-1035 label of at most
@@ -149,8 +151,8 @@ Kubernetes or Headscale. The active writer calls it after selecting fresh inputs
 Rendering alone is not permission to create resources or evidence of a runnable gateway.
 
 The model requires admitted, defaulted CRs and the operator namespace. It rejects
-adoption, historical identity signals, implicit bootstrap, TCP forwards and extra
-DNS zones. Losing status does not authorize treating retained resources as fresh.
+adoption, historical identity signals, implicit bootstrap and TCP forwards. Extra DNS
+zones are rendered. Losing status does not authorize treating retained resources as fresh.
 
 It returns nine resources:
 
@@ -262,7 +264,7 @@ online Headscale node with matching public keys, name, tags and address; for a
 new mint it can also require the issued key ID. The receipt contains only node
 ID, IPv4 and Secret UID/revision. This reads **private Tailscale key material in
 operator memory**; it never returns or logs it. The Go module pins Tailscale
-1.94.1 while the modeled kernel image is 1.102.4. The isolated fresh-Pod gate
+1.94.1 while the modeled kernel image is 1.104.4. The isolated fresh-Pod gate
 below verifies this state layout against Headscale 0.29.9 on Linux amd64,
 including Pod recreation. The check alone does not establish service, DNS or route
 health, or authorize adoption. The controller combines it with retained provenance,
@@ -382,7 +384,7 @@ The runner verifies archive contents, platform/config digests and imported CRI
 references before creating the Pod. A containerd archive-index alias is accepted
 only when it belongs to that same verified image configuration.
 
-`TestGatewayFreshPod` uses real Tailscale 1.102.4, CoreDNS 1.14.6 and Headscale
+`TestGatewayFreshPod` uses real Tailscale 1.104.4, CoreDNS 1.15.0 and Headscale
 0.29.9. The test admits an active fresh CR and drives the production reconciler
 in-process against the real Kubernetes API and Headscale REST endpoint.
 The controller mints the key and creates state, receipts and rendered resources;
@@ -438,10 +440,12 @@ security change is needed for these checks.
 ## Deletion
 
 `deletionPolicy` is the only consent record. With the default `Retain`, deleting the
-CR removes nothing: no finalizer is set, the StatefulSet keeps running, the state and
-auth Secrets, receipts, Headscale node and bootstrap key stay. Clean up by hand.
+CR removes nothing the operator created for the gateway itself: no finalizer is set, the
+StatefulSet keeps running, the state and auth Secrets, receipts, Headscale node and
+bootstrap key stay. Clean up by hand. Kubernetes still removes the owned
+`CiliumEgressGatewayPolicy` of `spec.egress`.
 
-Setting `Delete` on an active (non-suspended) Gateway adds the finalizer
+Setting `Delete` on a Gateway adds the finalizer
 `tsunaro.io/gateway-teardown` on the next reconcile. Switching back to `Retain`
 removes it again, also while the CR is already terminating: that is the escape hatch
 when a teardown is blocked. The policy is consent, not identity: flipping it does
@@ -471,8 +475,9 @@ deleted, and the finalizer stays until the conflict is removed or the policy is 
 `Retain`. Without a completion receipt (partial creation) there is no child inventory:
 everything carrying our label is removed and the key is expired; unlabelled objects,
 even under our names, remain. This is the recovery path for a bootstrap that stopped
-halfway: set `deletionPolicy: Delete`, delete the CR, recreate it. Deleting a suspended
-Gateway or one reconciled without a runtime client always retains.
+halfway: set `deletionPolicy: Delete`, delete the CR, recreate it. `suspend` does not
+change this: a suspended Gateway with `deletionPolicy: Delete` is torn down as well. Only a
+Gateway reconciled without a runtime client always retains.
 
 ## Live DNS reconcile
 
@@ -499,9 +504,10 @@ The `DNSReady` condition reflects the writer verdict:
 - `True / DNSInSync` — the derived zone matches the hosts source at the
   recorded serial.
 - `False / DNSUpdateBlocked` — source, target or revision annotations are not
-  verified; no update is attempted. Also used until the Gateway has a completion
-  receipt and for Gateways rendered by versions before this slice (missing
-  annotations are never treated as a fresh serial 1). Delete and recreate the
+  verified; no update is attempted. Also used for Gateways rendered by versions
+  before live DNS (missing annotations are never treated as a fresh serial 1).
+  Until the Gateway has a completion receipt, `DNSReady=False` carries the reason of
+  `Ready`, for example `Provisioning` or `FreshBlocked`. Delete and recreate the
   Gateway (`deletionPolicy: Delete`) to migrate.
 - `False / DNSUpdateConflict` — a concurrent change on the ConfigMap aborted
   the CAS; the next reconcile retries.
@@ -536,14 +542,15 @@ Receipts written before format 3 (releases up to 0.9.0) report `IdentityChanged`
 migrate by deleting with `deletionPolicy: Delete` and recreating.
 
 **Routes.** The route plan is computed from the spec (LAN, `tailnetLBCIDR`, and, unless
-`advertiseEgressTargets` is `false`, the IPv4 targets of `TailnetEgress` objects of the
-same Tailnet in the operator namespace) and written into `TS_ROUTES` of the `tailscale`
+`advertiseEgressTargets` is `false`, the IP targets of `TailnetEgress` objects of the
+same Tailnet in the operator namespace; an IPv6 target blocks the plan) and written into `TS_ROUTES` of the `tailscale`
 container. The Pod itself is never restarted: it advertises the routes it started with
 until you delete it (`PodTemplateStale` names the routes not yet advertised, and says so
 when the Pod still advertises more than the spec). `Ready` binds to the running Pod's own
 `TS_ROUTES`, so a node that advertises something else than its Pod started with is not
-Ready. Removed routes stay approved in Headscale; the policy controller only adds
-approvals. A `tailnetLBCIDR` that no longer contains `loadBalancerIP`, an invalid
+Ready. Removed routes stay approved in Headscale; the policy controller adds approvals and
+withdraws only host routes inside `egressTargetsWithin` that lost their target
+([Site network](../how-to/site-network.md#when-an-egress-target-goes)). A `tailnetLBCIDR` that no longer contains `loadBalancerIP`, an invalid
 prefix or an IPv6 route reports `WorkloadUpdateBlocked` and writes nothing. Egress
 changes reach the gateway at the next reconcile (within 5 seconds).
 
@@ -584,7 +591,7 @@ template after re-verifying the receipt UID and the template-less digest, with t
 are therefore tolerated and survive each rewrite. The StatefulSet uses `OnDelete`: no reconcile
 restarts the Pod. The `WorkloadCurrent` condition reports the result:
 
-- `True / PodCurrent` — the running Pod already uses the wanted images.
+- `True / PodCurrent` — the running Pod already uses the wanted template.
 - `False / PodTemplateStale` — the template follows the spec; delete Pod `<gateway>-0`
   to apply it, with `kubectl` or on a console admin's request
   ([console](../console/spokes-gateways.md)). The running Pod keeps serving and `Ready` is
@@ -592,14 +599,14 @@ restarts the Pod. The `WorkloadCurrent` condition reports the result:
 - `False / WorkloadUpdateConflict` — concurrent change; the next reconcile retries.
 - `False / WorkloadUpdateBlocked` — StatefulSet or receipt is not verified; nothing is written.
 
-The condition is absent while suspended, terminating or before a completion receipt.
+While suspended, terminating or before a completion receipt the condition is `Unknown`.
 The StatefulSet digest in the receipt covers everything except `spec.template`: selector,
 `serviceName`, `updateStrategy` and `replicas` still trip `FreshBlocked` on drift.
 
 **LoadBalancer.** `ServiceReady` reports the platform's address allocation, which `Ready` does not
 wait for: `True / LoadBalancerAssigned` lists the assigned addresses, `False / LBPending` means the
-Service has none yet (check the load balancer controller and its pool). Like `WorkloadCurrent` it is
-absent while suspended, terminating or before a completion receipt.
+Service has none yet (check the load balancer controller and its pool). It is absent while
+suspended, terminating or before a completion receipt.
 
 Ready no longer requires the Pod to match the current template (it may legitimately
 predate an image change); it requires StatefulSet ownership by UID, the gateway and
@@ -746,7 +753,8 @@ Initial creation checks scope and ownership. Future dynamic DNS integration must
   global `reload` plugin so that Corefile edits (e.g. a new static record) land
   without a Pod restart. The tailscale sidecar also runs with
   `TS_ENABLE_METRICS=true` on the existing `TS_LOCAL_ADDR_PORT` (tcp/8080).
-  The default chart's `PodMonitor` scrapes both.
+  The chart's `PodMonitor` scrapes both; it is off by default
+  (`monitoring.podMonitor.enabled`).
 
 The renderer rejects malformed input with fixed errors and no partial files.
 Like `GatewayIP`, snapshot addresses must be canonical unicast literals, excluding
@@ -778,9 +786,8 @@ REFUSED outside every zone, and a new alias landing through the `reload` plugin.
 
 This does not verify a specific CoreDNS image, a running Kubernetes sidecar,
 external forwarding support, kernel subnet routing or interruption-free adoption.
-The fresh resource model above includes a StatefulSet and Services, but source
-watches and update serial persistence remain pending. The active controller creates
-only the initial snapshot and never rewrites or resets a retained DNS ConfigMap.
+After the completion receipt the controller rewrites the derived DNS ConfigMap and
+persists its serial ([Live DNS reconcile](#live-dns-reconcile)).
 
 ## Key and expiry lifecycle
 
@@ -986,20 +993,20 @@ Intended conditions include `Registered`, `RoutesInSync`, `DNSReady`, `StaleNode
 does not change `Ready`. A gateway with `routes.fromHub` also reports `HubRoutes`, which does not
 change `Ready` either. Stale nodes are reported, not automatically deleted.
 While suspended, the controller sets `Ready=False/Suspended` and the other listed conditions to
-`Unknown/Suspended`. It preserves last-known identity, routes and debounce fields;
+`Unknown/Suspended`; `EgressPolicy` and `HubRoutes` keep their last value. It preserves last-known identity, routes and debounce fields;
 these are not fresh observations. `observedGeneration` means the suspension was
 processed, not that configuration was applied. Unrelated conditions are preserved.
 A nil suspend value is treated as true. With explicit `false`, the minimal writer
 reports `Provisioning`, `FreshBlocked`, `IdentityChanged`, missing dependencies, or `FreshRuntimeReady`.
 `Registered`, `DNSReady` and `Ready` describe verified identity plus Pod/listener
 health, not DNS query results. `RoutesInSync` is `True/Approved` once Headscale approved every
-route of the completion receipt that the spec still plans, `False/NotApproved` (message names the
+route that the running Pod advertises and the spec still plans, `False/NotApproved` (message names the
 missing prefixes) otherwise, and `Unknown` until the gateway is Ready. A route that the Pod offers
 beyond the spec until its restart needs no approval; the message names it. While the routes do not
-plan, every route of the receipt counts. The gateway controller only reads this: when the Tailnet
+plan, every advertised route counts. The gateway controller only reads this: when the Tailnet
 owns its policy (`policy.mode: Apply`), the policy controller renders the gateway tags and routes
 into `tagOwners`/`autoApprovers.routes` and its replay approves them within one policy reconcile
-(≤ 5 min); otherwise approve in Headscale or through your own `autoApprovers`. Stale-node
+(`policy.driftCheckInterval`, by default ≤ 5 min); otherwise approve in Headscale or through your own `autoApprovers`. Stale-node
 management and cluster DNS forwarding stay `Unknown/ExternallyManaged`. No fresh Service-IP allocation
 or debounce acknowledgement is claimed. Active gateways poll uncached children
 every five seconds; unchanged status is not rewritten.
