@@ -390,7 +390,7 @@ metadata: {name: prod-1-gw}
 spec:
   # ...
   flowEnforcement:
-    image: docker.io/ff0x/tailnet-operator:v0.33.0   # the operator image; a version tag or digest
+    image: docker.io/ff0x/tailnet-operator:v0.33.1   # the operator image; a version tag or digest
 ```
 
 The container `flow-enforcer` reads the packet filter of the gateway's node from `tailscaled` in

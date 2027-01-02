@@ -4,6 +4,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+## [0.33.1] - 2027-01-02
+
 ### Fixed
 
 - Docs: the tutorial, the how-to guides, the reference and the explanation pages describe the

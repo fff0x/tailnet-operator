@@ -51,7 +51,7 @@ the agent separately to decouple the two:
 
 ```yaml
 image:
-  tag: v0.33.0
+  tag: v0.33.1
   digest: sha256:<operator digest>
 agentImage:
   digest: sha256:<agent digest>   # same repository; set once, move only when a release requires it
