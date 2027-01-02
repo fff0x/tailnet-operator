@@ -394,7 +394,7 @@ TailnetIngressSpec exposes in-cluster services through one tsnet node. L4 forwar
 | --- | --- | --- | --- |
 | `allowFrom[]` | []string | yes | Peers allowed to reach this node (policy grant src), e.g. ["group:team-a"]. Only used when the Tailnet generates policy; every entry must match Tailnet.spec.policy.ingressSourceAllowlist, otherwise the CR gets PolicyDenied and no grant is written. Items ≥ 1. |
 | `exposes[]` | []object | yes | Items 1–50. |
-| `exposes[].alias` | boolean | no | Request a shorter DNS alias for this HTTP expose, rendered from the Tailnet's ingressAliasTemplate with the effective label (dnsLabel or the CR name). Requires ingressAliasTemplate to be set; otherwise the CR reports InvalidDNSName. |
+| `exposes[].alias` | boolean | no | Request a shorter DNS alias for this HTTP expose, rendered from the Tailnet's ingressAliasTemplate with the effective label (dnsLabel or the CR name). Requires ingressAliasTemplate to be set; otherwise the CR reports TLSInvalidDNSName. |
 | `exposes[].backend` | object | yes | Backend is the in-cluster Service an Expose forwards to. Namespace defaults to the CR's namespace; an explicit namespace can reference a shared gateway or another backend. |
 | `exposes[].backend.namespace` | string | no | Namespace of the Service. Empty → the CR's namespace. Set it to funnel HTTPS through a shared gateway (e.g. Envoy in envoy-gateway-system) so TLS terminates there while the tailnet identity stays per app. Max length 63. |
 | `exposes[].backend.port` | integer | yes | Range 1–65535. Format `int32`. |

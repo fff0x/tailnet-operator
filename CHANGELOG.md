@@ -13,6 +13,8 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
   `Backend*` reasons, `TLSInvalidDNSName` and the order in which `Ready` takes them. The backup
   table names the objects that were missing, and the console pages name its current pages,
   answers and audit check.
+- `TailnetIngress`: the CRD description of `exposes[].alias` names the reason
+  `TLSInvalidDNSName`, which the operator reports, instead of `InvalidDNSName`.
 
 ## [0.33.0] - 2027-01-01
 

@@ -91,7 +91,7 @@ type Expose struct {
 	DNSLabel string `json:"dnsLabel,omitempty"`
 	// Request a shorter DNS alias for this HTTP expose, rendered from the Tailnet's
 	// ingressAliasTemplate with the effective label (dnsLabel or the CR name). Requires
-	// ingressAliasTemplate to be set; otherwise the CR reports InvalidDNSName.
+	// ingressAliasTemplate to be set; otherwise the CR reports TLSInvalidDNSName.
 	// +optional
 	Alias bool `json:"alias,omitempty"`
 	// Additional names outside the tailnet zone this HTTP expose answers to: extra certificate
