@@ -31,8 +31,9 @@ systemd user session that can delegate cgroups.
    ```
 
    The task sets `version` and `appVersion` in the chart and dates the changelog section. It then
-   regenerates `deploy/operator.yaml`, the chart `README.md` and `docs/reference/values.md`. It
-   refuses a version that is not greater than the current one, an existing tag, an empty
+   regenerates `deploy/operator.yaml`, the chart `README.md` and `docs/reference/values.md`.
+   `hack/docs-version.sh` sets the version in the install commands, image references and the
+   release record of `README.md` and `docs/`. It refuses a version that is not greater than the current one, an existing tag, an empty
    `## [Unreleased]` section and uncommitted changes in other files. It does not commit.
 4. Review the diff. Commit it with your sign-off:
 
@@ -62,8 +63,8 @@ systemd user session that can delegate cgroups.
    task release-tag-check -- X.Y.Z /absolute/path/to/main-build.log
    ```
 
-   The check must end with exit code 0. It requires that `HEAD` is `rad/main`, that chart and
-   changelog name the version and that the tag does not exist. It also requires that the log names
+   The check must end with exit code 0. It requires that `HEAD` is `rad/main`, that chart,
+   changelog and docs name the version and that the tag does not exist. It also requires that the log names
    the commit and has the line `image audit: accepted` and no `image audit: warning` line.
 4. Create an annotated tag and push it. The tag message becomes the title of the release.
 

@@ -36,10 +36,11 @@ sed -i "s/^version: .*/version: $version/; s/^appVersion: .*/appVersion: v$versi
 sed -i "s/^## \[Unreleased\]$/&\n\n## [$version] - $(date +%F)/" CHANGELOG.md
 bash hack/deploy-gen.sh
 task chart
+docs=$(bash hack/docs-version.sh --set "$version")
 trap - ERR
 
 expected=$(printf '%s\n' CHANGELOG.md "$chart" charts/tailnet-operator/README.md deploy/operator.yaml \
-  docs/reference/values.md | sort)
+  docs/reference/values.md ${docs:+"$docs"} | sort -u)
 changed=$(git status --porcelain --untracked-files=no | cut -c4- | grep -vxF "$notes" | sort)
 [[ "$changed" == "$expected" ]] || fail "unexpected set of changed files: ${changed//$'\n'/ }"
 

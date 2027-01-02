@@ -24,6 +24,7 @@ head=$(git rev-parse --verify 'HEAD^{commit}')
 grep -qxF "version: $version" "$chart" || fail "$chart has another version than $version"
 grep -qxF "appVersion: v$version" "$chart" || fail "$chart has another appVersion than v$version"
 grep -qF "## [$version] - " CHANGELOG.md || fail "CHANGELOG.md has no section for $version"
+bash hack/docs-version.sh "$version" || fail "the docs name another version than $version"
 
 # The log must belong to this commit: another build's accepted audit proves nothing here.
 grep -qF "$head" "$log" || fail "the build log does not name $head"

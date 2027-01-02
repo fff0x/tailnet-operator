@@ -16,6 +16,12 @@ Notable changes are recorded here using [Keep a Changelog](https://keepachangelo
 - `TailnetIngress`: the CRD description of `exposes[].alias` names the reason
   `TLSInvalidDNSName`, which the operator reports, instead of `InvalidDNSName`.
 
+### Changed
+
+- Release: `task release-prepare` sets the version in the install commands, image references and
+  release record of `README.md` and `docs/` (`hack/docs-version.sh`), and `task
+  release-tag-check` refuses a tag while one of them names another version.
+
 ## [0.33.0] - 2027-01-01
 
 ### Added
