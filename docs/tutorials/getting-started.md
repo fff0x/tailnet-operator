@@ -46,10 +46,11 @@ Headscale policy file:
 
 ```jsonc
 {
+  "groups": { "group:shop": ["you@"] },
   "tagOwners": {
-    "tag:fabric":              ["group:operator"],
-    "tag:egress-billing-dev":  ["group:operator"],
-    "tag:ingress-shop":        ["group:operator"]
+    "tag:fabric":              [],
+    "tag:egress-billing-dev":  [],
+    "tag:ingress-shop":        []
   },
   "autoApprovers": { "routes": { "10.0.10.0/24": ["tag:fabric"] } },
   "grants": [
@@ -58,6 +59,12 @@ Headscale policy file:
   ]
 }
 ```
+
+Replace `you@` with your Headscale user. The tags have no owner: the operator registers its nodes
+with pre-auth keys that carry the tag. An owner could give one of its own devices the tag and with
+it the grants of an egress or an ingress. Only if you registered the subnet router with
+`--advertise-tags`, give `tag:fabric` the user that registered it
+([Let the operator own the policy](../how-to/policy.md)).
 
 Reload Headscale (SIGHUP or restart) and confirm it accepted the file:
 
@@ -70,7 +77,7 @@ headscale policy check -f /acl/policy
 
 ```sh
 helm install tailnet-operator oci://oci.tsunaro.io/charts/tailnet-operator \
-  --version 0.25.0 --namespace tailnet-system --create-namespace
+  --version 0.33.0 --namespace tailnet-system --create-namespace
 
 kubectl -n tailnet-system create secret generic headscale-bootstrap --from-literal=apiKey='<key from step 1>'
 
@@ -98,11 +105,12 @@ spec:
 EOF
 
 kubectl get tailnet corp
-# NAME   SERVER                   APIKEY   EXPIRES                COMPAT         POLICY   DNS            AGE
-# corp   https://ts.example.com   True     2026-11-14T12:00:00Z   Incompatible            CannotVerify   30s
+# NAME   SERVER                   APIKEY   EXPIRES                COMPAT         POLICY   SPOKES   DNS            AGE
+# corp   https://ts.example.com   True     2026-11-14T12:00:00Z   Incompatible                     CannotVerify   30s
 ```
 
-Read the three reason columns:
+`POLICY` and `SPOKES` stay empty: the operator does not own the policy, and the Tailnet has no
+spokes. Read the other three columns:
 
 - `APIKEY=True` — the operator reached the API and minted its working key (`EXPIRES` is that key).
 - `COMPAT=Incompatible` is **expected in file mode**: it means the operator cannot write the
@@ -139,11 +147,11 @@ spec:
 ```sh
 kubectl -n tailnet-system get tailnetegress billing-dev
 # NAME          TAG                      HOSTNAME             READY   AGE
-# billing-dev   tag:egress-billing-dev   egress-billing-dev   True    2m
+# billing-dev   tag:egress-billing-dev   egress-billing-dev   Ready   2m
 ```
 
-A pod in `billing-dev` now dials `db-1.tailnet-system.svc:1521`. If `READY` is `False`, the
-per-target `reason` in `status.targets[]` names the missing step — see
+A pod in `billing-dev` now dials `db-1.tailnet-system.svc:1521`. `READY` shows the reason of the
+`Ready` condition. If it shows anything other than `Ready`, the per-target `reason` in `status.targets[]` names the missing step — see
 [Reach a database at the site](../how-to/egress.md#reach-a-database-at-the-site).
 
 Prove it from the consumer namespace, and prove the isolation from any other namespace:
@@ -176,9 +184,9 @@ spec:
     - { name: postgres, port: 5432, backend: { service: shop-db-rw, port: 5432 } }
 EOF
 
-kubectl -n shop-dev get tailnetingress shop
+kubectl -n shop-dev get tailnetingress shop -o wide
 # NAME   TAG                HOSTNAME       HOSTS                                             READY   AGE
-# shop   tag:ingress-shop   ingress-shop   [shop-shop-dev.prod-1.tailnet.example.internal]   True    2m
+# shop   tag:ingress-shop   ingress-shop   [shop-shop-dev.prod-1.tailnet.example.internal]   Ready   2m
 ```
 
 From your laptop (a member of `group:shop`):
@@ -190,7 +198,7 @@ psql -h ingress-shop -p 5432 -U app shop      # MagicDNS name, works right away
 The longer name in `HOSTS` resolves once your resolver serves the operator's hosts file —
 that wiring is [DNS with CoreDNS](../how-to/dns-coredns.md), not part of this tutorial.
 
-`READY=False` with `BackendsReachable=False` means `shop-db-rw:5432` does not answer from the
+`READY=Unreachable` (condition `BackendsReachable=False`) means `shop-db-rw:5432` does not answer from the
 agent pod (Service name, port, or a NetworkPolicy in `shop-dev`); the table in
 [Ingress: publish a TCP service](../how-to/ingress-tcp.md) covers the other reasons.
 

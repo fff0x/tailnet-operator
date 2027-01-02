@@ -78,8 +78,8 @@ name (`status.dnsName`); with `dnsLabel: grafana` it renders `{name}` in
 The agent terminates TLS on one certificate covering every name, selects the backend by SNI, and
 requires the HTTP `Host` to equal the SNI. The backend receives plain HTTP unless `backend.tls`
 selects verified HTTPS. `Tailnet.spec.dns.ingressNameTemplate` must be set; each resolved name is
-reported in `status.exposes[].dnsName`. The `HOSTS` column (`status.hosts`) lists every name that is
-actually served, aliases included; `status.dnsName` is the ingress base name in the gateway zone and
+reported in `status.exposes[].dnsName`. The `HOSTS` column (`status.hosts`, shown with `-o wide`)
+lists every name that is actually served, aliases included; `status.dnsName` is the ingress base name in the gateway zone and
 the first certificate name, which is *not* a route once every HTTP expose carries a `dnsLabel`.
 It is rendered from the CR name and does not change with `spec.hostname`; the MagicDNS identity
 (`<hostname>.<base_domain>`) is `status.hostname`, which is why the gateway zone must differ from the
@@ -89,7 +89,7 @@ TLS alert: `308` to the only served host, or `404` listing the served hosts.
 
 An HTTP expose may also request a shorter alias with `alias: true`, rendered from
 `Tailnet.spec.dns.ingressAliasTemplate` (same effective label). The alias must resolve in the SAME
-DNS zone as `ingressNameTemplate` — the operator rejects a different zone with `InvalidDNSName`,
+DNS zone as `ingressNameTemplate` — the operator rejects a different zone with `TLSInvalidDNSName`,
 because only that zone is guaranteed over the tailnet. Aliases become extra certificate SANs and SNI
 routes, listed in `status.exposes[].dnsAliases`. A name claimed by two CRs of one Tailnet is
 resolved oldest-owner-first; the younger CR reports `Ready=False/DNSNameConflict` and is not
@@ -161,16 +161,21 @@ curl -sI https://shop-shop-dev.prod-1.tailnet.example.internal | head -1      # 
 
 | Condition | Meaning | Fix |
 | --- | --- | --- |
-| `TLSReady=False/TLSSecretMissing`, `TLSSecretInvalid` | Secret absent, not `kubernetes.io/tls`, or key pair invalid | create or fix the Secret |
+| `TLSReady=False/TLSSecretMissing`, `TLSSecretInvalid` | Secret absent or not `kubernetes.io/tls` | create or fix the Secret |
+| `TLSReady=False/TLSCertificateInvalid` | key pair invalid, a CA certificate as leaf, an unknown critical extension, or no server-auth usage | reissue the certificate |
 | `TLSReady=False/TLSCertificatePending` | cert-manager has not issued yet | `kubectl -n shop-dev describe certificate shop-tls` |
-| `TLSReady=False/TLSCertificateMismatch`, `TLSInvalidDNSName` | leaf does not cover every expose name (the first uncovered name is in the message) | fix the SANs or the ingress name/alias template |
+| `TLSReady=False/TLSNameMismatch` | leaf does not cover every expose name (the first uncovered name is in the message) | fix the SANs |
+| `TLSReady=False/TLSInvalidDNSName` | a rendered name, alias or bridge name is not a valid DNS name or occurs twice, or the alias template lies outside the zone of `ingressNameTemplate` | fix the ingress name/alias template or `dnsLabel` |
+| `TLSReady=False/TLSCertificateMismatch` | the agent serves another leaf than the Secret holds | wait one probe interval (≤ 20 s); check the agent pod |
 | `TLSReady=False/TLSChainInvalid` | the Secret carries a `ca.crt`, but the leaf does not verify against it — a foreign issuer or a name outside the issuing CA's name constraints. The agent keeps serving the leaf; only the status reports it. | reissue the leaf from the CA in `ca.crt`, or correct `ca.crt`; absent `ca.crt`, no chain check runs |
 | `Ready=False/DNSNameConflict` | an older CR of this Tailnet already claims one of these DNS names/aliases | rename, drop the alias, or remove the other CR |
 | `TLSReady=False/BridgeNameDenied` | a `bridgeNames` entry is outside every zone in `Tailnet.spec.bridgeNameAllowlist`, is the zone itself, or lies in the tailnet name/alias zone | ask the admin to allow the zone, or use a proper subdomain of an allowed one ([Bridge names](#bridge-names)) |
 | `Ready=False/WorkloadMigrating` | the pre-0.12 Deployment named after the CR is being drained before `ingress-<name>` is created (one restart, normally under a minute) | wait |
 | `Ready=False/WorkloadMigrationBlocked` | the legacy Deployment could not be scaled down or deleted | read the message; check RBAC and the Deployment's finalizers |
 | `TLSReady=False/TLSCertificateExpired`, `TLSCertificateNotYetValid` | validity interval | renew |
-| `TLSReady=False/TLSConfigMismatch`, `TLSProbeStale` | agent serves another configuration or has not reported within 30 s | wait one probe interval (≤ 20 s); check the agent pod |
+| `TLSReady=False/TLSProbePending`, `TLSConfigMismatch` | the agent has no current TLS proof (it drops one older than 30 s), or serves another configuration | wait one probe interval (≤ 20 s); check the agent pod |
+| `TLSReady=False/TLSProbeStale` | the last agent report is older than 2 minutes | check the agent pod |
+| `TLSReady=False/TLSProbeFailed` | the operator cannot read the agent's status on TCP 9080 | check the agent pod and the NetworkPolicy ([Troubleshooting](troubleshooting.md)) |
 | `TLSReady=False/TLSCertificateConflict`, `TLSSecretConflict` | a foreign Certificate/Secret owns the target name (a leftover Secret that cert-manager issued for this very Certificate name and nothing owns is taken over automatically) | rename or remove the foreign object |
 
 `TLSReady` proves a local in-memory handshake with the frontend certificate.
@@ -265,7 +270,7 @@ Hub base policy (`policy.jsonc`), reviewed like any other admin change
 ([Change the base policy](policy.md#change-the-base-policy-admin)):
 
 ```jsonc
-"tagOwners": { "tag:ingress-prod-2-shop": ["group:operator"] },
+"tagOwners": { "tag:ingress-prod-2-shop": [] },
 "grants": [ { "src": ["group:shop"], "dst": ["tag:ingress-prod-2-shop"], "ip": ["tcp:443"] } ]
 ```
 

@@ -27,9 +27,9 @@ spec:
 ```
 
 ```sh
-kubectl -n tailnet-system get tailnetingress k8s
+kubectl -n tailnet-system get tailnetingress k8s -o wide
 # NAME   TAG               HOSTNAME      HOSTS                                                  READY   AGE
-# k8s    tag:ingress-k8s   ingress-k8s   [k8s-tailnet-system.prod-1.tailnet.example.internal]   True    1m
+# k8s    tag:ingress-k8s   ingress-k8s   [k8s-tailnet-system.prod-1.tailnet.example.internal]   Ready   1m
 ```
 
 ## kubeconfig

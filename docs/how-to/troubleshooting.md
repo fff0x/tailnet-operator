@@ -45,7 +45,7 @@ description: "Symptom table with the condition reasons, and the diagnosis cheat 
 | Why is an egress not ready? | `kubectl -n tailnet-system get tailnetegress X -o jsonpath='{range .status.targets[*]}{.name} {.present} {.reachable} {.reason}{"\n"}{end}'` | `true true` per target, empty reason |
 | Is the route on the router? | `kubectl -n tailnet-system exec deploy/headscale -- headscale nodes list-routes` | the target's `/32` or a covering subnet under the router's approved routes |
 | Does the agent reach the host? | `kubectl -n tailnet-system logs deploy/X \| grep target` | no `dial …: context deadline exceeded` |
-| What does the agent probe say? | `wget -qO- http://<agent-pod-ip>:9080/targets` from any pod | `"reachable":true` per target |
+| What does the agent probe say? | `wget -qO- http://<agent-pod-ip>:9080/targets` from a pod in the operator namespace (the agent NetworkPolicy also admits `scrapeFrom` peers and, for an egress, its `consumerNamespaces`) | `"reachable":true` per target |
 | Does an alias resolve? | `kubectl -n <tenant> exec deploy/app -- getent hosts api.corp.example` | the Service ClusterIP |
 | Is the hosts file current? | `kubectl -n tailnet-system get cm tailnet-dns-hosts -o jsonpath='{.data.hosts}'` | one line per alias / ingress name |
 | Resolver errors? | `kubectl -n <resolver-ns> logs <coredns-pod> \| grep -i error` | none; `i/o timeout` = upstream unreachable |
@@ -54,21 +54,26 @@ description: "Symptom table with the condition reasons, and the diagnosis cheat 
 
 ### Clients time out right after an agent restart
 
-An egress agent Pod carries no state: each start registers a new Headscale node with a new tailnet
-IP ([Limitations](../reference/limitations.md#data-path-agents)); an ingress keeps its node across
-restarts and is not affected. The operator rewrites the split-DNS zone
-within seconds and deletes the old node on its next reconcile, but a client that resolved the name
-just before the restart keeps the old address until the 30 s record TTL expires — connections time
-out for up to that long, on top of the restart itself. It is a symptom of the restart, not a second
-fault: check why the agent restarted (`kubectl -n <ns> describe deploy <agent>`, OOM, LimitRange)
-and confirm the new identity is live:
+Each restart interrupts the agent's connections. What comes after depends on the kind
+([Limitations](../reference/limitations.md#data-path-agents)):
+
+- **Egress:** each start registers a new ephemeral Headscale node with a new tailnet IP. Consumers
+  do not see it: an egress alias resolves to the Service ClusterIP, which stays.
+- **Ingress:** a restarted Pod is the same node with the same tailnet IP. Only a changed tag,
+  server or hostname gives it a new node and a new IP. The operator then rewrites the split-DNS zone
+  within seconds and deletes the old node on its next reconcile. A client that resolved the name
+  just before keeps the old address until the 30 s record TTL expires, so its connections time out
+  for up to that long.
+
+Neither is a second fault. Check why the agent restarted (`kubectl -n <ns> describe deploy
+<agent>`, OOM, LimitRange). After a new ingress identity, confirm that the name shows the new IP:
 
 ```sh
 kubectl -n <ns> get tailnetingress <name> -o jsonpath='{.status.nodeId} {.status.tailnetIps}{"\n"}'
-dig +short <dnsName> @<gateway DNS Service IP>   # must show the new IP
+dig +short <dnsName> @<gateway DNS Service IP>   # must show the IP from status.tailnetIps
 ```
 
-Address agents by name, never by tailnet IP; the name is the contract that survives a restart.
+Address agents by name, never by tailnet IP; the name is the contract that survives a new identity.
 
 ### Known CNI behavior: ICMP errors
 

@@ -28,7 +28,7 @@ before activation. Installing the chart alone does not create a Gateway.
 
 ```sh
 helm install tailnet-operator oci://oci.tsunaro.io/charts/tailnet-operator \
-  --version 0.25.0 --namespace tailnet-system --create-namespace
+  --version 0.33.0 --namespace tailnet-system --create-namespace
 
 kubectl -n tailnet-system create secret generic headscale-bootstrap --from-literal=apiKey='<key>'
 
@@ -55,8 +55,8 @@ To inspect or vendor the chart, pull it and verify its signature first (see
 [SECURITY.md](../explanation/security-model.md) for the key and the Radicle release record):
 
 ```sh
-helm pull oci://oci.tsunaro.io/charts/tailnet-operator --version 0.25.0
-cosign verify --key deploy/cosign.pub oci.tsunaro.io/charts/tailnet-operator:0.25.0
+helm pull oci://oci.tsunaro.io/charts/tailnet-operator --version 0.33.0
+cosign verify --key deploy/cosign.pub oci.tsunaro.io/charts/tailnet-operator:0.33.0
 ```
 
 ```sh
@@ -98,7 +98,8 @@ empty, or `{}` retains the zero default. Non-empty input must be one non-null Re
 JSON object with known fields and valid, nonnegative quantities; requests cannot exceed matching limits.
 
 Installing these defaults or changing effective resources restarts each affected agent with `Recreate`.
-Its ephemeral node re-registers, causing a brief interruption. CRs with higher-tier overrides keep their resources.
+An egress agent re-registers as a new ephemeral node; an ingress agent keeps its node. Both cause a
+brief interruption. CRs with higher-tier overrides keep their resources.
 The generated standalone bundle includes the same defaults; customize its operator environment in an overlay.
 
 ### Namespaces with a LimitRange
@@ -137,7 +138,9 @@ open (metrics :8080, health :8081). The `cilium.io/v2` CRDs must exist; `ipBlock
 at render time.
 
 Both providers allow the same four destinations — API server, cluster DNS, Headscale, agent status
-on TCP 9080 in every namespace. Agent pods get their own generated policies regardless of provider.
+on TCP 9080 in every namespace. On a hub with `Tailnet.spec.policy.spokes[]`, add the spoke API
+servers with `networkPolicy.spokePeers` or `spokeCIDRs` and `spokePorts`; the default adds none.
+Agent pods get their own generated policies regardless of provider.
 
 With `broker.enabled` on a hub, name the Pods of the Gateway that publishes the broker in
 `networkPolicy.brokerPeers`; they reach the operator on TCP 8083, where it serves TLS unless

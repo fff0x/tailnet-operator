@@ -10,9 +10,12 @@ Validate existing CRs against the new schema **before** installing new CRDs — 
 tighten between releases and the check is offline ([Validation](../operations/validation.md)):
 
 ```sh
-live=$(mktemp); kubectl get tailnet,tailnetegress,tailnetingress -A -o json > "$live"
+live=$(mktemp)
+kubectl get tailnet,tailnetegress,tailnetingress,tailnetsite,tailnetgrant,tailnetgateway -A -o json > "$live"
 LIVE_CR_FILE="$live" task test-validation; rm -f -- "$live"
 ```
+
+Leave out a kind whose CRD your cluster does not have yet; `kubectl get` fails on it.
 
 1. Apply the new CRDs. Helm installs CRDs from `crds/` but never upgrades them: run
    `task crd-upgrade KUBE_CONTEXT=<context>` for a manual installation, or set
@@ -21,22 +24,24 @@ LIVE_CR_FILE="$live" task test-validation; rm -f -- "$live"
    the policy controller of the new operator cannot start its watch. The operator process then exits
    after the cache sync timeout (2 minutes) and restarts in a loop. The console with
    `console.accessManagement` needs the `TailnetAccessRequest` CRD: without it the console runs,
-   but the Requests page answers 503 and every request fails with 502 (status 404). A console that
-   expires requests needs the CRD of this release, whose `phase` admits `Expired`.
-   On a hub with `broker.enabled`, the broker speaks TLS from this release on (`broker.tls`, on by
+   but the Requests page answers 503, and so does a user's new request under the default
+   `requestLimits`. A console that expires requests needs the CRD of v0.28.1 or later, whose
+   `phase` admits `Expired`.
+   On a hub with `broker.enabled`, the broker speaks TLS from v0.32.3 on (`broker.tls`, on by
    default). A Gateway that publishes the broker with a route of your own must speak TLS to it from
    the same moment: write a `BackendTLSPolicy` for the CA in the ConfigMap `<name>-broker-ca`, or
    set `broker.tls: false` for now. The chart's own `httpRoute` brings that policy with it.
 2. `helm upgrade` (or apply the new `deploy/`). The operator re-rolls every agent whose image changed;
    agent Deployments use `Recreate`, so each affected CR's data path is interrupted for the restart.
 3. `kubectl get tailnet` — `COMPAT=Compatible`, `POLICY=InSync` or `Applied`, `DNS=Configured` (or `CannotVerify` without a gateway).
-4. `kubectl get tailnetegress,tailnetingress -A` — every row `READY=True`; test one egress and one
-   ingress connection.
+4. `kubectl get tailnetegress,tailnetingress -A` — every row `READY=Ready` (the column shows the
+   reason of the `Ready` condition); test one egress and one ingress connection.
 
 A pure operator restart with unchanged desired state does not restart agents; a `Ready=False` during
 an agent image change is a real interruption, not a status flap. Outside upgrades, an agent restarts
-only when something it dials or presents changes: `Tailnet.spec.server`, the tag or hostname
-templates, the TLS defaults, or the CR itself. `Tailnet.spec.apiUrl` is the operator's path to the
+only when its Pod template changes: `Tailnet.spec.server`, the tag or hostname templates, the TLS
+defaults, `Tailnet.spec.proxy` (`image`, `imagePullSecrets`, `resources`, `mtu`, `probeInterval`),
+the chart's agent defaults, or the CR itself. `Tailnet.spec.apiUrl` is the operator's path to the
 Headscale API and leaves agents alone.
 
 ### Operator bump ≠ agent bump
@@ -46,7 +51,7 @@ the agent separately to decouple the two:
 
 ```yaml
 image:
-  tag: v0.25.0
+  tag: v0.33.0
   digest: sha256:<operator digest>
 agentImage:
   digest: sha256:<agent digest>   # same repository; set once, move only when a release requires it
@@ -71,7 +76,7 @@ section between your version and the new one before the upgrade.
 ```sh
 kubectl -n tailnet-system rollout status deploy/tailnet-operator
 kubectl get tailnetegress,tailnetingress -A
-# every row READY=True
+# every row READY=Ready
 kubectl get tailnet corp          # COMPAT=Compatible; POLICY=Applied/InSync; DNS=Configured
 ```
 
@@ -82,10 +87,10 @@ kubectl get tailnet corp          # COMPAT=Compatible; POLICY=Applied/InSync; DN
 | A render is wrong but not yet applied (`DryRun`) | fix the base or the CR; nothing reached Headscale |
 | Headscale rejected the render (`PolicyApplied=False/PolicyRejected`) | the previous policy is still active; read the message, fix — the write is retried with backoff (15 s doubling to 1 min; transport failures to 5 min), a base/CR change retries at once |
 | The operator must stop writing | `policy.mode: DryRun` — the operator only renders from now on |
-| Restore the Git policy on the server | `kubectl -n tailnet-system exec deploy/headscale -- headscale policy set -f /acl/policy` (mode DryRun first, or it is overwritten within 5 min) |
+| Restore the Git policy on the server | `kubectl -n tailnet-system exec deploy/headscale -- headscale policy set -f /acl/policy` (mode DryRun first, or it is overwritten at the next drift check, by default within 5 min: `policy.driftCheckInterval`) |
 | Leave database mode | `HEADSCALE_POLICY_MODE=file`, restart; the mounted file is authoritative again |
 | Downgrade the operator | restore both the previous container image and `OPERATOR_IMAGE` (agents also roll back); the newer CRDs and their admission rules remain installed |
-| Relax the v0.3.0 admission rules | restore the previous `deploy/crds/` manifests through the same deployment mechanism; never delete the CRDs, which also deletes their CRs |
+| Relax the admission rules of a newer release | restore the previous `deploy/crds/` manifests through the same deployment mechanism; never delete the CRDs, which also deletes their CRs |
 
 Neither rollback restores a previously applied Headscale policy — switch to `DryRun` first if writes
 must stop. Keep the desired CR manifests in Git: an older schema prunes newer optional fields on write.

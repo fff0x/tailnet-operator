@@ -221,7 +221,9 @@ With the console, an admin sees the same pending fragment entry by entry and rel
 it writes that annotation ([console](../console/spokes-gateways.md)).
 
 While a fetch is pending the hub merges the approved fragment **minus** anything the spoke removed:
-a spoke can withdraw its own grants without approval, additions wait. An unreachable spoke, a
+a spoke can withdraw its own grants without approval, additions wait. The hub compares whole
+entries, so a changed entry counts as removed plus added: extending the `allowFrom` of an ingress
+ends the old grant at once, and the extended one waits for the approval. An unreachable spoke, a
 `403`, or an invalid fetch keeps the last approved fragment merged; `SpokesReady` and
 `status.spokes[].conditions` (`SpokeReachable`, `SpokeFragmentValid`, `SpokeFragmentApproved`) say
 which. Removing a spoke from `spokes[]` drops its copies and its entries from the next render.
@@ -260,7 +262,8 @@ sites that name the router into a ConfigMap on the spoke, and a gateway there wi
 fragment by hand, ship it as a ConfigMap (key `policy`) in the hub's operator namespace and list it
 in `policy.fragmentConfigMaps`; the Git diff is the review. Refresh it whenever the spoke adds or
 removes a CR: until the hub applies the new render, a new spoke CR reports `TagKnown=False/Unknown`
-(no key is minted). Both paths validate the same way; details and failure reasons are in
+(no key is minted). A committed fragment skips the spoke's tag patterns and the route
+containment; the other checks are the same. Details and failure reasons are in
 [Policy § Second cluster](policy.md#second-cluster-export-on-the-spoke-merge-on-the-hub).
 
 **Changing the base while a fragment is in play.** The hub applies whatever its render says the moment
@@ -433,6 +436,7 @@ spec:
 ```
 
 With `approval: Manual` the hub holds the changed fragment until you approve it ([2](#2-export-on-the-spoke-pull-on-the-hub)).
+A changed grant is cut until then: the old entry leaves the merge at once.
 
 **2. Egress on the hub.** Each target is the ingress node's MagicDNS name (`status.hostname` plus
 the tailnet's MagicDNS `base_domain`, here `magic.tailnet.example.internal`) with the ingress name

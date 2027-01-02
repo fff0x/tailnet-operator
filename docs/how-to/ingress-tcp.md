@@ -21,9 +21,9 @@ spec:
 ```
 
 ```sh
-kubectl -n shop-dev get tailnetingress shop
+kubectl -n shop-dev get tailnetingress shop -o wide
 # NAME   TAG                HOSTNAME       HOSTS                                             READY   AGE
-# shop   tag:ingress-shop   ingress-shop   [shop-shop-dev.prod-1.tailnet.example.internal]   True    2m
+# shop   tag:ingress-shop   ingress-shop   [shop-shop-dev.prod-1.tailnet.example.internal]   Ready   2m
 ```
 
 From a laptop in `group:shop`: `psql -h shop-shop-dev.prod-1.tailnet.example.internal -p 5432`
@@ -44,7 +44,8 @@ expose is in mode `l4`, also next to HTTP exposes.
 | `PolicyGranted=False/PolicyDenied` | an `allowFrom` entry is outside the admin allowlist: `Tailnet.spec.policy.ingressSourceAllowlistL4` when the Tailnet sets it, otherwise `ingressSourceAllowlist`; the message names the field | use an allowed principal (e.g. a `group:`), or ask the admin to widen the allowlist |
 | `BroadSource=True/Broad` | `allowFrom` holds `*` or an `autogroup:` and the allowlist admits it: everyone in that class reaches the port. A mark, not a fault | name groups instead, or keep it on purpose |
 | `BackendsReachable=False` | `shop-db-rw:5432` does not answer from the agent pod | Service/port wrong, backend down, NetworkPolicy in the tenant namespace blocks the agent |
-| `TagKnown=False` | see egress table above | |
+| `TagKnown=False/Unknown` | tag not in `tagOwners` | add it to the policy (file mode) |
+| `TagKnown=False/PolicyPending` | operator owns the policy, tag not applied yet | wait a reconcile; check `kubectl describe tailnet corp` → `PolicyApplied` |
 | `Registered=False/WorkloadBlocked` | the agent pod is refused by a LimitRange/ResourceQuota/PodSecurity | raise `spec.resources` or `Tailnet.spec.proxy.resources` — see [Agent resources](install-operator.md#namespaces-with-a-limitrange) |
 
 ## Tailnet without a policy writer (spoke cluster)
@@ -65,7 +66,7 @@ Hub base policy (`policy.jsonc`), reviewed like any other admin change
 ([Change the base policy](policy.md#change-the-base-policy-admin)):
 
 ```jsonc
-"tagOwners": { "tag:ingress-prod-2-shop": ["group:operator"] },
+"tagOwners": { "tag:ingress-prod-2-shop": [] },
 "grants": [ { "src": ["group:shop"], "dst": ["tag:ingress-prod-2-shop"], "ip": ["tcp:5432"] } ]
 ```
 

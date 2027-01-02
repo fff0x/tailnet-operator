@@ -10,8 +10,10 @@ base policy that must stay identical to the router's advertised routes.*
 
 A `TailnetSite` declares the network once, in the cluster whose operator owns the policy
 (`policy.mode: Apply`). The router can be an operator-managed `TailnetGateway` ([the worked example](gateway.md#worked-example))
-**or any router carrying the tag, in this or another cluster** — the operator identifies it by tag, not by CR
-(fixture: [`deploy/examples/tailnetsite.yaml`](https://app.radicle.xyz/nodes/seed.this-is-fine.io/rad:z46fGxuhyvDV57psA8s6Q6PdHJrsX/tree/deploy/examples/tailnetsite.yaml)):
+**or any router carrying the tag, in this or another cluster** — the operator identifies it by tag, not by CR.
+With `policy.routeBinding: Node` the router must also be a known router
+([Bind the approval to known routers](#bind-the-approval-to-known-routers)). The fixture is
+[`deploy/examples/tailnetsite.yaml`](https://app.radicle.xyz/nodes/seed.this-is-fine.io/rad:z46fGxuhyvDV57psA8s6Q6PdHJrsX/tree/deploy/examples/tailnetsite.yaml):
 
 ```yaml
 apiVersion: tsunaro.io/v1alpha1
@@ -30,8 +32,8 @@ What the operator does — and does not do:
 
 | Does | Does not |
 | --- | --- |
-| Appends `autoApprovers.routes[<prefix>] = advertisedBy.tags` to the rendered policy | Render a grant: **who may reach the site is a grant in the base policy** (`dst: 10.0.102.0/24`) **or a [`TailnetGrant`](grants.md)** with `target.prefixes` inside the site |
-| Replays the approval on every node carrying an advertiser tag that advertises the prefix | Advertise anything: the router's own route list (`--advertise-routes`, `TS_ROUTES`) is still yours |
+| Appends `autoApprovers.routes[<prefix>] = advertisedBy.tags` to the rendered policy; with `routeBinding: Node` it writes no `autoApprovers` | Render a grant: **who may reach the site is a grant in the base policy** (`dst: 10.0.102.0/24`) **or a [`TailnetGrant`](grants.md)** with `target.prefixes` inside the site |
+| Replays the approval on every node carrying an advertiser tag that advertises the prefix; with `routeBinding: Node` only on known routers | Advertise anything: the router's own route list (`--advertise-routes`, `TS_ROUTES`) is still yours |
 | Reports `Advertised` / `Approved` / `Ready` per site from the control server's node list | Withdraw an approval, except that of an [egress route without a target](#when-an-egress-target-goes) |
 | Blocks a site whose prefix overlaps `Tailnet.spec.reservedNetworks` or an **older** site | Touch the older site: a conflict never flips an already-serving network |
 
@@ -71,7 +73,7 @@ kubectl describe tailnetsite branch-south | grep -A1 -E 'Advertised|Approved|Rou
 | --- | --- | --- |
 | `RouteConflict` | `OverlapsReserved` / `OverlapsSite` | Blocked; message names the reserved network or the older site and the prefix. Nothing rendered or approved. |
 | `Advertised` | `NotAdvertised` | No node with an advertiser tag offers the listed prefixes (exact match — a `/24` does not count for a `/32`). Fix the router's route list. |
-| `Approved` | `NotApproved` | Advertised but not approved yet; the replay runs with the next policy reconcile (≤ 5 min). Persisting → the node lacks the tag. |
+| `Approved` | `NotApproved` | Advertised but not approved yet; the replay runs with the next policy reconcile (`policy.driftCheckInterval`, by default ≤ 5 min). Persisting → with `routeBinding: Node` the router is no known router (`UnexpectedAdvertiser`), or the policy is not applied (`PolicyApplied` on the `Tailnet`). |
 | `UnmanagedOverlap` | `Unmanaged` | A node *without* an advertiser tag advertises an overlapping route (named in the message). Report only. |
 | `UnexpectedAdvertiser` | `Unbound` | With `policy.routeBinding: Node`: a node *with* an advertiser tag offers a route inside the site, but it is no known router (named in the message). The operator approves nothing on it. `TagBinding` means the binding is off. |
 | `Ready` | `NotObserved` | The control server was not queried in this reconcile (DryRun or Export without a working key, API failure). |
@@ -217,7 +219,8 @@ which the hub reaches the spoke API: the hub must reach that API before it can w
 2. Wait for `WorkloadCurrent=False/PodTemplateStale` on the spoke's gateway. The message names
    the new route.
 3. Delete the gateway Pod, with `kubectl` or in the console. The new Pod advertises the route,
-   and the hub approves it with its next policy reconcile (at most 5 minutes).
+   and the hub approves it with its next policy reconcile (`policy.driftCheckInterval`, by default
+   at most 5 minutes).
 
 A prefix outside `routes.fromHub.allowed` stops at step 2: the gateway reports
 `HubRoutes=False/Rejected` and names the prefix. Widen `allowed` on the spoke then; that change

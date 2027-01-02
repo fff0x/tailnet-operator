@@ -16,6 +16,7 @@ to Headscale.
 | every egress target with an IP address | `autoApprovers.routes` | `/32: policy.routeApprovers` (merged into an existing list) |
 | every `TailnetGateway` tag of this Tailnet | `tagOwners` | `tag: policy.tagOwners`, or `tag: []` without owners (base entry wins if present) |
 | every route of a `TailnetGateway` of this Tailnet (LAN, `tailnetLBCIDR`, egress host routes) | `autoApprovers.routes` | `prefix: the gateway's own spec.tags` (merged into an existing list) |
+| every prefix of an unblocked [`TailnetSite`](site-network.md), and its egress host routes with `egressTargetsWithin` | `autoApprovers.routes` | `prefix: advertisedBy.tags`, or `policy.routeApprovers` without them (merged into an existing list); nothing with `routeBinding: Node` |
 | every egress, per port | `grants` | `{src: [tag], dst: [/32…], ip: ["tcp:port"]}` |
 | every ingress with `allowFrom` | `grants` | `{src: allowFrom, dst: [tag], ip: ["tcp:port"…]}` — only if every source matches `ingressSourceAllowlist`, or `ingressSourceAllowlistL4` when that list is set and the ingress has an expose in mode `l4` |
 | every [`TailnetGrant`](grants.md) with a valid target, until its `expiresAt` | `grants` | `{src: sources, dst: [tag] or [prefix…], ip: ["tcp:port"…]}` — not checked against `ingressSourceAllowlist`; the source `autogroup:member` only with `grantSourceAllowlist` |
@@ -120,8 +121,8 @@ spec:
 
 ```sh
 kubectl get tailnet corp
-# NAME   SERVER                   APIKEY   EXPIRES                COMPAT       POLICY    DNS            AGE
-# corp   https://ts.example.com   True     2026-10-28T12:00:00Z   Compatible   Applied   Configured     3d
+# NAME   SERVER                   APIKEY   EXPIRES                COMPAT       POLICY    SPOKES   DNS            AGE
+# corp   https://ts.example.com   True     2026-10-28T12:00:00Z   Compatible   Applied            Configured     3d
 ```
 
 From now on: **never run `headscale policy set` by hand.** The operator compares the live document
@@ -159,8 +160,8 @@ kubectl -n tailnet-system exec -i deploy/headscale -c headscale -- headscale pol
 
 ```sh
 kubectl get tailnet corp
-# NAME   SERVER                   APIKEY   EXPIRES                POLICY    AGE
-# corp   https://ts.example.com   True     2026-10-28T12:00:00Z   Applied   3d
+# NAME   SERVER                   APIKEY   EXPIRES                COMPAT       POLICY    SPOKES   DNS            AGE
+# corp   https://ts.example.com   True     2026-10-28T12:00:00Z   Compatible   Applied            Configured     3d
 
 kubectl get tailnet corp -o jsonpath='{.status.policy}'
 # {"appliedAt":"2026-09-28T12:02:11Z","appliedHash":"c88d…","renderedHash":"c88d…","generated":{"tags":2,"grants":2,"routes":1}}
@@ -253,7 +254,8 @@ What happens on a violation:
 | --- | --- |
 | `TailnetGrant` | Not rendered, `Ready=False/RuleViolated`; every other grant is written. |
 | Spoke in `policy.spokes` | Fragment refused like an invalid one; the last approved fragment stays. |
-| Base, `fragmentConfigMaps` entry, generated grant | Nothing is written, the live policy stays: `PolicyRendered=False/RuleViolated`, the message names up to five grants with their origin. |
+| `fragmentConfigMaps` entry | Nothing is written, the live policy stays: `PolicyRendered=False/FragmentInvalid`, the message names the ConfigMap and the first violation. |
+| Base, generated grant | Nothing is written, the live policy stays: `PolicyRendered=False/RuleViolated`, the message names up to five grants with their origin. |
 
 Switch the rules on in `DryRun` first and read `PolicyRendered`: a base that has grown over time
 usually breaks them. Fix each grant or list it as an exception, then go back to `Apply`. The rules
@@ -324,16 +326,25 @@ spec:
 ```sh
 kubectl describe tailnet corp | grep -A1 Policy
 #   PolicyRendered  True   Rendered   3 tags, 3 grants, 1 routes exported
-#   PolicyApplied   False  Export     mode Export: waiting for the hub to merge ConfigMap tailnet-system/corp-policy-fragment (policy.spokes pull or a committed fragmentConfigMaps entry)
+#   PolicyApplied   False  HubPending hub policy lacks 6 of 6 exported tags and grants (…); fragment ConfigMap tailnet-system/corp-policy-fragment awaits merge
 ```
 
-The hub takes the fragment one of two ways, both validated identically:
+`PolicyApplied` turns `True/HubMerged` once the live policy carries every exported tag and grant.
+It stays `False/Export` only while the spoke cannot read or compare the live policy; the message
+then says why.
+
+The hub takes the fragment one of two ways. Both check owners, approvers, the grant form, the
+reserved networks and `policy.rules`; only the pull also checks the spoke's tag patterns and the
+containment of its routes:
 
 - **Pull** (`policy.spokes[]`): the hub reads the spoke's ConfigMap through a kubeconfig Secret
   scoped to that one ConfigMap, every reconcile. `approval: Auto` merges each valid fetch; `Manual`
   holds a changed fetch as `<spoke>-policy-fragment-pending` with a `pendingDelta` until the Tailnet
   carries `tsunaro.io/approve-spoke.<spoke>: <pendingHash>`, written by `kubectl` or by an admin in
-  the [console](../console/spokes-gateways.md). Per-spoke `tagPatterns` (default
+  the [console](../console/spokes-gateways.md). While a fetch waits, the hub merges the approved
+  fragment minus every entry the fetch no longer carries, so a removal takes effect at once. A
+  changed entry counts as removed plus added: its old form ends at once, its new form waits for
+  the approval. Per-spoke `tagPatterns` (default
   `tag:*-<spoke>-*`) and `routeAllowlist` narrow what that spoke may claim: a network route must lie
   inside a hub `TailnetSite` or a `routeAllowlist` prefix (the spoke gateway's tailnet-LB range
   belongs in the list). The hub reaches the spoke API through a network it declares itself — the

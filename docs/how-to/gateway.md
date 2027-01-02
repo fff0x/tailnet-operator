@@ -28,8 +28,8 @@ router is never adopted. The complete worked example (manifest, LB pool, iBGP, s
 1. Pool and (if used) BGP for the tailnet LB range exist and announce.
 2. `Tailnet.spec.policy` is `Apply` ([Apply](policy.md#apply)) or the policy carries the tag and routes by hand.
 3. Apply the `TailnetGateway` with `suspend: false` ([worked example](#worked-example)). Within about a minute:
-   `kubectl get tailnetgateway` → `READY=True`; `RoutesInSync=True/Approved` after the next policy
-   reconcile (≤ 5 min).
+   `kubectl get tailnetgateway` → `READY=FreshRuntimeReady`; `RoutesInSync=True/Approved` after the
+   next policy reconcile (`policy.driftCheckInterval`, by default ≤ 5 min).
 4. Set the Headscale split-DNS entry; add the cluster CoreDNS `forward` for the zone to
    `dns.serviceClusterIP` ([Wire the cluster CoreDNS](dns-coredns.md#wire-the-cluster-coredns) form, upstream = the gateway's DNS Service). Repeat both for
    every `dns.extraZones[]` zone the gateway serves for a legacy network ([Extra zones for corporate resolvers](#extra-zones-for-corporate-resolvers)).
@@ -50,7 +50,7 @@ names every stale gateway and restarts it on an admin's request
 ([console](../console/spokes-gateways.md)). Rollback of the operator keeps the gateway running — see the
 [rollback table](../reference/gateway.md#rollback); a downgrade below 0.11.0 is not supported for an
 existing gateway. Deleting the CR with the default `deletionPolicy: Retain` keeps node, Secret and
-resources; `Delete` is the explicit teardown ([deletion](../reference/gateway.md#deletion)).
+resources, except the `CiliumEgressGatewayPolicy` of `spec.egress`, which the CR owns; `Delete` is the explicit teardown ([deletion](../reference/gateway.md#deletion)).
 
 ## Worked example
 
@@ -108,10 +108,12 @@ mint a tag-bound 24 h pre-auth key; create ServiceAccount, Role, RoleBinding, PD
 Services (`prod-1-gw` LoadBalancer :53, `prod-1-gw-dns` ClusterIP :53, `prod-1-gw-headless`), the
 `-coredns` ConfigMap and the StatefulSet (nine objects, StatefulSet last); write the immutable `-fresh` receipt; then report `Ready` once the Pod runs,
 the node is online and advertises the planned routes. The advertised set is
-`routes.lan ∪ tailnetLBCIDR ∪ {egress targets}/32` — here `192.0.2.0/24`, `198.51.100.0/24` and,
+`routes.lan ∪ tailnetLBCIDR ∪ {egress targets}/32`, plus the accepted routes of `routes.fromHub`
+([Site network](site-network.md#let-the-hub-name-the-routes-of-a-spoke-gateway)) — here `192.0.2.0/24`, `198.51.100.0/24` and,
 from [Reach a database at the site](egress.md#reach-a-database-at-the-site), `10.0.10.20/32`. When the Tailnet owns its
 policy (`policy.mode: Apply`) the policy controller renders `tag:fabric` into `tagOwners` and every
-route into `autoApprovers.routes` and approves them within one policy reconcile (≤ 5 min); otherwise
+route into `autoApprovers.routes` and approves them within one policy reconcile
+(`policy.driftCheckInterval`, by default ≤ 5 min); otherwise
 approve in Headscale. With `policy.routeBinding: Node` the policy carries no generated
 `autoApprovers`; the operator approves the routes on the gateway's own node (`status.nodeId`) as
 soon as the node registers or its routes change
@@ -245,11 +247,13 @@ gateway advertises, so they are site material, not protected space.
 
 ```sh
 kubectl get tailnetgateway prod-1-gw
-# NAME        HOSTNAME    SUSPENDED   READY
-# prod-1-gw   prod-1-gw   false       True
-kubectl get tailnetgateway prod-1-gw -o jsonpath='{.status.nodeId} {.status.ipv4} {.status.serviceIP}{"\n"}{range .status.conditions[*]}{.type}={.status}/{.reason}{"\n"}{end}'
-# 42 100.64.0.17 198.51.100.17
+# NAME        HOSTNAME    SUSPENDED   READY               AGE
+# prod-1-gw   prod-1-gw   false       FreshRuntimeReady   5m
+kubectl get tailnetgateway prod-1-gw -o jsonpath='{.status.nodeId} {.status.ipv4}{"\n"}{range .status.conditions[*]}{.type}={.status}/{.reason}{"\n"}{end}'
+# 42 100.64.0.17
 # Ready=True/FreshRuntimeReady  RoutesInSync=True/Approved  WorkloadCurrent=True/PodCurrent  ServiceReady=True/LoadBalancerAssigned
+kubectl get tailnetgateway prod-1-gw -o jsonpath='{.status.conditions[?(@.type=="ServiceReady")].message}{"\n"}'
+# the LoadBalancer Service is assigned 198.51.100.17
 kubectl -n tailnet-system exec deploy/headscale -- headscale nodes list-routes
 # prod-1-gw: 192.0.2.0/24, 198.51.100.0/24, 10.0.10.20/32 — all approved
 kubectl -n billing exec deploy/app -- getent hosts api.prod-1.tailnet.example.internal   # in-cluster path
@@ -323,8 +327,8 @@ Name the destinations in one of two ways:
   routes: a route that no entry covers is advertised, but its traffic leaves with the node
   address.
 - **`destinationsFromRoutes: true`** takes the destinations from the routes the gateway
-  advertises: `routes.lan` and, with `advertiseEgressTargets`, the IP targets of the
-  `TailnetEgress` CRs. A new route is a destination at once, before the Pod restarts.
+  advertises: `routes.lan`, the accepted routes of `routes.fromHub` and, with
+  `advertiseEgressTargets`, the IP targets of the `TailnetEgress` CRs. A new route is a destination at once, before the Pod restarts.
 
 `excludedCIDRs` names destinations that keep the node address. With `destinationsFromRoutes`, a
 route inside an entry of `excludedCIDRs` or inside `service.tailnetLBCIDR` is no destination,
@@ -386,7 +390,7 @@ metadata: {name: prod-1-gw}
 spec:
   # ...
   flowEnforcement:
-    image: docker.io/ff0x/tailnet-operator:v0.30.1   # the operator image; a version tag or digest
+    image: docker.io/ff0x/tailnet-operator:v0.33.0   # the operator image; a version tag or digest
 ```
 
 The container `flow-enforcer` reads the packet filter of the gateway's node from `tailscaled` in
@@ -414,7 +418,7 @@ advertises a route that holds the host. A connection that such a host starts sta
 | --- | --- | --- |
 | nftables in the node kernel with connection tracking and the `reject` expression | the rules live in the table `inet tsunaro_enforce` of the Pod's network namespace | the log line below |
 | Pod Security admission permits a second root container with `NET_ADMIN` | the enforcer reads the local API of `tailscaled` as root and writes packet filter rules; it has the rights of the `tailscale` container, no more | as for the gateway itself ([Prerequisites](#prerequisites)) |
-| An image that contains `/tailnet-agent` of v0.30.1 or later | the container runs that binary with `AGENT_MODE=gateway-enforce`; the enforcer of v0.30.0 does not follow a policy change ([Compatibility](../reference/compatibility.md#security-settings-v0300)) | the tag of the operator image |
+| An image that contains `/tailnet-agent` of v0.32.1 or later | the container runs that binary with `AGENT_MODE=gateway-enforce`. The enforcer of v0.30.0 does not follow a policy change ([Compatibility](../reference/compatibility.md#security-settings-v0300)); before v0.32.0 it stops at about 48 destinations; before v0.32.1 it drops the replies of hosts in `100.64.0.0/10` | the tag of the operator image |
 | Tailscale 1.102.4 or later in `spec.image` | the enforcer reads the filter that `tailscaled` applies now with the debug action `current-netmap`; an older `tailscaled` does not have the action, and the container does not become ready | `kubectl -n tailnet-system exec prod-1-gw-0 -c tailscale -- tailscale version` |
 
 Set, change or remove the field at any time. The operator writes the change into the StatefulSet

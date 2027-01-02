@@ -27,7 +27,7 @@ must contain:
 
 | Block | Entry | Example |
 | --- | --- | --- |
-| `tagOwners` | the CR's tag | `"tag:egress-billing-dev": ["group:operator"]` |
+| `tagOwners` | the CR's tag, without an owner: the operator's pre-auth keys carry it, and an owner could tag its own devices with it | `"tag:egress-billing-dev": []` |
 | `autoApprovers.routes` | each egress target as `/32`, approved for the router's tag | `"10.0.10.20/32": ["tag:fabric"]` |
 | `grants` | tag → target `/32` on the target port | `{ "src": ["tag:egress-billing-dev"], "dst": ["10.0.10.20/32"], "ip": ["tcp:1521"] }` |
 | `grants` | who may reach an ingress | `{ "src": ["group:shop"], "dst": ["tag:ingress-shop"], "ip": ["tcp:5432"] }` |

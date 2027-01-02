@@ -231,6 +231,7 @@ equals the render. Otherwise it is `False` with the first reason that applies, i
 | `TargetUnknown` | The target tag is neither the tag of a bound `TailnetIngress` nor an ingress tag of a merged fragment. | Correct the tag, or wait for the hub to merge the spoke fragment. |
 | `TargetOutsideSites` | A target prefix lies in no unblocked `TailnetSite`; the message names the prefixes. | Declare the network as a site, or resolve the `RouteConflict` of the site. |
 | `SourceNotAllowed` | A source is `autogroup:member`, and `policy.grantSourceAllowlist` of the `Tailnet` does not contain it. Nothing is rendered for the grant. | Add the entry to the `Tailnet`, or name groups or persons. |
+| `RuleViolated` | The grant breaks a rule of `policy.rules`; it is not rendered, every other grant is ([Stop broad grants](policy.md#stop-broad-grants-before-they-are-written)). | Narrow the grant, or list it as an exception in the rules. |
 | `PolicyTooLarge` | With this grant the rendered policy and its origin record would exceed 900 KiB; the message names the size. The younger grants are left out first, and this one is rendered once it fits. | Wait for older grants to expire, merge grants, or name prefixes instead of single hosts ([Limits](#limits)). |
 | `SourceGroupUnknown` | A source group is not declared in the base `groups`; the other sources are granted. | Declare the group in the base policy. |
 | `PolicyPending` | Rendered, but the live policy does not equal the render: mode `DryRun`, a rejected or failed write. | Read `PolicyApplied` on the `Tailnet`. |
@@ -255,7 +256,9 @@ Status messages, logs and metric labels never contain a user reference. Group na
   ConfigMap does not exist, a fragment is invalid), a grant that is not expired keeps its previous
   status.
 - **Spoke ingress outside the spoke allowlist.** A spoke exports an ingress tag as a grant
-  destination only when the `allowFrom` of the ingress passes the spoke's `ingressSourceAllowlist`.
+  destination only when the `allowFrom` of the ingress passes the spoke's `ingressSourceAllowlist`,
+  or its `ingressSourceAllowlistL4` when the spoke sets that list and the ingress has an expose in
+  mode `l4`.
   A hub grant to an ingress that the spoke does not export reports `TargetUnknown`.
 - **Open connections to a site target are cut only with `flowEnforcement`.** The agent of a
   `TailnetIngress` closes an open connection that the policy no longer permits. No agent is in the
