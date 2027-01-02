@@ -22,7 +22,8 @@ Every change is first written to `/var/lib/tsunaro-console/audit.jsonl`, one JSO
    either fails, the console answers "Change refused" (503) and changes nothing.
 4. When the API server then rejects the write, an entry `grant.failed` with the HTTP status
    follows, and the page says "Change failed" (502).
-5. The console checks the chain at start and every time the audit page opens. A break is a line
+5. The console checks the whole chain at start and every 10 minutes. An opening audit page or a
+   change checks the entries appended since the last check. A break is a line
    that is not readable, a `prev` that does not match the line before, a wrong number, a missing
    or changed ConfigMap, or a log that ends before or after the ConfigMap's head.
 6. Every newly found break gets its own entry `chain.broken`, and the log continues after it. The
@@ -129,7 +130,7 @@ working key:
 | `GET /v1/tailnets/<name>/spokes/<spoke>/fragment` | The spoke's fetched, approved and waiting hash and what the waiting fragment adds and removes |
 | `POST /v1/tailnets/<name>/spokes/<spoke>/approve` | `{"hash":…}` writes the approve annotation while that hash is the pending one, else 409 |
 | `POST /v1/tailnets/<name>/gateways/<gateway>/restart` | `{"cluster":…,"podUID":…}` deletes `<gateway>-0` with that UID as a precondition while the gateway reports `PodTemplateStale`, else 409 |
-| `POST /v1/tailnets/<name>/spokes/<spoke>/key` | `{"key":…,"step":"first"\|"final"}` approves that public key while it is the key the spoke asked with, else 409; `first` only records it |
+| `POST /v1/tailnets/<name>/spokes/<spoke>/key` | `{"key":…,"step":"first"\|"final"}` approves that public key while it is the key the spoke asked with and still publishes, else 409; `first` only records it |
 | `DELETE /v1/tailnets/<name>/spokes/<spoke>/key` | withdraws the approval of the spoke's key; 409 when there is none |
 
 The `POST` and `DELETE` paths exist only with `CONSOLE_API_ACTIONS=true`, which the chart sets with
@@ -155,7 +156,8 @@ projects into the console pod and rotates (lifetime 10 minutes). The operator ch
 `TokenReview` and accepts only the console's ServiceAccount
 (`CONSOLE_API_SUBJECT=system:serviceaccount:<namespace>:<name>-console`). A token for the API
 server's own audience is rejected. Answers: 401 without a valid token, 403 for another
-ServiceAccount, 404 for an unknown Tailnet or path, 405 for a write, 503 without a working key, 502
+ServiceAccount, 429 above 20 token checks per second (40 at once), 404 for an unknown Tailnet or
+path, 405 for a write, 503 without a working key, 502
 when Headscale fails. On a spoke with `spec.hub` the operator asks the hub instead: the user list
 answers 502, the node list names the spoke's own nodes only, and the policy carries names and the
 spoke's own grants. Error answers have no body, and logs name only the reason.

@@ -8,7 +8,7 @@ description: "The web console: OIDC sign-in, a map of the hub and its spokes, wh
 without `kubectl` access to the hub.*
 
 The console is a third program in the operator image (`/tailnet-console`). It signs people in with
-OIDC, takes their role from the `groups` claim and has three pages for everybody plus one for admins.
+OIDC, takes their role from the `groups` claim and has two pages for everybody plus one for admins.
 **Overview** shows one map per Tailnet, what needs attention and seven tables: Tailnets, spokes,
 gateways, TailnetIngresses, TailnetEgresses, TailnetSites and spoke tags; it updates itself every
 10 seconds. **My access** shows what the live policy lets the signed-in person reach; an admin

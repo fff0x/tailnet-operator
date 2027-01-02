@@ -90,12 +90,13 @@ field, and the server refuses the recipient. Only **New grant** offers it; a req
 - The lists show the recipient as "Everyone signed in" with `autogroup:member` below it.
 
 A user revokes a console grant that names them alone on **Requests**; it acts at once, also with
-`fourEyes`, and the audit log names the user. Any other grant answers "Not your grant" (403).
+`fourEyes`, and the audit log names the user. Another console grant answers "Not your grant"
+(403), a grant from Git or `kubectl` "Not a console grant" (403).
 
 ## Requests
 
-**Requests** shows a user their own requests and the console grants that name them alone, and an
-admin every request. Pending requests come first. For admins, **Needs my decision (N)** lists the
+**My requests** shows a user their own requests and the console grants that name them alone.
+**Requests** shows an admin every request. Pending requests come first. For admins, **Needs my decision (N)** lists the
 requests they can approve, including requests they can close after the grant was written. **All
 requests** lists these first, followed by requests the admin already approved and can still reject,
 other pending requests, then history. An admin's own requests never count toward **Needs my decision**.
@@ -152,7 +153,7 @@ who may see the approvers or take an action.
    | Requested by | `fourEyes: false` | `fourEyes: true` |
    | --- | --- | --- |
    | user | 1 admin | 2 different admins |
-   | admin (only with `fourEyes`, from **Grants**) | 1 other admin | 1 other admin |
+   | admin (from **New request**, or from **Grants** with `fourEyes`) | 1 other admin | 1 other admin |
 
    The setting counts when an admin decides, not when the request was made. Nobody decides their
    own request, and nobody approves twice. With only one admin, nothing that needs another admin
